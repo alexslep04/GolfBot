@@ -164,6 +164,11 @@ FLAGS["Under Pressure"] = (
     f"Win {WATCHED_WINS} games with at least 1 spectator watching.",
     "count", lambda game, seat: game.get("winner") == seat and (game.get("spectators") or 0) >= 1,
     ("emote", "isit"), WATCHED_WINS)
+IDLE_SECONDS = 2 * 60  # Give me a min: this long without a move, with the game waiting on you
+FLAGS["Give me a min"] = (
+    "Go 2 minutes without making a move while a game waits on you.",
+    "any", lambda game, seat: bool(((game.get("long_waits") or [])[seat:seat + 1] or [False])[0]),
+    ("emote", "brb"))
 COUNTED = ("count", "pvp count", "match count")  # the scopes counted up to a number of games
 # a flag's emote, or theme, is for those who have earned it
 FLAG_EMOTES = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "emote"}
@@ -226,6 +231,25 @@ def standing(results, player):
             need, times = rest[1], sorted(counted[name])
             found[name] = [times[need - 1] if len(times) >= need else None, min(len(times), need) / need]
     return {name: (at, 1 if at is not None else progress) for name, (at, progress) in found.items()}
+
+
+def completion(results):
+    """How many of the players have earned each flag: ({name: share, 0 to 1}, how many
+    players there are). A player is anyone (not Golfbot or a CPU) who has finished a game
+    that was not pass & play."""
+    played = {}  # each player's matches (their flags are worked out from those alone)
+    for match in results:
+        if match.get("local") or not match.get("rounds"):
+            continue
+        for seat in match.get("participants") or []:
+            who = seat.get("id") if isinstance(seat, dict) else None
+            if who and seat.get("kind") != "bot" and not str(who).startswith("bot:"):
+                played.setdefault(who, []).append(match)
+    counts = dict.fromkeys(FLAGS, 0)
+    for player, matches in played.items():
+        for name, (at, _) in standing(matches, player).items():
+            counts[name] += at is not None
+    return {name: (count / len(played) if played else 0) for name, count in counts.items()}, len(played)
 
 
 def earned(results, player):

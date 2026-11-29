@@ -739,6 +739,7 @@ function redrawPane(tab) {
   }
   mountGoogleSignIn();
   if (tab === "play") watchMatchesEnd();
+  if (deck === "history") watchHistoryEnd(); // (and the tables its cards have still to draw)
 }
 const tabData = {}; // what each tab last fetched, as text (to tell when nothing changed)
 /**
@@ -1660,9 +1661,11 @@ function matchSheet(match) {
   if (!match) return;
   openSheet(`<section class="sheet c-fw match-sheet" role="dialog" aria-modal="true" aria-label="Match details">
     <div class="sheet-head"><div class="match-head"><h2>${e(match.lobby_name)}</h2>${matchMetaHtml(match)}</div><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
-    ${matchArticleHtml(match, true)}
+    ${matchArticleHtml(match, true, 20)}
     <button type="button" class="btn small c-fw" data-nav="history">${tilted("clock.arrow.circlepath", 22)}All match history</button>
   </section>`);
+  // (a long match's table is drawn a few rows at a time, so the sheet opens at once)
+  watchMatchBodies(sheetRoot, true);
 }
 function startGameHtml() {
   const twin = (name, size = 30) => [tilted(name, size), tilted(name, size, { mirror: true })];
@@ -2291,6 +2294,7 @@ const FLAGS = [
   { name: "No longer a casual", reward: "word", word: "ranked", detail: "Play 3 Ranked matches." },
   { name: "Good Sport", reward: "word", word: "gg", detail: "Play 5 minutes of Golf." },
   { name: "Under Pressure", reward: "word", word: "isit", detail: "Win 3 games with at least 1 spectator watching." },
+  { name: "Give me a min", reward: "word", word: "brb", detail: "Go 2 minutes without making a move while a game waits on you." },
   // (a secret: how it is earned stays hidden until it is)
   { name: "Chat disabled for 3s.", reward: "word", word: "save", secret: true, detail: "Send the same emote 3 times in a row within 2 seconds while a game is being played." },
 ];
@@ -2486,21 +2490,30 @@ function flagArtHtml({ reward: kind, theme, emote, word, skin, name }, open) {
  * The flags as cards, for the Flags tab and a player's profile. A flag not yet
  * earned is green with an hourglass; one earned (named in `earned`) has a seal and
  * is `earnedColor` (purple, unless told otherwise). `rewards` false leaves out what
- * each unlocks; `only` shows just the earned ones. `progress` ({name: percent}, your
- * own) puts how far along you are beside each one not yet earned.
+ * each unlocks; `only` shows just the earned ones, `pick` just the ones it passes.
+ * `progress` ({name: percent}, your own) puts how far along you are beside each one
+ * not yet earned. Under each, how many of the players have completed it (myFlags.share).
  */
-function flagCardsHtml({ rewards = true, earned = new Set(), only = false, earnedColor = "c-p4", progress = null } = {}) {
+function flagCardsHtml({ rewards = true, earned = new Set(), only = false, earnedColor = "c-p4", progress = null, pick = null } = {}) {
   const color = "c-fw";
   const art = flagArtHtml;
+  // ("12% of players", "0.4% of players": to a tenth below ten, where a whole number would say too little)
+  const share = (flag) => {
+    const percent = myFlags.share?.[flag.name];
+    if (typeof percent !== "number") return "";
+    const shown = percent >= 10 || Number.isInteger(percent) ? Math.round(percent) : percent.toFixed(1);
+    return `<p class="record-note flag-share" aria-label="Completed by ${shown}% of players">${shown}% of players</p>`;
+  };
   // each flag is a card exactly as a record's is (only green): its badge on the corner,
-  // its name, what it unlocks where a record's number would be, how to earn it, and a note
+  // its name, what it unlocks where a record's number would be with the kind of thing it
+  // is right under it, how to earn it, and how many of the players have
   // (with your progress known, the nearest to done come first: earned ones, then by percent)
   const pct = (flag) => (earned.has(flag.name) ? 100 : progress?.[flag.name] || 0);
-  const shown = FLAGS.filter((flag) => !only || earned.has(flag.name));
+  const shown = FLAGS.filter((flag) => (!only || earned.has(flag.name)) && (!pick || pick(flag)));
   if (progress) shown.sort((a, b) => pct(b) - pct(a));
   const cards = shown.map(
     (flag, i) =>
-      `<div class="record-slot ${earned.has(flag.name) ? earnedColor : color}" style="--i:${i}"><section class="panel ${earned.has(flag.name) ? `${earnedColor} earned` : color} record-card flag-card"><span class="record-ico" role="img" aria-label="${earned.has(flag.name) ? "Earned" : "Not earned yet"}">${tilted(earned.has(flag.name) ? "checkmark.seal.fill" : "hourglass", 40, { key: `flag:${i}` })}${!earned.has(flag.name) && progress ? `<span class="flag-pct">${stickerText(`${progress[flag.name] || 0}%`, { key: `flag-pct:${i}` })}</span>` : ""}</span><h3>${e(flag.name)}</h3>${rewards ? art(flag, earned.has(flag.name)) : ""}<p${flag.secret && !earned.has(flag.name) ? ' class="flag-secret"' : ""}>${flag.secret && !earned.has(flag.name) ? "???" : e(flag.detail)}</p>${rewards ? `<p class="record-note">${FLAG_REWARDS[flag.reward]}</p>` : ""}</section></div>`,
+      `<div class="record-slot ${earned.has(flag.name) ? earnedColor : color}" style="--i:${i}"><section class="panel ${earned.has(flag.name) ? `${earnedColor} earned` : color} record-card flag-card"><span class="record-ico" role="img" aria-label="${earned.has(flag.name) ? "Earned" : "Not earned yet"}">${tilted(earned.has(flag.name) ? "checkmark.seal.fill" : "hourglass", 40, { key: `flag:${i}` })}${!earned.has(flag.name) && progress ? `<span class="flag-pct">${stickerText(`${progress[flag.name] || 0}%`, { key: `flag-pct:${i}` })}</span>` : ""}</span><h3>${e(flag.name)}</h3>${rewards ? `${art(flag, earned.has(flag.name))}<p class="record-note flag-kind">${FLAG_REWARDS[flag.reward]}</p>` : ""}<p${flag.secret && !earned.has(flag.name) ? ' class="flag-secret"' : ""}>${flag.secret && !earned.has(flag.name) ? "???" : e(flag.detail)}</p>${share(flag)}</section></div>`,
   );
   // two columns, each card only as tall as what is on it, laid out so the columns never
   // end far apart (see balanceColumns)
@@ -2667,9 +2680,11 @@ function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading =
       : "";
   // another player's flags: only the ones they have completed, in their own color
   const earned = new Set(profile.flags || []);
+  // (your own, also the ones you are part-way to, each with how far along you are: nearest first)
+  const underway = profile.self ? flagCardsHtml({ rewards: false, earned, progress: myFlags.progress || {}, pick: (flag) => !earned.has(flag.name) && (myFlags.progress?.[flag.name] || 0) > 0 }) : "";
   const flags = bot
     ? ""
-    : `${heading(`${whose} Flags`, "", "profile-flags", tint)}${earned.size ? flagCardsHtml({ rewards: false, earned, only: true, earnedColor: accent }) : `<p class="hint dark you-empty">${e(name)} hasn't completed any flags yet.</p>`}`;
+    : `${heading(`${whose} Flags`, "", "profile-flags", tint)}${earned.size ? flagCardsHtml({ rewards: false, earned, only: true, earnedColor: accent }) : `<p class="hint dark you-empty">${profile.self ? "You haven't" : `${e(name)} hasn't`} completed any flags yet.</p>`}${underway.includes("flag-card") ? `${heading("Flags In Progress", "", "profile-flags-underway", tint)}${underway}` : ""}`;
   // (`extra`: at the table, what is being played, above their numbers)
   return `<div class="profile-body">${head}${extra}${rows}${compare}${records}${full}${flags}</div>`;
 }

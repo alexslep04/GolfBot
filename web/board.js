@@ -1591,6 +1591,24 @@ document.addEventListener?.(
   },
   true,
 );
+// a mouse wheel turned up or down scrolls the emotes along (their strips only go sideways),
+// wherever a menu of them is: at the table, under the results, in a lobby
+document.addEventListener?.(
+  "wheel",
+  (event) => {
+    const strip = event.target.closest?.(".emote-faces, .emote-words");
+    // (pinch-zooming, a scroll that is already sideways, and a strip with nothing more to show are left alone)
+    if (!strip || event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX) || strip.scrollWidth <= strip.clientWidth + 1) return;
+    event.preventDefault();
+    // (their snapping is for a finger's drag: it would pull each small step of a wheel back
+    // to where it began, so it is off from the first turn until the screen is next touched)
+    document.documentElement.classList.add("wheeled");
+    const unit = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? strip.clientWidth : 1;
+    strip.scrollBy({ left: event.deltaY * unit, behavior: "instant" });
+  },
+  { passive: false },
+);
+document.addEventListener?.("pointerdown", (event) => event.pointerType === "touch" && document.documentElement.classList.remove("wheeled"), true);
 /** A face emote is its sticker; a text emote is a speech bubble saying it. */
 function emoteArt(item, player) {
   const who = String(player).startsWith("spectator") ? "Spectator" : state.names[player];

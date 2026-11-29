@@ -174,7 +174,8 @@ function tournamentLobby(view) {
     .map((entrant, seat) => {
       const color = `c-s${seat % 8}`;
       const remove = view.you.host && entrant.id !== me ? `<button type="button" class="close-btn c-fw small-x" data-tournament-remove="${e(entrant.id)}" aria-label="Remove ${e(entrant.name)}">${icon("xmark.circle.fill", 26)}</button>` : "";
-      return `<div class="list-item ${color}">${avatarBadge(entrant.avatar, color)}<div class="grow"><strong>${entrant.id === me ? youStar() : ""}${e(entrant.name)}</strong><small>${entrant.id === view.host ? "Host" : entrant.ai ? "CPU opponent" : "Player"}${entrant.ai ? "" : ` · ${statNumber(entrant.rating)} MMR`}</small></div>${remove}</div>`;
+      const who = `${entrant.id === me ? youStar() : ""}${e(entrant.name)}`;
+      return `<div class="list-item ${color}${entrant.id === me ? " lobby-me" : ""}">${avatarBadge(entrant.avatar, color)}<div class="grow lobby-who"><strong>${who}</strong><small>${entrant.id === view.host ? "Host" : entrant.ai ? "CPU opponent" : "Player"}${entrant.ai ? "" : ` · ${statNumber(entrant.rating)} MMR`}</small>${cupLobbyEmoteHtml(view, entrant, who, color)}</div>${remove}${entrant.id === me ? lobbyEmoteMenu(cupEmoteButtons()) : ""}</div>`;
     })
     .join("");
   const count = view.entrants.length;
@@ -332,29 +333,63 @@ function entrantStatus(view, entrant) {
  * At the end of a tournament its players can emote, as at the end of a game: a tab under
  * the standings drops the quick emotes down, and what each sends shows beside their name
  * in the standings, as a spectator's emote shows by the table (and goes after 4 seconds).
+ * In its lobby too, while the players gather: there the chat button in your own name card
+ * opens the quick emotes, and each shows beside its sender's name in the list of players.
  */
 let cupEmotesOpen = false;
-const cupEmoteSeen = new Map(); // an emote's sequence -> when it began, on this device's clock
-function cupEmoteHtml(view, entrant, seat) {
+const cupEmoteShown = new Map(); // an entrant -> the emote they have up here, and when it began on this device's clock
+/**
+ * The emote this entrant has up, and how long it has been up (ms), if it still is. The
+ * tournament is only asked every couple of seconds, so an emote is a moment old when it
+ * gets here: it is shown from its start all the same, and for its whole four seconds
+ * (the tournament stops listing it sooner). Only one that was already well under way
+ * when this page first saw it picks up part-way through.
+ */
+function cupEmoteOf(view, entrant) {
   const item = (view.emotes || []).find((one) => one.entrant === entrant.id);
+  const shown = cupEmoteShown.get(entrant.id);
+  if (item && !(shown?.cup === view.id && shown.sequence >= item.sequence)) {
+    const late = (item.age || 0) * 1000 > TOURNAMENT_POLL + 500 ? item.age * 1000 : 0;
+    cupEmoteShown.set(entrant.id, { ...item, cup: view.id, began: Date.now() - late });
+    // (gone again once its time is up, whatever the tournament lists by then)
+    setTimeout(() => {
+      tournamentDrawn = "";
+      renderTournament();
+    }, 4100 - late);
+  }
+  const now = cupEmoteShown.get(entrant.id);
+  if (!now || now.cup !== view.id) return null;
+  const age = Date.now() - now.began;
+  return age >= 4000 ? null : { ...now, age };
+}
+/** In the lobby: beside the entrant's name (`who`, as their row letters it) in the list of players. */
+function cupLobbyEmoteHtml(view, entrant, who, color) {
+  const item = cupEmoteOf(view, entrant);
+  return item ? lobbyEmoteHtml(item.id, who, entrant.name, color, item.age, `${entrant.id}:${item.sequence}`) : "";
+}
+function cupEmoteHtml(view, entrant, seat) {
+  const item = cupEmoteOf(view, entrant);
   if (!item) return "";
-  if (!cupEmoteSeen.has(item.sequence)) cupEmoteSeen.set(item.sequence, Date.now() - (item.age || 0) * 1000);
-  const age = Date.now() - cupEmoteSeen.get(item.sequence);
-  if (age >= 4000) return "";
+  const age = item.age;
   const art = TEXT_EMOTES.includes(item.id)
     ? `<b class="spectator-say">${e(emoteNames[item.id])}</b>`
     : `<img src="${appPath(`/static/emotes/${item.id}.png`)}" alt="">`;
-  return `<span class="spectator-emote from-left cup-emote ${seat}" role="status" aria-label="${e(entrant.name)}: ${e(emoteNames[item.id] || "")}" style="animation-delay:-${age}ms">${art}</span>`;
+  const key = `${entrant.id}:${item.sequence}`;
+  return `<span class="spectator-emote from-left cup-emote ${seat}" data-say="${e(key)}" role="status" aria-label="${e(entrant.name)}: ${e(emoteNames[item.id] || "")}" style="${sayStyle(key, age)}">${art}</span>`;
 }
-function cupEmotesHtml(view) {
-  if (view.status !== "finished" || !Array.isArray(view.emotes) || !view.you?.entrant) return "";
+/** The faces and sayings on this player's bar, as buttons that send to the tournament. */
+function cupEmoteButtons() {
   const face = (id) => `<button type="button" data-cup-emote="${id}" aria-label="Send ${e(emoteNames[id].toLowerCase())} emote"><img src="${appPath(`/static/emotes/${id}.png`)}" alt=""></button>`;
   const word = (id) => `<button type="button" class="emote-word" data-cup-emote="${id}" aria-label="Say ${e(emoteNames[id])}">${e(emoteNames[id])}</button>`;
   const said = emoteBar("words");
   const half = Math.ceil(said.length / 2);
   const words = [said.slice(0, half), said.slice(half)].filter((row) => row.length).map((row) => `<div class="emote-words-row">${row.map(word).join("")}</div>`).join("");
   const faces = emoteBar("faces");
-  const buttons = `<div class="emote-row"><div class="emote-faces${faces.length <= 4 ? " at-end" : ""}">${faces.map(face).join("")}</div></div>${words ? `<div class="emote-words">${words}</div>` : ""}`;
+  return `<div class="emote-row"><div class="emote-faces${faces.length <= 4 ? " at-end" : ""}">${faces.map(face).join("")}</div></div>${words ? `<div class="emote-words">${words}</div>` : ""}`;
+}
+function cupEmotesHtml(view) {
+  if (view.status !== "finished" || !Array.isArray(view.emotes) || !view.you?.entrant) return "";
+  const buttons = cupEmoteButtons();
   const open = cupEmotesOpen;
   return `<div class="summary-emote-anchor cup-emote-anchor"><div class="summary-emote-drawer c-fw"><button type="button" class="emote-tab" data-cup-emotes aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} quick emotes">${icon("text.bubble.fill", 22, { idle: false })}${glyph(open ? "chevron.up" : "chevron.down", 14)}</button></div><div class="emote-pop summary-emotes${open ? "" : " tucked"}" role="group" aria-label="Quick emotes" ${open ? "" : "inert"}>${buttons}</div></div>`;
 }
@@ -708,11 +743,12 @@ function renderTournament() {
   const view = tournament;
   if (!view || page !== "tournament") return;
   // (an emote's age changes on every poll; only a new emote, or one going, redraws)
-  const signature = JSON.stringify([{ ...view, emotes: (view.emotes || []).map(({ entrant, id, sequence }) => [entrant, id, sequence]) }, tournamentArmed, cupEmotesOpen]);
+  const signature = JSON.stringify([{ ...view, emotes: (view.emotes || []).map(({ entrant, id, sequence }) => [entrant, id, sequence]) }, tournamentArmed, cupEmotesOpen, lobbyEmotesOpen]);
   if (signature === tournamentDrawn) return;
   tournamentDrawn = signature;
   document.title = `${view.name} · Golf`;
   chipMatch = { ...view.settings, name: view.name };
+  if (view.status !== "open") lobbyEmotesOpen = false; // (the lobby's emote menu goes with the lobby)
   // what the host has open stays open through a redraw
   const tools = !!root.querySelector?.(".tournament-host")?.open;
   const scroll = root.querySelector?.(".bracket")?.scrollLeft || 0;
@@ -766,12 +802,8 @@ async function tournamentClick(button, data) {
     try {
       tournament = await api(`/api/tournaments/${tournament.id}/emote`, "POST", { emote: data.cupEmote });
       haptic("tap");
-      renderTournament();
-      // (gone again after its 4 seconds)
-      setTimeout(() => {
-        tournamentDrawn = "";
-        renderTournament();
-      }, 4100);
+      lobbyEmotesOpen = false; // (the lobby's menu closes once something is sent, as the table's does)
+      renderTournament(); // (it goes again after its 4 seconds: see cupEmoteOf)
     } catch (error) {
       toast(error.message);
     }

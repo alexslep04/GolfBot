@@ -215,16 +215,23 @@ class TournamentServerTests(unittest.TestCase):
         late = self.player()
         self.assertEqual(late.post(f'/api/tournaments/{tid}/join', json={'username': 'Late'}).status_code, 409)
 
-    def test_its_players_emote_at_the_end_beside_their_name(self):
+    def test_its_players_emote_in_the_lobby_and_at_the_end_beside_their_name(self):
         tid = self.create()['id']
         guest = self.player()
         guest.post(f'/api/tournaments/{tid}/join', json={'username': 'Guest'}).raise_for_status()
         outsider = self.player()
-        self.host.post(f'/api/tournaments/{tid}/start').raise_for_status()
         path = f'/api/tournaments/{tid}/emote'
+        tournament = self.store.tournaments[tid]
+        # in the lobby, while it gathers: beside their name in the list of players
+        waiting = guest.post(path, json={'emote': 'luck'}).json()
+        self.assertEqual([(item['entrant'], item['id']) for item in waiting['emotes']], [(waiting['you']['entrant'], 'luck')])
+        self.assertEqual([item['id'] for item in self.host.get(f'/api/tournaments/{tid}').json()['emotes']], ['luck'])
+        self.assertEqual(outsider.post(path, json={'emote': 'wow'}).status_code, 403)
+        tournament.emotes[waiting['you']['entrant']]['at'] -= 10
+        self.host.post(f'/api/tournaments/{tid}/start').raise_for_status()
         # (not while it is on)
         self.assertEqual(self.host.post(path, json={'emote': 'wow'}).status_code, 409)
-        tournament = self.store.tournaments[tid]
+        self.assertNotIn('emotes', self.host.get(f'/api/tournaments/{tid}').json())
         (match,) = tournament.live()
         self.finish(self.store.rooms[match.room_id], [3, 9])
         self.tick()

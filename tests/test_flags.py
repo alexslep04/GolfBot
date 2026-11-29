@@ -155,6 +155,34 @@ class FlagTests(unittest.TestCase):
         # (a game left open for hours counts for half an hour at most; pass & play not at all)
         self.assertEqual(flags.standing([match([timed(0, 99999)], local=True)], 'account:me')["Good Sport"], (None, 0))
 
+    def test_two_minutes_without_a_move_earn_give_me_a_min(self):
+        brb = "Give me a min"
+        self.assertEqual(flags.FLAGS[brb][3], ('emote', 'brb'))
+        self.assertEqual(flags.FLAG_EMOTES['brb'], brb)
+        waited = match([game(['', ''], 4, long_waits=[True, False])])
+        self.assertEqual(flags.earned([waited], 'account:me'), {brb: 4})
+        self.assertEqual(flags.earned([waited], 'account:them'), {})
+        # (against Golfbot too; not in pass & play, nor in a game saved before waits were noted)
+        self.assertIn(brb, flags.earned([match([game(['', ''], long_waits=[True, False])], (ME, BOT), solo=True)], 'account:me'))
+        self.assertEqual(flags.earned([match([game(['', ''], long_waits=[True, True])], local=True)], 'account:me'), {})
+        self.assertEqual(flags.earned([match([game(['', ''])])], 'account:me'), {})
+
+    def test_how_many_of_the_players_have_each_flag(self):
+        cue = game(['fefefefe', 'dxdx'], 7, winner=0)
+        results = [match([cue]),  # me (earns Wait for my cue...) against them
+                   match([game(['', ''], 9, long_waits=[True, True])], (THEM, {'id': 'browser:abc', 'kind': 'guest'})),
+                   match([game(['', ''], 9, long_waits=[True, False])], (ME, BOT), solo=True),
+                   match([game(['', ''], long_waits=[True, True])], ({'id': 'account:pass', 'kind': 'account'}, THEM), local=True),
+                   match([], ({'id': 'account:none', 'kind': 'account'}, THEM))]
+        share, players = flags.completion(results)
+        # (three players: Golfbot is not one, nor someone with only pass & play or no finished game)
+        self.assertEqual(players, 3)
+        self.assertEqual(share["Wait for my cue..."], 1 / 3)
+        self.assertEqual(share["Give me a min"], 1)
+        self.assertEqual(share["Adult swim"], 0)
+        self.assertEqual(set(share), set(flags.FLAGS))
+        self.assertEqual(flags.completion([]), ({name: 0 for name in flags.FLAGS}, 0))
+
     def test_how_far_along_each_flag_is(self):
         standing = flags.standing([match([game(['dxdxdxfe', 'fe'], 1, winner=0), game(['dxdxdx', 'fe'], 2, winner=0)])], 'account:me')
         self.assertEqual(standing["Here we go..."], (None, 0.6))  # three in a row (the game with a flip is not counted)
@@ -167,7 +195,7 @@ class FlagTests(unittest.TestCase):
 
     def test_what_each_flag_unlocks(self):
         names = list(flags.FLAGS)
-        self.assertEqual(flags.unlocked_emotes(names), ['crocscreech', 'dragging', 'gg', 'giveheart', 'isit', 'pogcat', 'poop', 'ranked', 'rushing', 'save'])
+        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'dragging', 'gg', 'giveheart', 'isit', 'pogcat', 'poop', 'ranked', 'rushing', 'save'])
         self.assertEqual(flags.unlocked(names, 'theme'), ['focus', 'night', 'poker', 'pool'])
         self.assertEqual(flags.FLAG_THEMES, {'poker': "Let's go gambling!", 'pool': 'Adult swim', 'focus': 'Black out!',
                                              'night': 'Just one more game'})
@@ -295,6 +323,44 @@ class FlagServerTests(unittest.TestCase):
         self.move(self.clients[other], 'discard')
         self.assertEqual(self.room.move_log[other], ['d', 'x'])
 
+    def test_a_move_the_table_waited_two_minutes_for_is_saved_with_the_game(self):
+        self.assertEqual(self.room.long_waits, [False, False])
+        seat = self.room.game.current
+        client, other = self.clients[seat], self.clients[1 - seat]
+        # (the last move, and the deal, that many seconds further back)
+        def earlier(seconds):
+            self.room.moved_at -= seconds
+            self.room.round_started_at -= seconds
+        # a move made in good time is nothing
+        earlier(flags.IDLE_SECONDS - 5)
+        self.move(client, 'draw')
+        self.assertEqual(self.room.long_waits, [False, False])
+        # the table then waits two minutes for the next one: noted for whoever kept it waiting
+        earlier(flags.IDLE_SECONDS)
+        self.move(client, 'discard')
+        self.assertEqual(self.room.long_waits, [seat == 0, seat == 1])
+        # (the other player, moving promptly after that, is not marked)
+        self.move(other, 'draw')
+        self.assertEqual(self.room.long_waits, [seat == 0, seat == 1])
+        # it is saved with the game, and a new deal starts with nobody marked
+        self.room.game.phase = 'over'
+        self.room.record_result()
+        self.assertEqual(self.room.history[-1]['long_waits'], [seat == 0, seat == 1])
+        self.room.start_round()
+        self.assertEqual(self.room.long_waits, [False, False])
+        # (a game picked up with no move or deal timed yet does not count its first move)
+        for index in (0, 1):
+            self.move(self.host, 'flip', index=index)
+            self.move(self.guest, 'flip', index=index)
+        self.room.moved_at, self.room.round_started_at = 0, None
+        self.move(self.clients[self.room.game.current], 'draw')
+        self.assertEqual(self.room.long_waits, [False, False])
+        # and with that game saved the flag is theirs, and its emote with it (not the other player's)
+        path = f'/api/lobbies/{self.id}/emote'
+        self.assertEqual(client.get('/api/flags').json()['earned'], ["Give me a min"])
+        self.assertEqual(client.post(path, json={'emote': 'brb'}).status_code, 200)
+        self.assertEqual(other.post(path, json={'emote': 'brb'}).status_code, 403)
+
     def test_the_same_emote_three_times_in_two_seconds_while_playing_is_saved_as_spam(self):
         from unittest import mock
         import server
@@ -326,7 +392,8 @@ class FlagServerTests(unittest.TestCase):
     def test_a_flags_emote_is_sent_only_once_it_is_earned(self):
         path = f'/api/lobbies/{self.id}/emote'
         self.assertEqual(self.host.get('/api/flags').json(), {'earned': [], 'emotes': [], 'themes': [], 'cards': [],
-                                                              'progress': {name: 0 for name in flags.FLAGS}})
+                                                              'progress': {name: 0 for name in flags.FLAGS},
+                                                              'share': {name: 0 for name in flags.FLAGS}})
         self.assertEqual(self.host.post(path, json={'emote': 'rushing'}).status_code, 403)
         self.assertEqual(self.host.post(path, json={'emote': 'luck'}).status_code, 200)
         # a finished game of nothing but flips, saved
@@ -337,6 +404,9 @@ class FlagServerTests(unittest.TestCase):
         self.assertEqual(mine['emotes'], ['rushing'])
         self.assertEqual(mine['progress']["Wait for my cue..."], 100)
         self.assertEqual(mine['progress']["Here we go..."], 0)
+        # (one of the two players has it: half of them)
+        self.assertEqual(mine['share']["Wait for my cue..."], 50.0)
+        self.assertEqual(mine['share']["Here we go..."], 0)
         self.assertEqual(self.host.post(path, json={'emote': 'rushing'}).status_code, 200)
         self.assertEqual(self.guest.post(path, json={'emote': 'rushing'}).status_code, 403)
         profile = self.guest.get('/api/profile', params={'player': self.room.participants[0]['id']}).json()

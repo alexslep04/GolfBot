@@ -133,7 +133,7 @@ class Emote(BaseModel):
     emote: Literal["unamused", "shocked", "laughing", "cackling", "nervous",
                    "pogcat", "woah", "what", "giveheart", "crocscreech", "poop",
                    "thanks", "oops", "wow", "save", "ofc", "luck", "tempo", "ranked", "rushing", "dragging",
-                   "isit", "gg"]
+                   "isit", "gg", "brb"]
 
 
 class Settings(BaseModel):
@@ -322,6 +322,8 @@ class Room:
     # one emote three times in a row inside two seconds (a flag, saved with the game)
     emote_log: list = field(default_factory=list)
     emote_spam: list = field(default_factory=list)
+    # each seat: whether the game waited flags.IDLE_SECONDS for a move of theirs (Give me a min)
+    long_waits: list = field(default_factory=list)
     participants: list = field(default_factory=lambda: [None, None])
     house_rules: bool = False
     house_version: str | None = None
@@ -534,6 +536,7 @@ class Room:
         self.move_log = [[] for _ in self.seats]
         self.emote_log = [[] for _ in self.seats]
         self.emote_spam = [False for _ in self.seats]
+        self.long_waits = [False for _ in self.seats]
         if self.practice and self.house_rules:
             # A saved Play solo run outlives updates, so each new deal is played with
             # the House rules as they are now. Compared rule by rule, not by version:
@@ -680,6 +683,8 @@ class Room:
                              "moves": ["".join(log) for log in self.move_log],
                              # who spammed an emote while it was played (see send_emote)
                              "emote_spam": [bool(spam) for spam in self.emote_spam],
+                             # who kept the table waiting two minutes for a move (Give me a min)
+                             "long_waits": [bool(waited) for waited in self.long_waits],
                              "activations": [sorted(keys) for keys in self.game.activated_rules],
                              "divisors": [self.game.score_divisor(p) for p in range(len(self.seats))]})
         self.history[-1].update(modifier_data(self.game, visible_only=False))
@@ -1367,6 +1372,10 @@ def apply_move(room, token, move):
     else:
         if game is None or room.status != "playing":
             raise HTTPException(409, "This table is not playing a game.")
+        # (how long the table has gone without a move: since the last one, or the deal; a
+        # saved game just picked up again has neither, and its first move is not timed)
+        since = max(room.moved_at or 0, room.round_started_at or 0)
+        waited = time.time() - since if since else 0
         if move.action == "flip" and game.phase == "setup":
             game.opening_reveal(seat, move.index)
         elif move.action in ("set_rule", "set_rules"):
@@ -1427,6 +1436,11 @@ def apply_move(room, token, move):
             # (the move went through: it goes in the seat's log for the flags)
             if room.move_log and seat < len(room.move_log) and move.action in achievements.MOVE_CODES:
                 room.move_log[seat].append(achievements.MOVE_CODES[move.action])
+        # (Give me a min: the move the table had waited two minutes for is this seat's)
+        if move.action not in ("set_rule", "set_rules") and waited >= achievements.IDLE_SECONDS:
+            room.long_waits += [False] * (len(room.seats) - len(room.long_waits))
+            if seat < len(room.long_waits):
+                room.long_waits[seat] = True
     room.track_scores()
     room.pending_reaction = bot_reaction(room, game, before)
     room.record_result()
@@ -1665,8 +1679,12 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                     deliveries.append((ws, sockets, watched))
 
         async def send(ws, sockets, state):
+            # (asyncio.timeout, not wait_for: on Python 3.11 wait_for returns normally when
+            # cancelled just after the send lands, and gather then raises a cancellation
+            # that has lost its message, which the caller's cancel scope will not accept)
             try:
-                await asyncio.wait_for(ws.send_json(state), timeout=3)
+                async with asyncio.timeout(3):
+                    await ws.send_json(state)
             except Exception:
                 sockets.discard(ws)
         # A slow connection must not delay every other player at a large table.
@@ -3145,15 +3163,31 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     def flag_standing(player):
         """How a player stands on every flag (see flags.standing), kept until another match is saved."""
-        key = (player, store.history.saves)
+        debug = debug_mode()
+        key = (player, store.history.saves, debug)
         if key not in flag_cache:
             flag_cache.clear() if len(flag_cache) > 500 else None
-            flag_cache[key] = achievements.standing(store.history.stats_results(), player)
+            standing = achievements.standing(store.history.stats_results(), player)
+            # a debug server hands its people every flag, and with them every emote, theme and
+            # card design a flag unlocks (its demo players keep only what they have earned)
+            if debug and player and not str(player).startswith(('demo:', 'bot:')):
+                standing = {name: (time.time() if at is None else at, 1) for name, (at, _) in standing.items()}
+            flag_cache[key] = standing
         return flag_cache[key]
 
     def flags_for(player):
         """The flags a player has earned: {name: when}."""
         return {name: at for name, (at, _) in flag_standing(player).items() if at is not None}
+
+    flag_shares = {}
+
+    def flag_share():
+        """What percent of the players have earned each flag (to a tenth; see flags.completion),
+        kept until another match is saved."""
+        if flag_shares.get("saves") != store.history.saves:
+            shares, _ = achievements.completion(store.history.stats_results())
+            flag_shares.update(saves=store.history.saves, share={name: round(share * 100, 1) for name, share in shares.items()})
+        return flag_shares["share"]
 
     @app.get("/api/flags")
     async def my_flags(request: Request):
@@ -3164,7 +3198,9 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         earned = [name for name, (at, _) in standing.items() if at is not None]
         return {"earned": sorted(earned), "emotes": achievements.unlocked_emotes(earned),
                 "themes": achievements.unlocked(earned, "theme"), "cards": achievements.unlocked(earned, "card"),
-                "progress": {name: int(progress * 100) for name, (_, progress) in standing.items()}}
+                "progress": {name: int(progress * 100) for name, (_, progress) in standing.items()},
+                # (how many of the players have each: a percent, to a tenth)
+                "share": await asyncio.to_thread(flag_share)}
 
     async def keep_puzzles_made():
         """Today's puzzle and tomorrow's, made ahead (checked every half hour)."""
@@ -3488,8 +3524,11 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             watching = session.token not in room.seats and session.watching == room.id
             if session.token not in room.seats and not watching:
                 raise HTTPException(403, "You do not have a seat in this lobby.")
-            if room.game is None or room.status not in ("playing", "round_over", "finished"):
-                raise HTTPException(409, "Emotes are available at the game table.")
+            # (the players of a table still gathering can emote while they wait: it shows
+            # beside their names in the waiting room)
+            lobby = room.status == "waiting" and not watching
+            if not lobby and (room.game is None or room.status not in ("playing", "round_over", "finished")):
+                raise HTTPException(409, "Emotes are available in the lobby and at the game table.")
             flag = achievements.FLAG_EMOTES.get(body.emote)
             if flag and flag not in await asyncio.to_thread(flags_for, puzzle_player(session)):
                 raise HTTPException(403, f"Earn the flag “{flag}” to use this emote.")
@@ -3498,7 +3537,9 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             seat = room.watch_seats.get(session.token, 0) if watching else None
             slot = room.watch_slots.get(session.token, 0) if watching else None
             player = f"spectator:{slot}" if watching else room.seats.index(session.token)
-            if not watching:
+            # (a waiting room's seats are not settled yet, so what is sent there is not counted
+            # for Biggest yapper)
+            if not watching and not lobby:
                 room.emote_counts += [0] * (len(room.seats) - len(room.emote_counts))
                 room.emote_counts[player] += 1
                 note_emote_spam(room, player, body.emote)
@@ -3704,7 +3745,11 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 if room.game_type == 'many':
                     for key in ('seats', 'names', 'ready', 'wins', 'participants', 'departed', 'avatars'):
                         getattr(room, key).pop(seat)
+                    # their emote goes with them, and those of the seats after move up with their players
+                    room.emotes = {(place - 1 if place > seat else place): {**emote, "player": place - 1 if place > seat else place}
+                                   for place, emote in room.emotes.items() if place != seat}
                 else:
+                    room.emotes.pop(1, None)
                     room.seats[1], room.names[1], room.ready[1] = None, "Waiting...", False
                     room.participants[1] = None
                     room.avatars[1] = DEFAULT_AVATAR
@@ -3900,9 +3945,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                                'watchers': sum(bool(sockets) for sockets in room.watchers.values())}
         entrant = tournament.by_token(session.token)
         match = next((match for match in tournament.live() if entrant and entrant.id in match.players), None)
-        # once it is over, the emotes its players are sending, each for EMOTE_SECONDS: how long
-        # each has been up, so it shows from where it is (none from a saved one: it is over)
-        if tournament.status == 'finished':
+        # while it gathers and once it is over, the emotes its players are sending, each for
+        # EMOTE_SECONDS: how long each has been up, so it shows from where it is (none from a
+        # saved one: it is over)
+        if tournament.status in ('open', 'finished'):
             now = time.time()
             view['emotes'] = [{'entrant': who, 'id': item['id'], 'sequence': item['sequence'],
                                'age': round(now - item['at'], 2)}
@@ -3998,14 +4044,15 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     @app.post('/api/tournaments/{tournament_id}/emote')
     async def tournament_emote(tournament_id: str, body: Emote, request: Request):
-        """A player's emote at the end of a tournament: beside their name in the standings."""
+        """A player's emote in a tournament's lobby or at its end: beside their name in the
+        list of players or the standings."""
         session = session_for(request)
         tournament = find_tournament(tournament_id)
         entrant = tournament.by_token(session.token)
         if entrant is None:
             raise HTTPException(403, "Only the tournament's players can emote here.")
-        if tournament.status != 'finished':
-            raise HTTPException(409, "Emotes open here once the tournament is over.")
+        if tournament.status not in ('open', 'finished'):
+            raise HTTPException(409, "Emotes are for the lobby and for once the tournament is over.")
         flag = achievements.FLAG_EMOTES.get(body.emote)
         if flag and flag not in await asyncio.to_thread(flags_for, puzzle_player(session)):
             raise HTTPException(403, f"Earn the flag “{flag}” to use this emote.")

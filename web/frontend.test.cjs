@@ -396,6 +396,18 @@ test('a profile shows who the player is, their numbers, how they compare with yo
   assert.doesNotMatch(html,/Adult swim/);assert.match(html,/hasn(&#39;|')t completed any flags yet/);
   const done=h.run(`profileHtml(${JSON.stringify({...profile,flags:["Let's go gambling!"]})},null,{accent:'c-s3'})`);
   assert.match(done,/class="panel c-s3 earned record-card flag-card"[^]*?Let(&#39;|')s go gambling!/);assert.doesNotMatch(done,/Adult swim|hourglass|flag-art/);
+  // your own (over the table, from your name tag): also the flags you are part-way to, each with how far along
+  // you are, nearest first; nobody else's, and none you have not started
+  h.run(`myFlags.progress={"Black out!":80,"Here we go...":60,"Adult swim":0,"Let's go gambling!":100};myFlags.share={"Black out!":3}`);
+  const mine=h.run(`profileHtml(${JSON.stringify({...profile,self:true,flags:["Let's go gambling!"]})},null,{accent:'c-s3',sheet:true})`);
+  assert.match(mine,/aria-label="Your Flags"[^]*?class="panel c-s3 earned record-card flag-card"[^]*?gambling![^]*?aria-label="Flags In Progress"[^]*?Black out![^]*?Here we go\.\.\./);
+  assert.equal((mine.match(/class="panel c-fw record-card flag-card"/g)||[]).length,2);assert.doesNotMatch(mine,/Adult swim|flag-art|flag-kind/);
+  assert.match(mine,/<span class="flag-pct">[^]*?<\/span><\/span><h3>Black out!<\/h3>[^]*?>3% of players</);
+  assert.doesNotMatch(h.run(`profileHtml(${JSON.stringify({...profile,flags:["Let's go gambling!"]})},null,{sheet:true})`),/Flags In Progress|Black out!/);
+  // (with none completed yet, yours says so and still lists them; with nothing under way, no heading)
+  assert.match(h.run(`profileHtml(${JSON.stringify({...profile,self:true,flags:[]})},null,{sheet:true})`),/You haven(&#39;|')t completed any flags yet\.[^]*?Flags In Progress[^]*?Black out!/);
+  h.run('myFlags.progress={};myFlags.share={}');
+  assert.doesNotMatch(h.run(`profileHtml(${JSON.stringify({...profile,self:true,flags:[]})},null,{sheet:true})`),/Flags In Progress/);
   // over the table: only the all-time records they hold (none: no section), and their full stats on request
   const sheet=(extra,opts)=>h.run(`profileHtml(${JSON.stringify({...profile,...extra})},${JSON.stringify({player:side('Nathan','nathan',668)})},${JSON.stringify({sheet:true,...opts})})`);
   const none=sheet({records:{}},{});
@@ -979,8 +991,26 @@ test('Friends: a guest is asked to sign in; friends show what they are up to, wi
 test('Flags: each flag is locked for now, with what it would unlock; You has the emote editor in one Emote Bar box',()=>{
   const h=harness();
   const flags=h.run('flagsPaneHtml()');
-  assert.equal(flags.match(/class="panel c-fw record-card flag-card"/g).length,h.run('FLAGS.length'));assert.equal(flags.match(/class="record-slot c-fw"/g).length,h.run('FLAGS.length'));assert.match(flags,/<h3>Wait for my cue\.\.\.<\/h3>/);assert.doesNotMatch(flags,/5, 6, 7/);assert.match(flags,/Adult swim/);assert.match(flags,/<p class="record-note">Text Emote<\/p>/);assert.match(flags,/<p class="record-note">Theme<\/p>/);assert.doesNotMatch(flags,/Rushing\.|Theme: Pool/);
+  assert.equal(flags.match(/class="panel c-fw record-card flag-card"/g).length,h.run('FLAGS.length'));assert.equal(flags.match(/class="record-slot c-fw"/g).length,h.run('FLAGS.length'));assert.match(flags,/<h3>Wait for my cue\.\.\.<\/h3>/);assert.doesNotMatch(flags,/5, 6, 7/);assert.match(flags,/Adult swim/);assert.doesNotMatch(flags,/Rushing\.|Theme: Pool/);
   assert.equal(flags.match(/Not earned yet/g).length,h.run('FLAGS.length'));
+  // the kind of thing each unlocks is right under the thing itself (locked or not), before how it is earned...
+  assert.match(flags,/<span class="flag-art f-word">[^]*?<\/span><p class="record-note flag-kind">Text Emote<\/p><p>Win a PvP game/);
+  assert.match(flags,/<span class="flag-art f-theme">[^]*?<\/span><p class="record-note flag-kind">Theme<\/p><p>Activate Angel Numbers/);
+  assert.equal(flags.match(/class="record-note flag-kind"/g).length,h.run('FLAGS.length'));
+  // ...and where it used to be, how many of the players have completed the flag (once that is known)
+  assert.doesNotMatch(flags,/flag-share/);
+  h.run('myFlags.share={"Wait for my cue...":0.4,"Let\'s go gambling!":12.5,"Adult swim":0,"Good Sport":100,"Take 5!":3};myFlags.earned=["Good Sport"];myFlags.emotes=["gg"]');
+  const shared=h.run('flagsPaneHtml()');
+  assert.match(shared,/<p>Win a PvP game where your only moves[^<]*<\/p><p class="record-note flag-share" aria-label="Completed by 0\.4% of players">0\.4% of players<\/p><\/section>/);
+  assert.match(shared,/777s in a game\.<\/p><p class="record-note flag-share"[^>]*>13% of players<\/p>/);
+  assert.match(shared,/>0% of players</);assert.match(shared,/>3% of players</);
+  assert.match(shared,/class="flag-art f-word open">Good game!<\/span><p class="record-note flag-kind">Text Emote<\/p><p>Play 5 minutes of Golf\.<\/p><p class="record-note flag-share"[^>]*>100% of players<\/p>/);
+  assert.equal(shared.match(/flag-share/g).length,5);
+  // the new flag, and the saying it unlocks
+  assert.match(shared,/<h3>Give me a min<\/h3>[^]*?<p>Go 2 minutes without making a move while a game waits on you\.<\/p>/);
+  assert.equal(h.run('emoteNames.brb'),'Brb!');assert.ok(h.run('TEXT_EMOTES.includes("brb")'));
+  assert.equal(h.run('flagUnlocked("word","brb")'),false);h.run('myFlags.emotes=["brb"]');assert.equal(h.run('flagUnlocked("word","brb")'),true);
+  h.run('myFlags={earned:[],emotes:[],themes:[],cards:[],progress:{},share:{}}');
   const edit=h.run('emoteEditHtml()');
   assert.match(edit,/class="emote-compact"/);assert.match(edit,/Emote Bar/);assert.match(edit,/Unequipped Emotes/);
   assert.match(edit,/class="emote-choices bar faces" data-kind="faces"/);assert.match(edit,/class="emote-choices bar words" data-kind="words"/);
@@ -1045,6 +1075,96 @@ test('the emote bar shows the emotes chosen in Settings > Emotes, in their order
   h.run('prefs.emoteWords="ranked,nope,ranked,luck"');assert.equal(bar('words'),'ranked,luck');
 });
 
+test('a lobby has the chat button in your own name card, its emotes float from it, and each emote shows beside its sender\'s name',()=>{
+  const h=harness();
+  const waiting={id:'t1',name:'Friday Golf',status:'waiting',game:null,game_type:'many',best_of:3,series_mode:'wins',first:'random',players:3,capacity:8,round:0,version:1,
+    viewer:0,names:['Ann','Bob <b>','Cy'],avatars:['dog','dog','dog'],connected:[true,true,true],rules:{},emotes:[]};
+  h.run(`opponentEmotesMuted=false;page="room";state=${JSON.stringify(waiting)};renderRoom()`);
+  let html=h.nodes.get('app').innerHTML;
+  // the table's chat button, in this player's own card only, with the menu shut; nobody has said anything yet
+  assert.match(html,/<div class="list-item c-s0 lobby-me">/);assert.equal((html.match(/lobby-me/g)||[]).length,1);
+  assert.match(html,/<button type="button" class="icon-btn lobby-emote-btn" data-lobby-emotes aria-expanded="false" aria-label="Quick emotes">/);
+  assert.equal((html.match(/data-lobby-emotes/g)||[]).length,1);assert.ok(html.indexOf('data-lobby-emotes')<html.indexOf('Bob &lt;b&gt;'));
+  assert.doesNotMatch(html,/emote-pop|data-emote=|lobby-say/);
+  // pressed, the faces and sayings on this player's bar and the bell float from it (the table's own menu)
+  h.run('lobbyEmotesOpen=true;redrawLobby()');html=h.nodes.get('app').innerHTML;
+  assert.match(html,/aria-expanded="true" aria-label="Quick emotes">.*<\/button><div class="emote-pop lobby-pop" role="group" aria-label="Quick emotes">/);
+  assert.match(html,/data-emote="unamused"/);assert.match(html,/data-emote="luck"/);assert.match(html,/data-emote-mute/);assert.doesNotMatch(html,/summary-emotes/);
+  // (it stays open through a table update, and is shut again by the time a game is on)
+  h.run(`accept(${JSON.stringify({...waiting,connected:[true,true,false]})})`);assert.match(h.nodes.get('app').innerHTML,/lobby-pop/);
+  h.run('lobbyEmotesOpen=false;redrawLobby()');assert.doesNotMatch(h.nodes.get('app').innerHTML,/emote-pop/);
+  // an update with Bob's emote: a bubble in his row, in his color, with a copy of his name holding its place
+  h.run(`accept(${JSON.stringify({...waiting,emotes:[{id:'luck',player:1,sequence:1,remaining_ms:4000}]})})`);
+  html=h.nodes.get('app').innerHTML;
+  assert.match(html,/<span class="lobby-say" data-say="1:1" data-emote-player="1"><span class="lobby-say-gap" aria-hidden="true">Bob &lt;b&gt;<\/span><span class="spectator-emote from-left cup-emote c-s1" role="status" aria-label="Bob &lt;b&gt;: Good luck!" style="animation-delay:-\d+ms"/);
+  assert.equal((html.match(/class="lobby-say"/g)||[]).length,1);
+  // drawn again while it shows, the bubble keeps the timing it is running on (a later one would make it skip ahead)...
+  h.run(`root.querySelectorAll=()=>[{dataset:{say:"1:1"},matches:()=>false,querySelector:()=>({getAttribute:()=>"animation-delay:-7ms"})}]`);
+  h.run('renderRoom()');assert.match(h.nodes.get('app').innerHTML,/data-say="1:1".*aria-label="Bob &lt;b&gt;: Good luck!" style="animation-delay:-7ms"/);
+  // ...and Bob's next emote is another bubble (named for its own sequence), starting from its beginning
+  h.run(`accept(${JSON.stringify({...waiting,emotes:[{id:'wow',player:1,sequence:2,remaining_ms:4000}]})})`);
+  assert.match(h.nodes.get('app').innerHTML,/data-say="1:2" data-emote-player="1">.*aria-label="Bob &lt;b&gt;: Wow!" style="animation-delay:-[0-9]ms"/);
+  h.run('root.querySelectorAll=()=>[]');
+  // (the page is patched in place, but never one emote's bubble into another's: the new one replaces it, and so comes in as new)
+  const swapped=h.run(`(()=>{const made=(say)=>({nodeType:1,nodeName:"SPAN",dataset:{say},replaced:null,replaceWith(node){this.replaced=node;},isEqualNode:()=>true});
+    const old=made("1:1"),next=made("1:2"),same=made("1:1"),again=made("1:1");morph(old,next);morph(same,again);return [old.replaced===next,same.replaced===null];})()`);
+  assert.deepEqual([...swapped],[true,true]);
+  // Bob leaves and Cy moves up to his seat: Cy's emote moves up with them, and Bob's is gone
+  h.run(`accept(${JSON.stringify({...waiting,players:2,names:['Ann','Cy'],avatars:['dog','dog'],connected:[true,true],emotes:[{id:'laughing',player:1,sequence:3,remaining_ms:3000}]})})`);
+  html=h.nodes.get('app').innerHTML;
+  assert.match(html,/data-emote-player="1">.*aria-label="Cy: Laughing"/);assert.doesNotMatch(html,/: Good luck!"/);
+  assert.equal(h.run('JSON.stringify(Object.keys(activeEmotes))'),'["1"]');
+  // with the others muted, theirs do not show
+  h.run(`opponentEmotesMuted=true;accept(${JSON.stringify({...waiting,emotes:[{id:'wow',player:2,sequence:4,remaining_ms:4000}]})})`);
+  assert.doesNotMatch(h.nodes.get('app').innerHTML,/lobby-say/);
+  h.run('opponentEmotesMuted=false;clearEmotes()');
+  // a tournament's lobby: the button for those who have joined, and what each sends beside their name
+  h.run('centerAvatar=()=>{}');
+  const cup={id:'cup1',name:'Friday Cup',format:'single',format_name:'Single elimination',seeding:'mmr',fill:'ai',ranked:false,capacity:32,host:'e1',champion:null,status:'open',can_start:true,
+    settings:{best_of:1,series_mode:'wins',house_rules:true,rules:{}},sitting_out:{},standings:[],matches:[],
+    entrants:[{id:'e1',name:'Ann',avatar:'a',ai:false,seed:1,rating:1100},{id:'e2',name:'Bob',avatar:'a',ai:false,seed:2,rating:1000}],
+    emotes:[{entrant:'e2',id:'thanks',sequence:5,age:0.5}],you:{entrant:'e1',host:true,match:null,room_id:null}};
+  h.run(`page="tournament";tournament=${JSON.stringify(cup)};renderTournament()`);
+  html=h.nodes.get('app').innerHTML;
+  assert.match(html,/<div class="list-item c-s0 lobby-me">/);assert.equal((html.match(/data-lobby-emotes/g)||[]).length,1);
+  assert.ok(html.indexOf('data-lobby-emotes')<html.indexOf('data-tournament-remove'));assert.doesNotMatch(html,/emote-pop|data-cup-emote/);
+  h.run('lobbyEmotesOpen=true;redrawLobby()');html=h.nodes.get('app').innerHTML;
+  assert.match(html,/<div class="emote-pop lobby-pop"/);assert.match(html,/data-cup-emote="luck"/);assert.doesNotMatch(html,/data-cup-emotes|data-emote-mute/);
+  // (an emote the tournament's last answer brought, a moment old: shown from its start)
+  assert.match(html,/<span class="lobby-say" data-say="e2:5"><span class="lobby-say-gap" aria-hidden="true">Bob<\/span><span class="spectator-emote from-left cup-emote c-s1" role="status" aria-label="Bob: Thanks!" style="animation-delay:-[0-9]ms"/);
+  // it stays for its four seconds though the tournament stops listing it sooner; Bob's next one is another bubble
+  h.run('tournament.emotes=[];renderTournament()');assert.match(h.nodes.get('app').innerHTML,/data-say="e2:5"/);
+  h.run('tournament.emotes=[{entrant:"e2",id:"wow",sequence:6,age:0.2}];renderTournament()');
+  html=h.nodes.get('app').innerHTML;assert.match(html,/data-say="e2:6">.*aria-label="Bob: Wow!"/);assert.doesNotMatch(html,/e2:5/);
+  // (one already well under way when the page first sees it picks up part-way through)
+  h.run('cupEmoteShown.clear();tournament.emotes=[{entrant:"e2",id:"oops",sequence:7,age:3}];renderTournament()');
+  assert.match(h.nodes.get('app').innerHTML,/data-say="e2:7">.*aria-label="Bob: Oops!" style="animation-delay:-30\d\dms"/);
+  // someone who has not joined has no button; and the menu goes with the lobby once the tournament starts
+  h.run('tournament.you={entrant:null,host:false,match:null,room_id:null};renderTournament()');
+  assert.doesNotMatch(h.nodes.get('app').innerHTML,/data-lobby-emotes|lobby-pop/);
+  h.run('lobbyEmotesOpen=false');
+});
+
+test('a mouse wheel turned up or down scrolls an emote strip sideways',()=>{
+  const h=harness();const [wheel]=h.listeners.wheel;
+  const marks=[];Object.assign(h.context.document.documentElement.classList,{add:(name)=>marks.push('+'+name),remove:(name)=>marks.push('-'+name),contains:()=>false});
+  const strip={scrollWidth:600,clientWidth:300,moved:0,scrollBy({left,behavior}){assert.equal(behavior,'instant');this.moved+=left;}};
+  const turn=(more,over=strip)=>{const event={deltaY:100,deltaX:0,deltaMode:0,ctrlKey:false,stopped:false,preventDefault(){this.stopped=true;},
+    target:{closest:(selector)=>(assert.equal(selector,'.emote-faces, .emote-words'),over)},...more};wheel(event);return event.stopped;};
+  assert.equal(turn(),true);assert.equal(strip.moved,100);
+  // (the strips' snapping is off from then on, and back once the screen is touched: see :root.wheeled)
+  assert.deepEqual(marks,['+wheeled']);
+  // (the page's other pointerdown listeners want more of a page than this harness has)
+  const press=(pointerType)=>{for(const down of h.listeners.pointerdown) try{down({pointerType,target:{closest:()=>null}});}catch{}};
+  press('mouse');assert.deepEqual(marks,['+wheeled']);press('touch');assert.deepEqual(marks,['+wheeled','-wheeled']);
+  assert.equal(turn({deltaY:-40}),true);assert.equal(strip.moved,60);
+  // (a wheel that counts in lines)
+  assert.equal(turn({deltaY:3,deltaMode:1}),true);assert.equal(strip.moved,156);
+  // left alone: a sideways scroll, a pinch, a strip with nothing more to show, and anywhere else on the page
+  assert.equal(turn({deltaX:120,deltaY:10}),false);assert.equal(turn({ctrlKey:true}),false);
+  assert.equal(turn({},{...strip,scrollWidth:300}),false);assert.equal(turn({},null),false);assert.equal(strip.moved,156);
+});
+
 test('an emote added to the game later starts off the bar, for a new player and for one with a saved bar',()=>{
   const fresh=harness();fresh.run('myFlags.emotes=["save","ranked"]');
   fresh.run('TEXT_EMOTES.push("later");emoteNames.later="Later!";FACE_EMOTES.push("smug");emoteNames.smug="Smug"');
@@ -1082,6 +1202,55 @@ test('every match on the Match history page is drawn as a whole card, not only t
   const match=(id)=>({id,lobby_name:'Table '+id,names:['Ann','Bo'],viewer:0,winner:0,points:[3,9],wins:[1,0],status:'finished',rounds:[{round:1,scores:[3,9],winner:0,ended_at:1}],updated_at:1});
   const html=h.run(`${JSON.stringify([match('a'),match('b'),match('c')])}.map((match) => matchArticleHtml(match)).join("")`);
   assert.equal((html.match(/<article class="panel c-fw">/g)||[]).length,3);assert.equal((html.match(/class="meta"/g)||[]).length,3);
+});
+
+test('Match history draws a card\'s table lazily: its head at once, its games a part at a time as it nears the screen',()=>{
+  const h=harness();
+  const match=(id,games)=>({id,lobby_name:'Table '+id,names:['Ann','Golfbot'],solo:true,viewer:0,winner:null,points:[games*3,games*9],wins:[games,0],status:'ended',updated_at:1,
+    rounds:Array.from({length:games},(_,i)=>({round:i+1,scores:[3,9],winner:0,ended_at:1}))});
+  h.run(`historyLists.solo={matches:${JSON.stringify([match('a',4),match('b',45),match('c',4)])},offset:null}`);
+  const html=h.run('historyPaneHtml("solo")');
+  // the first couple of cards whole when they are short; a long one, and any further down, with the room for its table held
+  assert.equal((html.match(/<article class="panel c-fw">/g)||[]).length,3);assert.equal((html.match(/<thead>/g)||[]).length,1);
+  assert.equal((html.match(/<tr><th scope="row">\d+<\/th>/g)||[]).length,4);
+  assert.match(html,/<div class="match-lazy" data-match-body="b" data-keep="match:b:45" style="min-height:\d+px"><p class="loading">Loading games…<\/p><\/div>/);
+  assert.match(html,/data-match-body="c" data-keep="match:c:4"/);assert.doesNotMatch(html,/data-match-body="a"/);
+  // (every card still has its name, its chips and its winner at once)
+  assert.equal((html.match(/class="match-winner"/g)||[]).length,3);assert.equal((html.match(/class="meta"/g)||[]).length,3);
+  // the table goes in a part at a time: its head and first games, then each next part as a table of its own
+  // under it with the first one's columns, the last with the totals
+  const made=[];
+  const el={dataset:{matchBody:'b'},isConnected:true,style:{minHeight:'9px'},offsetHeight:0,innerHTML:'',wrap:null,
+    querySelector(what){if(what==='.table-wrap') return this.wrap; if(what==='table') return {};return null;}};
+  const wrap={insertAdjacentHTML:(where,part)=>{assert.equal(where,'beforeend');made.push(part);},querySelectorAll:()=>[],
+    querySelector:()=>({offsetWidth:300,getBoundingClientRect:()=>({width:300}),querySelectorAll:()=>[40,90,90,80].map(width=>({getBoundingClientRect:()=>({width})}))})};
+  assert.equal(h.run('fillMatchRows')(el),false);
+  assert.match(el.innerHTML,/^<div class="table-wrap"><div><table class="match-table"><thead>/);assert.doesNotMatch(el.innerHTML,/tfoot|match-rows/);
+  assert.equal((el.innerHTML.match(/<tr><th scope="row">/g)||[]).length,20);
+  el.wrap=wrap;
+  assert.equal(h.run('fillMatchRows')(el),false);assert.equal(el.dataset.filled,undefined);assert.equal(el.style.minHeight,'9px');
+  assert.match(made[0],/^<div class="match-rows" style="contain-intrinsic-block-size:auto \d+px;width:300px"><table class="match-table match-part"><colgroup><col style="width:40px"><col style="width:90px"><col style="width:90px"><col style="width:80px"><\/colgroup><tbody><tr><th scope="row">21<\/th>/);
+  assert.doesNotMatch(made[0],/thead|tfoot/);assert.equal((made[0].match(/<tr><th scope="row">\d/g)||[]).length,20);
+  assert.equal(h.run('fillMatchRows')(el),true);assert.equal(el.dataset.filled,'');assert.equal(el.style.minHeight,'');
+  assert.match(made[1],/<th scope="row">41<\/th>[^]*<th scope="row">45<\/th>[^]*<tfoot><tr><th scope="row">Total<\/th>/);assert.equal(made.length,2);
+  // (a card that has left the page, or whose match is no longer listed, is dropped)
+  assert.equal(h.run('fillMatchRows')({dataset:{matchBody:'b'},isConnected:false}),true);assert.equal(h.run('fillMatchRows')({dataset:{matchBody:'zz'},isConnected:true}),true);
+  // a page drawn again leaves a table that was drawn into its card as it is (and any other node is patched as ever)
+  const kept=h.run(`(()=>{const node=(keep,equal=false)=>({nodeType:1,nodeName:"DIV",dataset:{keep},attributes:[],touched:false,isEqualNode(){this.touched=true;return equal;},hasAttribute:()=>true,getAttribute:()=>null,setAttribute(){},childNodes:[],replaceWith(){this.touched=true;}});
+    const drawn=node("match:b:45"),again=node("match:b:45"),other=node("match:b:45"),grown=node("match:b:46",true);morph(drawn,again);morph(other,grown);return [drawn.touched,other.touched];})()`);
+  assert.deepEqual([...kept],[false,true]);
+  // a match's own sheet does the same with a long match, and draws a short one whole
+  assert.match(h.run(`matchArticleHtml(${JSON.stringify(match('d',45))},true,20)`),/class="match-lazy" data-match-body="d"/);
+  assert.match(h.run(`matchArticleHtml(${JSON.stringify(match('e',20))},true,20)`),/^<p class="match-winner">[^]*<div class="table-wrap"><table class="match-table"><thead>[^]*<tfoot>/);
+});
+test('a rule\'s parts in the stats tables are marked in the table itself (no :has() rule that restyles the whole page)',()=>{
+  const h=harness();
+  const entry={profile:{label:'Ann'},all:{known_activation_games:3,rule_activations:[{name:'Royal pairs',rate:.5,games:2,win_rate:.5,subrules:[{name:'Kings',rate:.2,games:1,win_rate:1},{name:'Queens',rate:.2,games:1,win_rate:0}]},{name:'Beggars',rate:.1,games:1,win_rate:0}]}};
+  const html=h.run(`ruleActivationsHtml(${JSON.stringify(entry)},"all")`);
+  assert.match(html,/<tr class="has-parts"><th>Royal pairs<\/th>/);assert.match(html,/<tr class="sub-rule"><th>[^]*?Kings<\/th>/);assert.match(html,/<tr class="sub-rule sub-last"><th>[^]*?Queens<\/th>/);
+  assert.match(html,/<tr><th>Beggars<\/th>/);
+  const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8').replace(/\/\*[^]*?\*\//g,'');
+  assert.doesNotMatch(css,/:has\(\s*\+|:has\(\s*tfoot/);
 });
 
 test('the results leaderboard ranks each player, tied margins sharing a place, and more rows load after the first',()=>{

@@ -81,9 +81,10 @@ const emoteNames = {
   dragging: "Dragging.",
   isit: "Is it in you?",
   gg: "Good game!",
+  brb: "Brb!",
 };
 // these are said in words, as a speech bubble, rather than shown as a face
-const TEXT_EMOTES = ["luck", "thanks", "oops", "wow", "save", "ofc", "tempo", "ranked", "rushing", "dragging", "isit", "gg"];
+const TEXT_EMOTES = ["luck", "thanks", "oops", "wow", "save", "ofc", "tempo", "ranked", "rushing", "dragging", "isit", "gg", "brb"];
 // faces kept out of sight for now: not offered on the bar or in Settings (one sent
 // from elsewhere still shows, by its name above)
 // (Heart, Pog cat, Croc screech and Poop are not hidden: they are flags' to unlock)
@@ -121,6 +122,17 @@ function syncEmotes(next) {
     emoteTable = next.id;
     emoteRound = next.round;
   }
+  if (!next.game) {
+    // a waiting room's seats move up when someone leaves, and their emotes with them:
+    // what shows there is what the table lists, by whoever is in each seat now
+    for (const key of Object.keys(activeEmotes)) {
+      const listed = (next.emotes || []).find((item) => String(item.player) === key);
+      if (listed?.sequence === activeEmotes[key].sequence) continue;
+      clearTimeout(emoteTimers[key]);
+      delete activeEmotes[key];
+    }
+    emoteSeen = Object.fromEntries(Object.entries(activeEmotes).map(([key, item]) => [key, item.sequence]));
+  }
   for (const item of next.emotes || []) {
     if (!emoteNames[item.id] || item.sequence <= (emoteSeen[item.player] || 0))
       continue;
@@ -142,7 +154,7 @@ function syncEmotes(next) {
   }
 }
 async function sendEmote(id) {
-  if (!state?.game) return;
+  if (!state?.game && state?.status !== "waiting") return;
   const roomId = state.id;
   try {
     const next = await api(`/api/lobbies/${roomId}/emote`, "POST", {
@@ -152,6 +164,52 @@ async function sendEmote(id) {
   } catch (error) {
     toast(error.message);
   }
+}
+/*
+ * A lobby's emotes (a table's waiting room, a tournament gathering its players): the chat
+ * button in your own name card opens the quick emotes, floating up from it as they do from
+ * the table's; and what each player sends shows beside their name in the list of players,
+ * as a spectator's bubble in their color with its tail toward the name.
+ */
+let lobbyEmotesOpen = false;
+/** The chat button (the table's own) and, once it is pressed, the quick emotes floating
+ *  from it: `buttons` are the faces and sayings. They go at the end of your own row. */
+const lobbyEmoteMenu = (buttons) =>
+  `<button type="button" class="icon-btn lobby-emote-btn" data-lobby-emotes aria-expanded="${lobbyEmotesOpen}" aria-label="Quick emotes">${icon("text.bubble.fill", 30)}</button>${lobbyEmotesOpen ? `<div class="emote-pop lobby-pop" role="group" aria-label="Quick emotes">${buttons}</div>` : ""}`;
+/** The lobby on screen, drawn again (its emote menu opened or closed). */
+function redrawLobby() {
+  if (page === "tournament") return renderTournament();
+  if (page === "room" && state && !state.game) renderRoom();
+}
+/** Away with the lobby's emote menu, where it is (nothing else on the page is redrawn:
+ *  the tap that closes it may be on its way to another button). */
+function closeLobbyEmotes() {
+  lobbyEmotesOpen = false;
+  document.querySelector(".lobby-pop")?.remove();
+  document.querySelector("[data-lobby-emotes]")?.setAttribute("aria-expanded", "false");
+}
+/**
+ * A player's emote in their row of a lobby's list: `who` is their name as the row letters
+ * it and `age` how long the emote has been up, in ms. It floats over the row (which never
+ * moves for it), as near the name as the row has room for: an unseen copy of the name
+ * holds its place, and gives way when the row is too narrow for both.
+ */
+function lobbyEmoteHtml(id, who, name, color, age, key, attrs = "") {
+  if (!emoteNames[id] || !(age < 4000)) return "";
+  attrs = `data-say="${e(key)}"${attrs && ` ${attrs}`}`;
+  const art = TEXT_EMOTES.includes(id) ? `<b class="spectator-say">${e(emoteNames[id])}</b>` : `<img src="${appPath(`/static/emotes/${id}.png`)}" alt="">`;
+  return `<span class="lobby-say" ${attrs}><span class="lobby-say-gap" aria-hidden="true">${who}</span><span class="spectator-emote from-left cup-emote ${color}" role="status" aria-label="${e(name)}: ${e(emoteNames[id])}" style="${sayStyle(key, age)}">${art}</span></span>`;
+}
+/**
+ * How far into its four seconds an emote's bubble starts: `age` ms, for one drawn now. One
+ * already on the page (`key` names the emote: who sent it, and its sequence) keeps what it
+ * was drawn with, however often the page is drawn again: a later age put on a bubble that
+ * is already running would be added to the time it has run, and it would skip ahead.
+ */
+function sayStyle(key, age) {
+  const drawn = [...(root.querySelectorAll?.("[data-say]") ?? [])].find((node) => node.dataset.say === key);
+  const bubble = drawn?.matches(".spectator-emote") ? drawn : drawn?.querySelector(".spectator-emote");
+  return bubble?.getAttribute("style") || `animation-delay:-${Math.max(0, Math.round(age))}ms`;
 }
 
 /* ---------- small helpers ---------- */
@@ -354,6 +412,10 @@ let shownFirstPage = false;
  */
 function morph(from, to) {
   if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) return from.replaceWith(to);
+  // (what was drawn into it later, a piece at a time, is left as it is: a match's table, see fillMatchBody)
+  if (from.nodeType === 1 && from.dataset.keep && from.dataset.keep === to.dataset.keep) return;
+  // (an emote's bubble is never made into another's: a new one takes its place, and comes in as new)
+  if (from.nodeType === 1 && from.dataset.say !== to.dataset.say) return from.replaceWith(to);
   if (from.nodeType !== 1) {
     if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
     return;
@@ -2515,6 +2577,11 @@ function waitingRoom() {
   const many = state.game_type === "many";
   const url = `${location.origin}${appPath(`/lobby/${state.id}`)}`;
   const seatColor = (seat) => `c-s${seat % 8}`;
+  // what each player is saying, beside their name (it goes when its time is up: see syncEmotes)
+  const said = (seat, seatName) => {
+    const item = activeEmotes[seat];
+    return item ? lobbyEmoteHtml(item.id, `${seat === state.viewer ? youStar() : ""}${e(seatName)}`, seatName, seatColor(seat), 4000 - (item.ends - Date.now()), `${seat}:${item.sequence}`, `data-emote-player="${seat}"`) : "";
+  };
   chipMatch = state;
   // a table update redraws the room, which closes sheets: the rules stay open
   const rulesOpen = !sheetRoot.hidden && "lobbyRules" in sheetRoot.dataset;
@@ -2527,7 +2594,7 @@ function waitingRoom() {
     `<div class="page">${pageHead("data-leave")}<div class="stack wide">
     <div class="stack">${tabTitle(state.name, "", "table")}<div class="meta center"><span class="pill">${e(matchLength(state))}</span><span class="pill">${state.players}/${state.capacity} players</span><span class="pill">${e(starter[state.first])}</span>${rulesChip(state)}</div></div>
     <div class="share">${field("Invite Link", `<input readonly aria-label="Lobby invite link" value="${e(url)}">`, "link")}<button type="button" class="close-btn c-fw share-copy" data-copy="${e(url)}" aria-label="Copy the invite link">${icon("doc.on.doc.fill", 30)}<span>Copy</span></button></div>
-    <div class="list">${state.names.map((seatName, seat) => `<div class="list-item ${seatColor(seat)}">${!many && seat === 1 && state.players < 2 ? `<span class="avatar-badge ${seatColor(seat)}">${icon("person.fill", 24, { idle: false })}</span>` : avatarBadge(state.avatars?.[seat], seatColor(seat))}<div class="grow"><strong>${seat === state.viewer ? youStar() : ""}${e(seatName)}</strong><small>${seat === 0 ? "Host" : "Player " + (seat + 1)} · ${state.connected[seat] ? "connected" : !many && seat === 1 ? "seat open" : "offline"}</small></div></div>`).join("")}</div>
+    <div class="list">${state.names.map((seatName, seat) => `<div class="list-item ${seatColor(seat)}${seat === state.viewer ? " lobby-me" : ""}">${!many && seat === 1 && state.players < 2 ? `<span class="avatar-badge ${seatColor(seat)}">${icon("person.fill", 24, { idle: false })}</span>` : avatarBadge(state.avatars?.[seat], seatColor(seat))}<div class="grow lobby-who"><strong>${seat === state.viewer ? youStar() : ""}${e(seatName)}</strong><small>${seat === 0 ? "Host" : "Player " + (seat + 1)} · ${state.connected[seat] ? "connected" : !many && seat === 1 ? "seat open" : "offline"}</small>${said(seat, seatName)}</div>${seat === state.viewer ? lobbyEmoteMenu(emoteButtons()) : ""}</div>`).join("")}</div>
     <p class="hint dark">${many ? "The host starts once at least three players have joined." : "The game starts automatically when a friend joins."}</p>
     </div><div class="stack">${state.viewer === 0 ? `<button type="button" class="btn c-p3" data-invite-open>${tilted("person.fill.badge.plus", 32)}<span>${padTag("x")}Invite a Player</span></button>` : ""}${!many ? "" /* a 2-player table starts by itself: the hint above says so */ : `<div class="row">${state.viewer === 0 ? `<button type="button" class="btn c-p1 grow" data-action="start" ${state.players < 3 ? "disabled" : ""}>${tilted("play.fill", 32)}<span>${padTag("y")}Start Game</span></button>` : `<div class="btn c-fw grow" style="font-size:1.8rem" role="status">Waiting for players…</div>`}</div>`}</div></div>`,
   );
@@ -2635,6 +2702,7 @@ function renderRoom() {
   if (!state) return;
   document.title = `${state.name} · Golf`;
   if (!state.game) return waitingRoom();
+  lobbyEmotesOpen = false; // (the waiting is over: its emote menu is not left open for the next lobby)
   closeSheetIfStale();
   renderBoard();
 }
@@ -3143,22 +3211,168 @@ function matchMetaHtml(saved) {
   const ended = match.last_game_ended_at || Math.max(...match.rounds.map((game) => game.ended_at || 0)) || match.updated_at;
   return `<div class="meta"><span class="pill">${e(dateLabel(ended))}</span>${match.solo ? `<span class="pill">Vs Golfbot</span>` : ""}<span class="pill">${e(matchLength(match))}</span><span class="pill">${e(status)}</span><span class="pill">${e(match.patch || "Earlier patches")}</span></div>`;
 }
-function matchArticleHtml(saved, bare = false) {
-  const match = {
-    ...saved,
-    names: saved.names.map((name, seat) => (saved.solo && seat === 1 ? "Golfbot" : name)),
-  };
+/**
+ * A saved match as a card: its name and chips, who won, and its table (a row a game, then
+ * the totals). `bare`: only the result and the table, for a sheet that is the card itself.
+ * A match of more than `eager` games leaves its table to be drawn later, a few rows at a
+ * time (see fillMatchBody): the space it will take is held meanwhile.
+ */
+function matchArticleHtml(saved, bare = false, eager = Infinity) {
+  const match = shownMatch(saved);
   const winner = match.winner === null ? "No overall winner" : match.names[match.winner];
-  const status =
-    {
-      finished: "Completed",
-      in_progress: "In progress",
-      abandoned: "Abandoned",
-      interrupted: "Interrupted by server restart",
-    }[match.status] || match.status;
-  const ended = match.last_game_ended_at || Math.max(...match.rounds.map((game) => game.ended_at || 0)) || match.updated_at;
-  // (`bare`: only the result and the table, for a sheet that is the card itself, its name and chips at its head)
-  return `${bare ? "" : `<article class="panel c-fw"><h2>${e(match.lobby_name)}</h2>`}${bare ? "" : matchMetaHtml(saved)}<p class="match-winner">${tilted("trophy.fill", 22, { style: "--fill:var(--p3);--stroke:var(--paper)" })}<span>Overall winner:</span>${match.winner === null ? e(winner) : matchPlayer(match, match.winner)}</p><div class="table-wrap"><table class="match-table"><thead><tr><th scope="col">Game</th>${match.names.map((name, p) => `<th scope="col">${matchPlayer(match, p)}</th>`).join("")}<th scope="col">Winner</th></tr></thead><tbody>${match.rounds.map((game) => `<tr><th scope="row">${game.round}</th>${game.scores.map((score, p) => `<td>${ptsInline(score, `mh:${match.id}:${game.round}:${p}`, p)}</td>`).join("")}<td>${game.winner === null ? "Draw" : matchPlayer(match, game.winner)}</td></tr>`).join("")}</tbody><tfoot><tr><th scope="row">Total</th>${match.points.map((score, p) => `<td>${ptsInline(score, `mh:${match.id}:total:${p}`, p)}</td>`).join("")}<td></td></tr><tr><th scope="row">Wins</th>${match.wins.map((wins) => `<td>${wins}</td>`).join("")}<td></td></tr></tfoot></table></div>${bare ? "" : "</article>"}`;
+  let table;
+  if (match.rounds.length > eager) {
+    lazyMatches.set(String(match.id), saved);
+    // (as tall as the table will be: its head, a row a game, the totals and the wins)
+    table = `<div class="match-lazy" data-match-body="${e(match.id)}" data-keep="match:${e(match.id)}:${match.rounds.length}" style="min-height:${Math.round((match.rounds.length + 2) * matchRowHeight.row + matchRowHeight.head)}px"><p class="loading">Loading games…</p></div>`;
+  } else table = matchTableHtml(match);
+  return `${bare ? "" : `<article class="panel c-fw"><h2>${e(match.lobby_name)}</h2>`}${bare ? "" : matchMetaHtml(saved)}<p class="match-winner">${tilted("trophy.fill", 22, { style: "--fill:var(--p3);--stroke:var(--paper)" })}<span>Overall winner:</span>${match.winner === null ? e(winner) : matchPlayer(match, match.winner)}</p>${table}${bare ? "" : "</article>"}`;
+}
+/** A saved match as it is shown: Golfbot under its own name. */
+const shownMatch = (saved) => ({ ...saved, names: saved.names.map((name, seat) => (saved.solo && seat === 1 ? "Golfbot" : name)) });
+/** The rows of a match's table for its games from `from` up to (not including) `to`. */
+const matchRowsHtml = (match, from = 0, to = Infinity) =>
+  match.rounds
+    .slice(from, to)
+    .map((game) => `<tr><th scope="row">${game.round}</th>${game.scores.map((score, p) => `<td>${ptsInline(score, `mh:${match.id}:${game.round}:${p}`, p)}</td>`).join("")}<td>${game.winner === null ? "Draw" : matchPlayer(match, game.winner)}</td></tr>`)
+    .join("");
+/**
+ * A match's table (`match` as shownMatch gives it): a row a game, then the totals and the
+ * wins. With `to`, one part of it: the games from `from` up to (not including) `to`, under
+ * the table's head if they are its first and over its totals if they are its last. Each
+ * part is a table of its own in a box of its own: a later part goes under the first in
+ * the same frame, with the first one's `columns` (see matchColumns), so the parts read
+ * as one table; and its box (.match-rows) the browser leaves undrawn while it is off the
+ * screen. (Not the first part's: its columns are the measure of the others, so it is
+ * always laid out.)
+ */
+function matchTableHtml(match, from = 0, to = Infinity, columns = null) {
+  const head = from ? "" : `<thead><tr><th scope="col">Game</th>${match.names.map((name, p) => `<th scope="col">${matchPlayer(match, p)}</th>`).join("")}<th scope="col">Winner</th></tr></thead>`;
+  const foot = to < match.rounds.length ? "" : `<tfoot><tr><th scope="row">Total</th>${match.points.map((score, p) => `<td>${ptsInline(score, `mh:${match.id}:total:${p}`, p)}</td>`).join("")}<td></td></tr><tr><th scope="row">Wins</th>${match.wins.map((wins) => `<td>${wins}</td>`).join("")}<td></td></tr></tfoot>`;
+  const part = from ? ` match-part"><colgroup>${columns.cols.map((width) => `<col style="width:${width}px">`).join("")}</colgroup>` : `">`;
+  const table = `<table class="match-table${part}${head}<tbody>${matchRowsHtml(match, from, to)}</tbody>${foot}</table>`;
+  if (to === Infinity) return `<div class="table-wrap">${table}</div>`;
+  // (about as tall as it will be, for while it is off the screen and not laid out)
+  const tall = Math.round((Math.min(to, match.rounds.length) - from + (foot ? 2 : 0)) * matchRowHeight.row + (from ? 0 : matchRowHeight.head));
+  return from ? `<div class="match-rows" style="contain-intrinsic-block-size:auto ${tall}px;width:${columns.width}px">${table}</div>` : `<div class="table-wrap"><div>${table}</div></div>`;
+}
+/** How wide the first part of a match's table came out, and each of its columns: what its later parts are given. */
+function matchColumns(wrap) {
+  const first = wrap.querySelector("table");
+  const width = first.getBoundingClientRect().width;
+  // (as laid out, not as drawn: a page still coming in is drawn a little smaller than it is)
+  const drawn = first.offsetWidth && Math.abs(width / first.offsetWidth - 1) > 0.002 ? width / first.offsetWidth : 1;
+  return { width: width / drawn, cols: [...first.querySelectorAll("thead th")].map((cell) => cell.getBoundingClientRect().width / drawn) };
+}
+/** The later parts of this table, given its first part's columns as they are now. */
+function alignMatchParts(wrap) {
+  const parts = wrap.querySelectorAll(".match-part");
+  if (!parts.length) return;
+  const columns = matchColumns(wrap);
+  for (const part of parts) {
+    part.parentElement.style.width = `${columns.width}px`;
+    [...part.querySelectorAll("col")].forEach((col, i) => (col.style.width = `${columns.cols[i]}px`));
+  }
+}
+// (whenever the first part comes out another width: the screen turned, or it was measured
+// before it had come near the screen and been laid out in full)
+const matchPartsSized =
+  typeof ResizeObserver === "function"
+    ? new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const wrap = entry.target.closest(".table-wrap");
+          if (wrap) alignMatchParts(wrap);
+          else matchPartsSized.unobserve(entry.target);
+        }
+      })
+    : null;
+// (and when a font the tables are lettered in arrives: the first part may be off the screen
+// then, where its new width goes unseen until it is next laid out)
+if (typeof document !== "undefined") document.fonts?.addEventListener?.("loadingdone", () => root.querySelectorAll?.(".match-lazy > .table-wrap").forEach(alignMatchParts));
+/*
+ * Match tables drawn lazily. A long list of matches (Solo's can hold hundreds of games in
+ * a dozen cards) took over a second to draw in one go, and the page stood still for it. So
+ * a card comes with its head only and the room for its table, and the table is drawn when
+ * the card nears the screen: a part at a time, a slice a frame, so nothing ever waits on
+ * it. (Each part is a table of its own: rows added to a table already on the page have
+ * the whole of it laid out again, every time. And each is in a box the browser skips
+ * while it is off the screen: anything moving on the page, a sticker's idle sway, had
+ * every row near the screen painted again with every frame.) A table once drawn stays
+ * drawn when its page is drawn again (see data-keep in morph).
+ */
+const lazyMatches = new Map(); // a saved match's id -> the match, for the cards whose tables are still to be drawn
+const matchRowHeight = { row: 38, head: 36 }; // px: a guess until the first table is in, then measured from it
+const MATCH_ROWS_AT_ONCE = 20;
+const MATCH_SLICE_MS = 4; // how long a slice may draw for before the frame is given back
+const matchFills = new WeakMap(); // a card's table-to-be -> {id, done: the games drawn so far}
+const matchFillQueue = [];
+let matchFillTimer = 0;
+/** Draw this card's table, in its turn. */
+function fillMatchBody(el) {
+  if (!el || el.dataset.filled !== undefined || matchFillQueue.includes(el)) return;
+  matchFillQueue.push(el);
+  if (!matchFillTimer) matchFillTimer = afterFrame(runMatchFills);
+}
+const afterFrame = (work) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(work) : setTimeout(work, 16)) || 1;
+function runMatchFills() {
+  matchFillTimer = 0;
+  // (a page sliding in or out has the frame to itself)
+  if (typeof pager !== "undefined" && (pager.cur || slideQueued)) return void (matchFillTimer = setTimeout(runMatchFills, 120));
+  const until = performance.now() + MATCH_SLICE_MS;
+  do {
+    const el = matchFillQueue[0];
+    if (!el || fillMatchRows(el)) matchFillQueue.shift();
+  } while (matchFillQueue.length && performance.now() < until);
+  if (matchFillQueue.length) matchFillTimer = afterFrame(runMatchFills);
+}
+/** The next part of this card's table: true once it is whole, or there is nothing to draw it into. */
+function fillMatchRows(el) {
+  const id = el.dataset.matchBody;
+  const saved = lazyMatches.get(id);
+  if (!el.isConnected || !saved) return true;
+  const match = shownMatch(saved);
+  const games = match.rounds.length;
+  let fill = matchFills.get(el);
+  const wrap = fill?.id === id ? el.querySelector(".table-wrap") : null;
+  if (!wrap) {
+    matchFills.set(el, (fill = { id, done: Math.min(MATCH_ROWS_AT_ONCE, games) }));
+    el.innerHTML = matchTableHtml(match, 0, fill.done);
+    // (its later parts keep to this one's columns)
+    if (fill.done < games) matchPartsSized?.observe(el.querySelector("table"));
+  } else {
+    const to = Math.min(fill.done + MATCH_ROWS_AT_ONCE, games);
+    wrap.insertAdjacentHTML("beforeend", matchTableHtml(match, fill.done, to, matchColumns(wrap)));
+    fill.done = to;
+    // (the parts before it, to the same columns: the first may have come out another width since they were made)
+    alignMatchParts(wrap);
+  }
+  if (fill.done < games) return false;
+  el.dataset.filled = "";
+  el.style.minHeight = "";
+  // (how tall a row really is here, and the rest of a table, for the room the next cards hold)
+  const row = el.querySelector("tbody tr")?.offsetHeight;
+  if (row > 0) Object.assign(matchRowHeight, { row, head: Math.max(0, el.offsetHeight - (games + 2) * row) });
+  return true;
+}
+/** The tables still to be drawn in `scope`: each as its card nears the screen (`now`: all of them, one after another). */
+const matchBodiesSeen =
+  typeof IntersectionObserver === "function"
+    ? new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            matchBodiesSeen.unobserve(entry.target);
+            fillMatchBody(entry.target);
+          }
+        },
+        { rootMargin: "700px 0px" },
+      )
+    : null;
+function watchMatchBodies(scope, now = false) {
+  const waiting = [...(scope?.querySelectorAll?.("[data-match-body]:not([data-filled])") ?? [])];
+  if (now || !matchBodiesSeen) return waiting.forEach(fillMatchBody);
+  matchBodiesSeen.disconnect();
+  waiting.forEach((el) => matchBodiesSeen.observe(el));
 }
 /* ---------- match history ----------
    Split three ways: tables between players, games against Golfbot, and tournaments.
@@ -3189,7 +3403,8 @@ function historyPaneHtml(tab) {
   // (the Tournaments list opens with the finished tournaments themselves, then their matches)
   const finished = tab === "tournament" ? tournamentRows(list.cups || []) : "";
   const none = { pvp: "No games between players yet.", solo: "No games against Golfbot yet. Finish one to see it here.", tournament: finished ? "" : "No tournament has finished yet." }[tab];
-  const matches = list.matches.map((match) => matchArticleHtml(match)).join("") || (none ? `<p class="hint">${none}</p>` : "");
+  // (the first couple of cards whole when they are short; every other table is drawn as its card nears the screen)
+  const matches = list.matches.map((match, i) => matchArticleHtml(match, false, i < 2 ? 10 : 0)).join("") || (none ? `<p class="hint">${none}</p>` : "");
   // (older matches load by themselves as the end of the list scrolls into view: see watchHistoryEnd)
   const more = list.offset !== null ? `<p class="loading history-end" data-history-end>Loading older matches…</p>` : "";
   return `<div class="tab-body history-body">${head}${open}<div class="stack wide">${finished ? `<div class="list">${finished}</div>${list.matches.length ? sectionTitle("Tournament Matches") : ""}` : ""}${matches}${more}</div></div>`;
@@ -3225,9 +3440,12 @@ const historyEnd =
     : null;
 let historyLoadingMore = false;
 function watchHistoryEnd() {
+  const pane = page === "history" ? root.querySelector(".tab-pane:not(.leaving):not(.neighbor):not(.parked):not(.staged)") : null;
+  // (and the tables of the list showing, each as its card nears the screen)
+  if (pane) watchMatchBodies(pane);
   if (!historyEnd) return;
   historyEnd.disconnect();
-  const end = page === "history" ? root.querySelector(".tab-pane:not(.leaving):not(.neighbor):not(.parked):not(.staged) [data-history-end]") : null;
+  const end = pane?.querySelector("[data-history-end]");
   if (end) historyEnd.observe(end);
 }
 async function loadOlderHistory() {
@@ -3248,6 +3466,7 @@ function historyPage() {
   if (page === "history" && deck === "history" && root.querySelector("[data-home]")) return;
   deck = "history";
   historyLists = {};
+  lazyMatches.clear();
   const tab = historyTab;
   show(
     "history",
@@ -3333,7 +3552,7 @@ function ruleActivationsHtml(entry, scope, named = true) {
   if (!Array.isArray(stats.rule_activations))
     return `<p>Restart the game server to load rule activation stats.</p>`;
   // (`named`: with more than one player on the card, each table says whose it is)
-  return `<div>${named ? `<h3>${e(entry.profile.label)}</h3>` : ""}${named && entry.profile.unique_name ? `<p>Display names: ${entry.profile.display_names.map(e).join(", ")}</p>` : ""}${named ? `<p>${stats.known_activation_games} games</p>` : ""}<div class="table-wrap"><table><thead><tr><th>Rule</th><th>Games activated</th><th>Win rate</th></tr></thead><tbody>${stats.rule_activations.map((rule) => `<tr><th>${e(rule.name)}</th><td>${statPercent(rule.rate)} <small>(${rule.games})</small></td><td>${statPercent(rule.win_rate)}</td></tr>${(rule.subrules || []).map((part) => `<tr class="sub-rule"><th>${textSymbol("arrow.turn.down.right", "sub-rule-arrow")}${e(part.name)}</th><td>${statPercent(part.rate)} <small>(${part.games})</small></td><td>${statPercent(part.win_rate)}</td></tr>`).join("")}`).join("")}</tbody></table></div></div>`;
+  return `<div>${named ? `<h3>${e(entry.profile.label)}</h3>` : ""}${named && entry.profile.unique_name ? `<p>Display names: ${entry.profile.display_names.map(e).join(", ")}</p>` : ""}${named ? `<p>${stats.known_activation_games} games</p>` : ""}<div class="table-wrap"><table><thead><tr><th>Rule</th><th>Games activated</th><th>Win rate</th></tr></thead><tbody>${stats.rule_activations.map((rule) => `<tr${rule.subrules?.length ? ` class="has-parts"` : ""}><th>${e(rule.name)}</th><td>${statPercent(rule.rate)} <small>(${rule.games})</small></td><td>${statPercent(rule.win_rate)}</td></tr>${(rule.subrules || []).map((part, i, parts) => `<tr class="sub-rule${i === parts.length - 1 ? " sub-last" : ""}"><th>${textSymbol("arrow.turn.down.right", "sub-rule-arrow")}${e(part.name)}</th><td>${statPercent(part.rate)} <small>(${part.games})</small></td><td>${statPercent(part.win_rate)}</td></tr>`).join("")}`).join("")}</tbody></table></div></div>`;
 }
 function statsTable(entries, scope, title, color) {
   const rating = (entry, kind) => {
@@ -3816,6 +4035,10 @@ document.addEventListener("click", async (event) => {
       board.emotesOpen = !board.emotesOpen;
       return renderEmotes();
     }
+    if ("lobbyEmotes" in data) {
+      lobbyEmotesOpen = !lobbyEmotesOpen;
+      return redrawLobby();
+    }
     if ("emoteMute" in data) {
       opponentEmotesMuted = !opponentEmotesMuted;
       try {
@@ -3827,11 +4050,14 @@ document.addEventListener("click", async (event) => {
           clearTimeout(emoteTimers[opponent]);
           delete activeEmotes[opponent];
         }
-      return renderEmotes();
+      // (in a waiting room the bell is on the page, not the board)
+      return state.game ? renderEmotes() : renderRoom();
     }
     if (data.emote) {
-      board.emotesOpen = false;
-      renderEmotes();
+      if (state.game) {
+        board.emotesOpen = false;
+        renderEmotes();
+      } else closeLobbyEmotes(); // (sent from a waiting room: its menu closes as the table's does)
       return await sendEmote(data.emote);
     }
     if ("queueToggle" in data) {
@@ -4080,6 +4306,8 @@ document.addEventListener("pointerdown", (event) => {
     board.emotesOpen = false;
     if (state?.game && board.el?.isConnected) renderEmotes();
   }
+  // (and a lobby's menu, floating from the chat button in your name card)
+  if (lobbyEmotesOpen && !event.target.closest?.(".emote-pop, [data-lobby-emotes]")) closeLobbyEmotes();
 });
 /**
  * The Profile page saves itself: the avatar as the wheel settles on one, the

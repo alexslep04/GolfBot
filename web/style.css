@@ -1798,8 +1798,12 @@ td {
 tbody th {
   white-space: normal;
 }
+/* the last row of a table has no line under it: the totals' last row, or with no totals
+   the body's (the table's last part either way). Not `table:not(:has(tfoot))`: with that,
+   anything added anywhere on a page had the whole page styled again, which made a long
+   page of tables slower to add to with every table on it */
 tfoot tr:last-child > *,
-table:not(:has(tfoot)) tbody tr:last-child > * {
+table > tbody:where(:last-child) > tr:last-child > :is(th, td) {
   border-bottom: 0;
 }
 td {
@@ -1825,12 +1829,14 @@ tr.sub-rule > th {
   vertical-align: -0.05em;
   opacity: 0.8;
 }
-/* the rule's own line runs lightly into its parts, which end on the full line */
-tr:has(+ tr.sub-rule) > * {
+/* the rule's own line runs lightly into its parts, which end on the full line (classes the
+   table is written with, not `tr:has(+ tr.sub-rule)`: with that, anything added anywhere
+   on any page had the whole page styled again) */
+tr.has-parts > * {
   border-bottom-width: 0.1rem;
   border-bottom-color: color-mix(in srgb, var(--c) 45%, transparent);
 }
-tr.sub-rule:not(:has(+ tr.sub-rule)) > * {
+tr.sub-rule.sub-last > * {
   border-bottom-width: 0.2rem;
   border-bottom-color: var(--c);
 }
@@ -3389,6 +3395,12 @@ button.tag-rules:active > .tag-in {
 .emote-words.at-end {
   mask-image: none;
 }
+/* turned over with a mouse wheel (see the wheel listener in board.js), the strips go
+   exactly as far as the wheel says: snapping would pull a small step back */
+:root.wheeled .emote-faces,
+:root.wheeled .emote-words {
+  scroll-snap-type: none;
+}
 .emote-words::-webkit-scrollbar {
   display: none;
 }
@@ -4587,7 +4599,7 @@ button.tag-rules:active > .tag-in {
 .tile-emote {
   position: absolute;
   left: 50%;
-  bottom: calc(100% - 0.6rem); /* resting on the tile's top edge, clear of the name */
+  bottom: calc(100% + 0.2rem); /* resting on the tile's top edge, clear of the name */
   z-index: 2;
   translate: -50% 0;
   pointer-events: none;
@@ -7338,6 +7350,11 @@ button:disabled > .haptic-switch {
 .flag-card p.record-note {
   font-size: 1.35rem;
 }
+/* (the kind of thing it unlocks, right under the thing itself: closer to it than to the
+   words that follow) */
+.flag-card p.flag-kind {
+  margin-top: -0.6rem;
+}
 /* what a flag unlocks, kept under a lock until it's earned */
 .flag-art {
   display: grid;
@@ -7624,6 +7641,26 @@ button.pb-row {
 /* (with room between the columns: the first keeps its 0.3rem to the card's edge) */
 .match-table :is(th, td) + :is(th, td) {
   padding-left: 1.4rem;
+}
+/* a match's table still to be drawn (see fillMatchBody in app.js): the room it will take,
+   which its rows fill from the top */
+.match-lazy > .loading {
+  margin: 0;
+  padding: 1.2rem 0;
+}
+/* ...a part at a time, each part a table of its own under the last, with the first one's
+   columns: so a part that is not the last keeps the line under its last row */
+.match-table.match-part {
+  table-layout: fixed;
+}
+.match-lazy > .table-wrap > :not(:last-child) > .match-table > tbody > tr:last-child > :is(th, td) {
+  border-bottom: 0.2rem solid color-mix(in srgb, var(--c) 45%, transparent);
+}
+/* each later part in a box the browser leaves undrawn while it is off the screen (so a
+   long table costs what is showing of it, not all of it); as wide as the first part,
+   which a table of many players makes wider than the card (its frame scrolls sideways) */
+.match-rows {
+  content-visibility: auto;
 }
 /* a player in a match's table opens their profile */
 button.mt-player {
@@ -9073,6 +9110,59 @@ button.deck-card:not(.selected):active {
   align-items: center;
   /* (tucked up under the standings card, as under the results) */
   margin-top: -1.2rem;
+}
+
+/* A lobby (a table's waiting room, a tournament gathering): the chat button of the game
+   table sits at the end of your own name card, and the quick emotes float up from it as
+   they do from the table's (over whatever is above the card) */
+.list-item.lobby-me {
+  position: relative;
+}
+.list-item.lobby-me:has(.lobby-pop) {
+  z-index: 5;
+}
+.lobby-emote-btn {
+  /* (smaller than at the table, to sit inside the card; it still reaches into the card's
+     padding for a full-sized tap) */
+  width: 4.8rem;
+  height: 4.8rem;
+  margin: -0.4rem -0.4rem -0.4rem 0;
+}
+.emote-pop.lobby-pop {
+  left: auto;
+  right: -0.4rem;
+  bottom: calc(100% + 0.2rem);
+  transform-origin: 100% 100%;
+}
+/* ...and each player's emote floats over their row of the list, as near their name as
+   there is room for: an unseen copy of the name holds its place, and gives way (the
+   bubble then covers the name's end) rather than let the bubble leave the row */
+.lobby-who {
+  position: relative;
+  min-width: 0;
+}
+.lobby-say {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.lobby-say-gap {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  visibility: hidden;
+  font-size: 2rem;
+  font-weight: bolder;
+}
+:root .lobby-say .spectator-emote.cup-emote {
+  position: relative;
+  flex: none;
+  inset: auto;
+  margin: 0 0 0 1.4rem;
 }
 
 /* A record changing hands: the Flag Complete! pill in the records' gold (a lost one in red) */

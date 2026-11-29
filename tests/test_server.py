@@ -184,11 +184,47 @@ class WebTests(unittest.TestCase):
                 response = self.host.post(f'/api/lobbies/{self.id}/action', json={'action': 'draw', 'version': version})
                 self.assertEqual(response.status_code, 200, response.text)
 
+    def test_a_table_socket_cancelled_as_its_update_lands_passes_the_cancellation_on_unchanged(self):
+        # Whatever closes a socket in the middle of its first update (a test client leaving,
+        # the server shutting down) tells its own cancellation by the message, so the same
+        # one must come back out. On Python 3.11 asyncio.wait_for inside gather lost it.
+        self.start()
+        room, sent = self.room, []
+
+        async def table_socket():
+            messages = asyncio.Queue()
+            messages.put_nowait({'type': 'websocket.connect'})
+
+            async def send(message):
+                sent.append(message['type'])
+
+            class Landing:
+                """Another connection at the table: the socket is cancelled as its update lands."""
+                async def send_json(self, state):
+                    asyncio.get_running_loop().call_soon(handler.cancel, 'closing')
+
+            room.clients[room.seats[1]] = {Landing()}
+            scope = {'type': 'websocket', 'path': f'/ws/{room.id}', 'raw_path': f'/ws/{room.id}'.encode(),
+                     'root_path': '', 'query_string': b'', 'scheme': 'ws', 'subprotocols': [],
+                     'server': ('testserver', 80), 'client': ('testclient', 50000),
+                     'headers': [(b'host', b'testserver'), (b'cookie', f'{COOKIE}={room.seats[0]}'.encode())]}
+            handler = asyncio.ensure_future(self.app(scope, messages.get, send))
+            with self.assertRaises(asyncio.CancelledError) as caught:
+                await handler
+            return caught.exception
+
+        cancelled = asyncio.run(table_socket())
+        self.assertIn('websocket.accept', sent)
+        self.assertEqual(cancelled.args, ('closing',))
+        self.assertNotIn(room.seats[0], [token for token, sockets in room.clients.items() if sockets])
+
     def test_emote_access_validation_and_independent_senders(self):
         self.create()
         path = f'/api/lobbies/{self.id}/emote'
-        self.assertEqual(self.host.post(path, json={'emote': 'nervous'}).status_code, 409)
+        # (while the host waits for a guest too: see the waiting room's test)
+        self.assertEqual(self.host.post(path, json={'emote': 'nervous'}).status_code, 200)
         self.guest.post(f'/api/lobbies/{self.id}/join', json={'username': 'Guest'})
+        self.assertEqual(self.state()['emotes'], [])  # the game starts with none showing
         self.assertEqual(self.outsider.post(path, json={'emote': 'laughing'}).status_code, 403)
         self.assertEqual(self.host.post(path, json={'emote': '../../other'}).status_code, 422)
         self.assertEqual(self.host.post(path, json={'emote': 'laughing', 'player': 1}).status_code, 422)
@@ -203,6 +239,41 @@ class WebTests(unittest.TestCase):
         self.assertEqual(len(self.state()['emotes']), 2)
         self.host.post(f'/api/lobbies/{self.id}/leave')
         self.assertEqual(self.guest.post(path, json={'emote': 'shocked'}).status_code, 409)
+
+    def test_players_waiting_in_a_lobby_emote_beside_their_names(self):
+        self.create(game_type='many')
+        path = f'/api/lobbies/{self.id}'
+        self.guest.post(f'{path}/join', json={'username': 'Guest'}).raise_for_status()
+        self.outsider.post(f'{path}/join', json={'username': 'Third'}).raise_for_status()
+        room = self.room
+        self.assertEqual((room.status, room.game), ('waiting', None))
+        version = room.version
+        # everyone seated sees it, by its sender's seat; the table itself is unchanged
+        with self.host.websocket_connect(f'/ws/{self.id}') as host_ws:
+            host_ws.receive_json()
+            sent = self.guest.post(f'{path}/emote', json={'emote': 'luck'})
+            self.assertEqual(sent.status_code, 200, sent.text)
+            for state in (sent.json(), host_ws.receive_json()):
+                self.assertEqual([(item['player'], item['id']) for item in state['emotes']], [(1, 'luck')])
+                self.assertEqual((state['status'], state['version'], state['game']), ('waiting', version, None))
+        # a flag's emote still waits for its flag, and someone not seated has no say
+        self.assertEqual(self.guest.post(f'{path}/emote', json={'emote': 'ranked'}).status_code, 403)
+        stranger = TestClient(self.app)
+        self.addCleanup(stranger.close)
+        stranger.get('/api/session')
+        self.assertEqual(stranger.post(f'{path}/emote', json={'emote': 'luck'}).status_code, 403)
+        # nothing sent here counts toward Biggest yapper or the emote flag
+        self.assertFalse(any(room.emote_counts))
+        self.assertFalse(any(room.emote_spam))
+        # someone leaving takes their emote along; the players after them keep theirs as they move up
+        self.assertEqual(self.outsider.post(f'{path}/emote', json={'emote': 'wow'}).status_code, 200)
+        self.guest.post(f'{path}/leave').raise_for_status()
+        self.assertEqual([(item['player'], item['id']) for item in self.state()['emotes']], [(1, 'wow')])
+        self.assertEqual(self.state()['names'][1], 'Third')
+        # and the game begins with none showing
+        self.guest.post(f'{path}/join', json={'username': 'Guest'}).raise_for_status()
+        self.move('start')
+        self.assertEqual(self.state()['emotes'], [])
 
     def test_same_emote_can_be_recast_rapidly_with_a_fresh_timer(self):
         self.start()

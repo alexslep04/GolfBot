@@ -393,6 +393,7 @@ function padBack() {
     return (padShortcut(scope, "b") || scope.querySelector("[data-social-close], [data-queue-hide]") || { click() {} }).click();
   if (scope?.matches?.(".modal-shade")) return; // a choice the game is waiting on
   if (!sheetRoot.hidden) return closeSheet();
+  if (lobbyEmotesOpen) return closeLobbyEmotes();
   if (padOnTable() && board.emotesOpen) {
     board.emotesOpen = false;
     return renderEmotes();

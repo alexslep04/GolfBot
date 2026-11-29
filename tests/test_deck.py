@@ -6,6 +6,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
+import flags
 import server
 from game import GolfGame
 from server import Store, create_app
@@ -58,10 +59,10 @@ class DeckServerTests(unittest.TestCase):
         self.assertEqual(state()['skins'][0], {})
 
     def test_a_flags_design_is_worn_only_once_it_is_earned(self):
-        self.enterContext(mock.patch.dict(os.environ, {'GOLFBOT_DEBUG': '1'}))
+        self.enterContext(mock.patch.dict(os.environ, {'GOLFBOT_DEBUG': ''}))
         state = lambda: server.snapshot(self.room, next(iter(self.room.seats)))
-        self.host.post('/api/deck', json={'choices': {'5D': 'ripped-5d', 'AS': 'hole-in-one'}})
-        self.assertEqual(state()['skins'][0], {'AS': 'hole-in-one'})
+        self.host.post('/api/deck', json={'choices': {'5D': 'ripped-5d'}})
+        self.assertEqual(state()['skins'][0], {})
         # three saved games where the ripped 5 tore up a 5 earn Tear it up!, and the design with it
         self.room.history = [{'moves': ['', ''], 'ended_at': i, 'activations': [['ripped_five'], []], 'scores': [5, 9], 'winner': 0}
                              for i in range(10)]
@@ -69,6 +70,28 @@ class DeckServerTests(unittest.TestCase):
         self.assertEqual(self.host.get('/api/flags').json()['cards'], ['ripped-5d'])
         self.host.post('/api/deck', json={'choices': {'5D': 'ripped-5d'}})
         self.assertEqual(state()['skins'][0], {'5D': 'ripped-5d'})
+
+    def test_a_debug_server_hands_out_every_flag_and_what_it_unlocks(self):
+        self.enterContext(mock.patch.dict(os.environ, {'GOLFBOT_DEBUG': '1'}))
+        mine = self.host.get('/api/flags').json()
+        self.assertEqual(mine['earned'], sorted(flags.FLAGS))
+        self.assertEqual(set(mine['emotes']), set(flags.FLAG_EMOTES))
+        self.assertEqual(set(mine['cards']), set(flags.FLAG_CARDS))
+        self.assertEqual(set(mine['progress'].values()), {100})
+        # (so a flag's emote and its card design are theirs to use)
+        emote = next(iter(flags.FLAG_EMOTES))
+        self.assertEqual(self.host.post(f'/api/lobbies/{self.id}/emote', json={'emote': emote}).status_code, 200)
+        state = lambda: server.snapshot(self.room, next(iter(self.room.seats)))
+        self.host.post('/api/deck', json={'choices': {'5D': 'ripped-5d'}})
+        self.assertEqual(state()['skins'][0], {'5D': 'ripped-5d'})
+        profile = self.guest.get('/api/profile', params={'player': self.room.participants[0]['id']}).json()
+        self.assertEqual(profile['flags'], sorted(flags.FLAGS))
+        # its demo players keep only what they have earned
+        self.assertEqual(self.guest.get('/api/profile', params={'player': 'demo:ace'}).json()['flags'], [])
+        # (and any other server gives nothing away)
+        with mock.patch.dict(os.environ, {'GOLFBOT_DEBUG': ''}):
+            self.assertEqual(self.host.get('/api/flags').json()['earned'], [])
+            self.assertEqual(self.host.post(f'/api/lobbies/{self.id}/emote', json={'emote': emote}).status_code, 403)
 
 
 if __name__ == '__main__':
