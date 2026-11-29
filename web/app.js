@@ -241,15 +241,19 @@ function lobbyRulesSheet(match) {
     <div>${enabled.map((rule) => ruleHelpCard(rule)).join("") || "<p>Base scoring only — no optional rules.</p>"}</div>
   </section>`;
 }
+/** What of the lobby's rules sheet is kept when it is drawn again: where it is scrolled to, and the examples open. */
+const lobbyRulesKept = (sheet) => ({ scroll: sheet?.scrollTop || 0, examples: [...sheetRoot.querySelectorAll(".rule-example:not([hidden])")].map((node) => node.id) });
 /** Opens the lobby's rules sheet; `kept` redraws it as it was after a table update. */
 function openLobbyRules(kept = null) {
   openSheet(lobbyRulesSheet(chipMatch));
   sheetRoot.dataset.lobbyRules = "";
   const sheet = sheetRoot.querySelector(".sheet");
-  if (!kept) return;
+  // (opened: drawn once more when it has risen, as a table update draws it)
+  if (!kept) return redrawRisenSheet((risen) => chipMatch && "lobbyRules" in sheetRoot.dataset && openLobbyRules(lobbyRulesKept(risen)));
   const { scroll, examples } = kept;
-  // just as it was, without sliding in again
+  // just as it was, without sliding in again (so its stickers are not held still as for a rise)
   sheet?.classList.add("settled");
+  sheet?.classList.remove("entering");
   for (const id of examples) {
     const example = document.getElementById(id);
     if (!example) continue;
@@ -482,6 +486,21 @@ function openSheet(html, player = "") {
 // how long a sheet takes to rise into place (sheet-in, in style.css)
 const SHEET_RISE_MS = 450;
 let sheetOpenedAt = 0;
+/*
+ * A rules sheet is drawn again, where it is, as soon as it has risen. On an iPhone some
+ * of its icons were now and then left unpainted by the rise (the sheet moves as one
+ * layer, painted once, and its stickers only become layers of their own when it lands),
+ * and stayed unseen until the table's next update drew the sheet afresh, which always
+ * brought them back. So that redraw is not left to chance: `redraw` is what a table
+ * update would do. (Only if the sheet that rose is still the one open.)
+ */
+function redrawRisenSheet(redraw) {
+  const sheet = sheetRoot.querySelector?.(".sheet");
+  if (!sheet) return;
+  setTimeout(() => {
+    if (sheet.isConnected && !sheetRoot.hidden) redraw(sheet);
+  }, SHEET_RISE_MS + 60);
+}
 /**
  * Put what has loaded into an open sheet without a jolt. Dropped in while the sheet
  * was still rising, its stickers were laid out mid-flight and the sheet grew under
@@ -1101,9 +1120,8 @@ function renderInvitePill(invitation) {
   const cup = invitation.tournament;
   const lobby = cup || invitation.lobby || {};
   const style = `${cup ? `${e(cup.format_name)} · ` : ""}${e(matchLength(lobby))}${cup?.ranked ? " · Ranked" : lobby.house_rules ? " · House rules" : ""}`;
-  const sparkle = (mirror) => icon("sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
   const decline = `<button type="button" class="act side-act queue-leave queue-decline" data-invite-reply="decline" data-invitation="${e(invitation.id)}" aria-label="Decline the invitation"><span class="act-ico">${icon("xmark.circle.fill", 24, { sw: 3.4 })}</span><span class="side-label">Decline</span></button>`;
-  const accept = `<button type="button" class="btn c-p1 queue-accept" data-invite-reply="accept" data-invitation="${e(invitation.id)}">${sparkle(false)}<span>${padTag("y")}Accept</span>${sparkle(true)}</button>`;
+  const accept = `<button type="button" class="btn c-p1 queue-accept" data-invite-reply="accept" data-invitation="${e(invitation.id)}"><span>${padTag("y")}Accept</span></button>`;
   banner.innerHTML = `<div class="queue-pill offer open invite-pill" role="dialog" aria-label="${cup ? "Tournament" : "Table"} invitation"><div class="queue-offer-row"><span class="queue-text"><b>${cup ? "Tournament" : "Table"} invite!</b><small>${e(invitation.host)} · ${e(lobby.name || (cup ? "Tournament" : "Table"))}<br>${style}</small></span>${decline}</div>${accept}</div>`;
   banner.hidden = false;
   if (!motion) return;
@@ -2585,10 +2603,7 @@ function waitingRoom() {
   chipMatch = state;
   // a table update redraws the room, which closes sheets: the rules stay open
   const rulesOpen = !sheetRoot.hidden && "lobbyRules" in sheetRoot.dataset;
-  const kept = rulesOpen && {
-    scroll: sheetRoot.querySelector(".sheet")?.scrollTop || 0,
-    examples: [...sheetRoot.querySelectorAll(".rule-example:not([hidden])")].map((node) => node.id),
-  };
+  const kept = rulesOpen && lobbyRulesKept(sheetRoot.querySelector(".sheet"));
   show(
     "room",
     `<div class="page">${pageHead("data-leave")}<div class="stack wide">
@@ -2769,6 +2784,8 @@ function openRulesSheet(player) {
   const sheet = sheetRoot.querySelector?.(".rules-sheet");
   const at = rulesScroll.get(rulesScrollKey(player));
   if (sheet && at) sheet.scrollTop = at;
+  // (drawn once more when it has risen, as a table update draws it)
+  redrawRisenSheet(closeSheetIfStale);
 }
 /** One player's points in each finished game of the series, and their sum. */
 function seriesTally(player, everyone = false) {

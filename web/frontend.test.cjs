@@ -335,6 +335,35 @@ test('an open rules sheet is redrawn in place by a table update, not closed or s
   assert.equal(h.run('sheetRoot.innerHTML'),'<section class="sheet">menu</section>');
 });
 
+test('a rules sheet is drawn again in place once it has risen, so nothing the rise left unpainted stays unseen',()=>{
+  const h=harness();matchRulesFixture(h);
+  const waiting=[];h.context.setTimeout=(run,ms)=>{waiting.push([run,ms]);return waiting.length;};
+  h.run(`globalThis.panels=[];const panel=()=>{const made={scrollTop:0,isConnected:true,added:[],removed:[],classList:{add(name){made.added.push(name);},remove(name){made.removed.push(name);}}};panels.push(made);return made;};
+    sheetRoot.querySelector=()=>null;sheetRoot.querySelectorAll=()=>[];
+    Object.defineProperty(sheetRoot,"innerHTML",{set(html){this.html=html;if(panels.length) panels.at(-1).isConnected=false;const made=panel();sheetRoot.querySelector=()=>made;},get(){return this.html;}});
+    openRulesSheet(0);panels.at(-1).scrollTop=90;`);
+  // (the sheet opens as ever: sliding in, its stickers held still)
+  assert.equal(h.run('panels.length'),1);assert.deepEqual([...h.run('panels[0].added')],['entering']);
+  const risen=waiting.filter(([,ms])=>ms===h.run('SHEET_RISE_MS')+60);assert.equal(risen.length,1);
+  // once it has risen: a new panel, where the old one was scrolled to, and no second slide-in
+  risen[0][0]();
+  assert.equal(h.run('panels.length'),2);assert.equal(h.run('panels[1].scrollTop'),90);assert.deepEqual([...h.run('panels[1].added')],['settled']);
+  // (not again after that; and not when it was closed, or another sheet opened, before it had risen)
+  assert.equal(waiting.filter(([,ms])=>ms===h.run('SHEET_RISE_MS')+60).length,1);
+  h.run('openRulesSheet(0);closeSheet()');const closed=h.run('panels.length');
+  waiting.filter(([,ms])=>ms===h.run('SHEET_RISE_MS')+60).at(-1)[0]();assert.equal(h.run('panels.length'),closed);
+  h.run('openRulesSheet(0);openSheet("<section class=\\"sheet\\">menu</section>")');const before=h.run('panels.length');
+  waiting.filter(([,ms])=>ms===h.run('SHEET_RISE_MS')+60).at(-1)[0]();assert.equal(h.run('panels.length'),before);assert.equal(h.run('sheetRoot.innerHTML'),'<section class="sheet">menu</section>');
+  // the lobby's rules sheet does the same, keeping its place and the examples open
+  h.run('closeSheet();chipMatch={name:"Friday Golf",rules:{royal_pairs:true},house_rules:false};openLobbyRules();panels.at(-1).scrollTop=40');
+  const lobby=h.run('panels.length');waiting.filter(([,ms])=>ms===h.run('SHEET_RISE_MS')+60).at(-1)[0]();
+  assert.equal(h.run('panels.length'),lobby+1);assert.equal(h.run('panels.at(-1).scrollTop'),40);assert.ok([...h.run('panels.at(-1).added')].includes('settled'));
+  assert.equal(h.run('"lobbyRules" in sheetRoot.dataset'),true);
+  // (redrawn, it does not ask to be redrawn again)
+  assert.equal(waiting.filter(([,ms])=>ms===h.run('SHEET_RISE_MS')+60).length,4);
+  assert.equal(h.run('panels.at(-1).added.filter((name)=>name==="settled").length'),1);assert.ok([...h.run('panels.at(-1).removed')].includes('entering'));
+});
+
 test('the player popup lists that player\'s points for each finished game of a series and their sum',()=>{
   const h=harness();
   h.run('state={best_of:5,names:["Alice","Bob"],history:[{round:1,scores:[4,12],winner:0},{round:2,scores:[9,-3],winner:1}]}');
@@ -396,18 +425,21 @@ test('a profile shows who the player is, their numbers, how they compare with yo
   assert.doesNotMatch(html,/Adult swim/);assert.match(html,/hasn(&#39;|')t completed any flags yet/);
   const done=h.run(`profileHtml(${JSON.stringify({...profile,flags:["Let's go gambling!"]})},null,{accent:'c-s3'})`);
   assert.match(done,/class="panel c-s3 earned record-card flag-card"[^]*?Let(&#39;|')s go gambling!/);assert.doesNotMatch(done,/Adult swim|hourglass|flag-art/);
-  // your own (over the table, from your name tag): also the flags you are part-way to, each with how far along
-  // you are, nearest first; nobody else's, and none you have not started
+  // your own (over the table, from your name tag): also every flag you have still to complete, each with how
+  // far along you are, nearest first, down to the ones not started; nobody else's
   h.run(`myFlags.progress={"Black out!":80,"Here we go...":60,"Adult swim":0,"Let's go gambling!":100};myFlags.share={"Black out!":3}`);
   const mine=h.run(`profileHtml(${JSON.stringify({...profile,self:true,flags:["Let's go gambling!"]})},null,{accent:'c-s3',sheet:true})`);
   assert.match(mine,/aria-label="Your Flags"[^]*?class="panel c-s3 earned record-card flag-card"[^]*?gambling![^]*?aria-label="Flags In Progress"[^]*?Black out![^]*?Here we go\.\.\./);
-  assert.equal((mine.match(/class="panel c-fw record-card flag-card"/g)||[]).length,2);assert.doesNotMatch(mine,/Adult swim|flag-art|flag-kind/);
+  assert.equal((mine.match(/class="panel c-fw record-card flag-card"/g)||[]).length,h.run('FLAGS.length')-1);assert.doesNotMatch(mine,/flag-art|flag-kind/);
+  assert.match(mine,/Flags In Progress[^]*?Black out![^]*?Here we go\.\.\.[^]*?<h3>Adult swim<\/h3>/);assert.equal((mine.match(/gambling!/g)||[]).length,1);
   assert.match(mine,/<span class="flag-pct">[^]*?<\/span><\/span><h3>Black out!<\/h3>[^]*?>3% of players</);
   assert.doesNotMatch(h.run(`profileHtml(${JSON.stringify({...profile,flags:["Let's go gambling!"]})},null,{sheet:true})`),/Flags In Progress|Black out!/);
-  // (with none completed yet, yours says so and still lists them; with nothing under way, no heading)
+  // (with none completed yet, yours says so and still lists them; with every one completed, no heading)
   assert.match(h.run(`profileHtml(${JSON.stringify({...profile,self:true,flags:[]})},null,{sheet:true})`),/You haven(&#39;|')t completed any flags yet\.[^]*?Flags In Progress[^]*?Black out!/);
   h.run('myFlags.progress={};myFlags.share={}');
-  assert.doesNotMatch(h.run(`profileHtml(${JSON.stringify({...profile,self:true,flags:[]})},null,{sheet:true})`),/Flags In Progress/);
+  const fresh=h.run(`profileHtml(${JSON.stringify({...profile,self:true,flags:[]})},null,{sheet:true})`);
+  assert.equal((fresh.match(/class="panel c-fw record-card flag-card"/g)||[]).length,h.run('FLAGS.length'));assert.equal((fresh.match(/<span class="flag-pct">/g)||[]).length,h.run('FLAGS.length'));
+  assert.doesNotMatch(h.run(`profileHtml({...${JSON.stringify({...profile,self:true})},flags:FLAGS.map((flag)=>flag.name)},null,{sheet:true})`),/Flags In Progress/);
   // over the table: only the all-time records they hold (none: no section), and their full stats on request
   const sheet=(extra,opts)=>h.run(`profileHtml(${JSON.stringify({...profile,...extra})},${JSON.stringify({player:side('Nathan','nathan',668)})},${JSON.stringify({sheet:true,...opts})})`);
   const none=sheet({records:{}},{});
@@ -1006,6 +1038,7 @@ test('Flags: each flag is locked for now, with what it would unlock; You has the
   assert.match(shared,/>0% of players</);assert.match(shared,/>3% of players</);
   assert.match(shared,/class="flag-art f-word open">Good game!<\/span><p class="record-note flag-kind">Text Emote<\/p><p>Play 5 minutes of Golf\.<\/p><p class="record-note flag-share"[^>]*>100% of players<\/p>/);
   assert.equal(shared.match(/flag-share/g).length,5);
+  assert.match(shared,/<h3>1, 2, 3 Fantastic 4s<\/h3>[^]*?<p>Finish 3 games with Fantastic 4 active in your final hand\.<\/p>/);assert.doesNotMatch(shared,/5 Fantastic 4s/);
   // the new flag, and the saying it unlocks
   assert.match(shared,/<h3>Give me a min<\/h3>[^]*?<p>Go 2 minutes without making a move while a game waits on you\.<\/p>/);
   assert.equal(h.run('emoteNames.brb'),'Brb!');assert.ok(h.run('TEXT_EMOTES.includes("brb")'));

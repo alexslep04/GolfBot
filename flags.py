@@ -71,7 +71,7 @@ HEART_FLUSHES = 10  # Cupid's porcelain throne: games ended with a heart flush (
 RIPPED_FIVES = 3  # Tear it up!: games where the ripped 5 tore up a 5
 NIGHT_HOURS = {23, 0, 1, 2, 3, 4, 5}  # Just one more game: from 11pm until 6am, where the player is
 LOSSES = 100  # Washed?: games lost against people
-FANTASTIC_HANDS = 5  # 5 Fantastic 4s: games ended with four of a kind in hand (Fantastic 4 on)
+FANTASTIC_HANDS = 3  # 1, 2, 3 Fantastic 4s: games ended with four of a kind in hand (Fantastic 4 on)
 
 
 def seat_rules(game, seat):
@@ -133,7 +133,7 @@ FLAGS = {
         "Finish a game between 11pm and 6am.",
         "any", lambda game, seat: (((game.get("local_hours") or [])[seat:seat + 1] or [None])[0]) in NIGHT_HOURS,
         ("theme", "night")),
-    "5 Fantastic 4s": (
+    "1, 2, 3 Fantastic 4s": (
         f"Finish {FANTASTIC_HANDS} games with Fantastic 4 active in your final hand.",
         "count", lambda game, seat: "four_kind:final" in seat_rules(game, seat),
         ("emote", "pogcat"), FANTASTIC_HANDS),

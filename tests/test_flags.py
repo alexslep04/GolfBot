@@ -92,13 +92,17 @@ class FlagTests(unittest.TestCase):
         self.assertNotIn("Tear it up!", flags.earned([match([torn(i, False) for i in range(10)])], 'account:me'))
         self.assertEqual(flags.unlocked(["Tear it up!"], 'card'), ['ripped-5d'])
 
-    def test_five_games_ended_with_a_fantastic_four_earn_the_flag(self):
+    def test_three_games_ended_with_a_fantastic_four_earn_the_flag(self):
         four = lambda at: game(['', ''], at, subrule_activations=[['four_kind:final', 'four_kind:kept'], []])
-        self.assertEqual(flags.earned([match([four(i) for i in range(5)])], 'account:me')["5 Fantastic 4s"], 4)
-        self.assertEqual(flags.standing([match([four(i) for i in range(2)])], 'account:me')["5 Fantastic 4s"], (None, 0.4))
+        name = "1, 2, 3 Fantastic 4s"
+        self.assertEqual(flags.FLAGS[name][0], "Finish 3 games with Fantastic 4 active in your final hand.")
+        self.assertNotIn("5 Fantastic 4s", flags.FLAGS)
+        self.assertEqual(flags.earned([match([four(i) for i in range(5)])], 'account:me')[name], 2)
+        self.assertEqual(flags.earned([match([four(i) for i in range(3)])], 'account:me')[name], 2)
+        self.assertEqual(flags.standing([match([four(i) for i in range(2)])], 'account:me')[name], (None, 2 / 3))
         # (offered during the game, but not in the hand it ended with: not counted)
         offered = [game(['', ''], i, subrule_activations=[['four_kind:moved'], []]) for i in range(5)]
-        self.assertNotIn("5 Fantastic 4s", flags.earned([match(offered)], 'account:me'))
+        self.assertNotIn(name, flags.earned([match(offered)], 'account:me'))
 
     def test_a_game_finished_between_eleven_and_six_earns_just_one_more_game(self):
         name = "Just one more game"

@@ -367,7 +367,7 @@ const THEMES = [
   ["golf", "Original", "#c4efab"],
   ["poker", "Poker", "#021b14"], // the dark room around the table
   ["night", "Night Golf", "#0f2018"],
-  ["pool", "Pool", "#a8ecea"], // a bright day at the pool
+  ["pool", "Pool", "#a8ecea"], // the course moved into a swimming pool: tiled water, sunlight playing over it
   ["focus", "Focus", "#000000"], // one dark gray on black; fewer icons
   // a theme marked "debug" is offered only on a debug server (and a saved
   // choice of one falls back to Original anywhere else)

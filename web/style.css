@@ -337,17 +337,24 @@
   --shadow-alpha: 0.45;
 }
 /* "Pool" (unlocked by the Adult swim flag): the same light, sticker look as Original,
-   the fairway turned to turquoise pool water; the seat colors as they are */
+   the course moved into a swimming pool: turquoise water with its tiled lane markers
+   (assets/pool.svg) and sunlight playing over everything (the caustics, below); the
+   seat colors as they are */
 [data-theme-art="pool"],
 :root[data-theme="pool"] {
   --scrim: rgb(6 48 50 / 0.55);
   --bg: #a8ecea;
-  --edge: #bdf2f0;
+  /* (the water's own color: the page around the pool, and a phone's bars over it) */
+  --edge: #a8ecea;
   --fw: #22bdb4;
   --fw2: #6fd9d2;
   --fw3: #c6f4f1;
   --fw-text: #08403c;
-  --accent: #9fe3de;
+  /* text straight on the water (hints, pile labels, the credit line) and the links
+     in it: deeper teals than the old theme's, which sat on a paler fairway and
+     would vanish into the water here */
+  --accent: #2a958e;
+  --on-bg2: #14756f;
 }
 /* "Night Golf" is the same course after dark: the fairway in moonlit greens,
    the seat colors kept bright enough to read but laid on deep surfaces. */
@@ -646,9 +653,53 @@ body {
 :root[data-theme="night"] #backdrop {
   background-image: url(assets/fairway-night.svg);
 }
-/* Pool: the same shape, as pale water, its stripes the lane lines */
+/* Pool: the water, as tall as the screen, its lane markers (the T's) running
+   on past the bottom edge; the page is the water's own color around it */
 :root[data-theme="pool"] #backdrop {
-  background-image: url(assets/fairway-pool.svg);
+  background: var(--edge) url(assets/pool.svg) center top / auto 100% no-repeat;
+}
+/* Pool: sunlight on the water plays over everything, a faint web of
+   caustics laid over the whole screen. Two layers of the same web, at
+   different sizes, drift different ways, so the light shifts as they cross.
+   Each layer runs a tile past the screen and slides one tile, so it loops
+   without a jump; it never takes a tap. */
+:root[data-theme="pool"] body::before,
+:root[data-theme="pool"] body::after {
+  content: "";
+  position: fixed;
+  inset: -480px 0 0 -480px;
+  z-index: 1000;
+  pointer-events: none;
+  background: url(assets/caustics.svg) 0 0 / 480px repeat;
+  opacity: 0.19;
+  animation: caustics 38s linear infinite;
+}
+:root[data-theme="pool"] body::after {
+  inset: 0 -640px -640px 0;
+  background-size: 640px;
+  opacity: 0.13;
+  animation: caustics-back 52s linear infinite;
+}
+@keyframes caustics {
+  to {
+    translate: 480px 480px;
+  }
+}
+@keyframes caustics-back {
+  to {
+    translate: -640px -640px;
+  }
+}
+/* (held still for anyone who has asked for less motion, in their system or in Settings) */
+:root.reduce-motion[data-theme="pool"] body::before,
+:root.reduce-motion[data-theme="pool"] body::after {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="pool"] body::before,
+  :root[data-theme="pool"] body::after {
+    animation: none;
+  }
 }
 /* Focus: nothing behind the table but black */
 :root[data-theme="focus"] #backdrop {
@@ -4045,12 +4096,13 @@ button.tag-rules:active > .tag-in {
   justify-content: center;
   white-space: nowrap;
 }
-/* a longer label ("Accept rematch"): smaller, on two lines, inside the button */
+/* a longer label ("Accept rematch"): smaller, on two lines set left beside its
+   icon, inside the button */
 .summary-actions .summary-main.two-line {
   padding-block: 0.6rem;
   font-size: 1.7rem;
   line-height: 1.1;
-  text-align: center;
+  text-align: left;
 }
 .summary-actions .summary-main:disabled {
   opacity: 0.6;

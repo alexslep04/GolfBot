@@ -2117,8 +2117,8 @@ function renderSummary() {
         ? // a Ranked rematch needs both players: this one has asked, and waits for the other
           wide("disabled", "hourglass", "Waiting…")
         : state.rated && (state.rematch_votes || []).length
-        ? // the other player has asked: two short lines and no icon, so the words fit the button
-          `<button type="button" class="btn c-p1 summary-main two-line" data-action="rematch" aria-label="Accept rematch"><span>${padTag("y")}Accept<br>rematch</span></button>`
+        ? // the other player has asked: a check to the left of two short lines, so the words fit the button
+          `<button type="button" class="btn c-p1 summary-main two-line" data-action="rematch" aria-label="Accept rematch">${tilted("checkmark.circle.fill", 30)}<span>${padTag("y")}Accept<br>rematch</span></button>`
         : // between players the button is Rematch, and anyone at the table can start one
           wide('data-action="rematch"', "arrow.clockwise", state.solo ? "Play again" : "Rematch", padTag("y"));
     const action = `<div class="summary-actions">${quit}${main}${look}</div>`;

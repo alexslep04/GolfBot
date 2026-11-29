@@ -2288,7 +2288,7 @@ const FLAGS = [
   { name: "Just one more game", reward: "theme", theme: "night", detail: "Finish a game between 11pm and 6am." },
   { name: "Cupid's porcelain throne", reward: "face", emote: "giveheart", detail: "Finish 10 games with a heart flush in your final hand." },
   { name: "Tear it up!", reward: "card", skin: "ripped-5d", detail: "Activate the Ripped 5 rule in 3 games." },
-  { name: "5 Fantastic 4s", reward: "face", emote: "pogcat", detail: "Finish 5 games with Fantastic 4 active in your final hand." },
+  { name: "1, 2, 3 Fantastic 4s", reward: "face", emote: "pogcat", detail: "Finish 3 games with Fantastic 4 active in your final hand." },
   { name: "Washed?", reward: "face", emote: "poop", detail: "Lose 100 PvP games." },
   { name: "Take 5!", reward: "face", emote: "crocscreech", detail: "Finish a game with 5 rules in play in your final hand." },
   { name: "No longer a casual", reward: "word", word: "ranked", detail: "Play 3 Ranked matches." },
@@ -2379,8 +2379,7 @@ function showFlagNews() {
     banner.innerHTML = "";
     return;
   }
-  const sparkle = (mirror) => icon("sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
-  banner.innerHTML = `<div class="queue-pill offer open flag-pill" role="dialog" aria-label="Flag complete: ${e(flag.name)}"><div class="queue-offer-row"><span class="queue-text"><b>Flag Complete!</b><small><span class="queue-who">${e(flag.name)}</span><br>${FLAG_REWARDS[flag.reward]}</small></span><span class="flag-pill-art">${flagArtHtml(flag, true)}</span></div><button type="button" class="btn c-p4 queue-accept" data-flag-dismiss>${sparkle(false)}<span>${padTag("y")}Dismiss</span>${sparkle(true)}</button></div>`;
+  banner.innerHTML = `<div class="queue-pill offer open flag-pill" role="dialog" aria-label="Flag complete: ${e(flag.name)}"><div class="queue-offer-row"><span class="queue-text"><b>Flag Complete!</b><small><span class="queue-who">${e(flag.name)}</span><br>${FLAG_REWARDS[flag.reward]}</small></span><span class="flag-pill-art">${flagArtHtml(flag, true)}</span></div><button type="button" class="btn c-p4 queue-accept" data-flag-dismiss><span>${padTag("y")}Dismiss</span></button></div>`;
   banner.hidden = false;
   haptic("win");
   if (reducedMotion.matches || !banner.animate) return;
@@ -2389,9 +2388,8 @@ function showFlagNews() {
 }
 function showRecordNews(banner, { key, mine, taker }) {
   const [title, symbol] = RECORD_NEWS[key];
-  const sparkle = (mirror) => icon("sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
   const line = mine ? "The record is yours!" : `Taken by ${e(taker || "someone")}`;
-  banner.innerHTML = `<div class="queue-pill offer open flag-pill record-pill${mine ? "" : " lost"}" role="dialog" aria-label="${mine ? "Record broken" : "Record lost"}: ${e(title)}"><div class="queue-offer-row"><span class="queue-text"><b>${mine ? "Record broken!" : "Record lost"}</b><small><span class="queue-who">${e(title)}</span><br>${line}</small></span><span class="flag-pill-art">${tilted(symbol, 44, { key: `record-news:${key}` })}</span></div><button type="button" class="btn c-p3 queue-accept" data-flag-dismiss>${sparkle(false)}<span>${padTag("y")}Dismiss</span>${sparkle(true)}</button></div>`;
+  banner.innerHTML = `<div class="queue-pill offer open flag-pill record-pill${mine ? "" : " lost"}" role="dialog" aria-label="${mine ? "Record broken" : "Record lost"}: ${e(title)}"><div class="queue-offer-row"><span class="queue-text"><b>${mine ? "Record broken!" : "Record lost"}</b><small><span class="queue-who">${e(title)}</span><br>${line}</small></span><span class="flag-pill-art">${tilted(symbol, 44, { key: `record-news:${key}` })}</span></div><button type="button" class="btn c-p3 queue-accept" data-flag-dismiss><span>${padTag("y")}Dismiss</span></button></div>`;
   banner.hidden = false;
   haptic(mine ? "win" : "lose");
   if (reducedMotion.matches || !banner.animate) return;
@@ -2680,8 +2678,9 @@ function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading =
       : "";
   // another player's flags: only the ones they have completed, in their own color
   const earned = new Set(profile.flags || []);
-  // (your own, also the ones you are part-way to, each with how far along you are: nearest first)
-  const underway = profile.self ? flagCardsHtml({ rewards: false, earned, progress: myFlags.progress || {}, pick: (flag) => !earned.has(flag.name) && (myFlags.progress?.[flag.name] || 0) > 0 }) : "";
+  // (your own, also every one you have still to complete, each with how far along you are:
+  // nearest first, down to the ones not yet started)
+  const underway = profile.self ? flagCardsHtml({ rewards: false, earned, progress: myFlags.progress || {}, pick: (flag) => !earned.has(flag.name) }) : "";
   const flags = bot
     ? ""
     : `${heading(`${whose} Flags`, "", "profile-flags", tint)}${earned.size ? flagCardsHtml({ rewards: false, earned, only: true, earnedColor: accent }) : `<p class="hint dark you-empty">${profile.self ? "You haven't" : `${e(name)} hasn't`} completed any flags yet.</p>`}${underway.includes("flag-card") ? `${heading("Flags In Progress", "", "profile-flags-underway", tint)}${underway}` : ""}`;
