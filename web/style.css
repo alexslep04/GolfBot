@@ -6866,8 +6866,21 @@ button:disabled > .haptic-switch {
   display: grid;
   place-items: center;
 }
+/* An offline friend's avatar is faded and greyed, in its colors alone: paler toward the
+   box behind it, and (where the browser can) with most of the color taken out.
+   Not by a filter or opacity on the avatar: on iPhone, Safari can leave a filtered
+   sticker undrawn, or drawn where it used to be, once the list changes. This way it
+   is drawn exactly as an online friend's is. */
 .friend-row.offline .friend-ava {
-  filter: saturate(0.4) opacity(0.75);
+  --fill: var(--c2);
+  --stroke: color-mix(in srgb, var(--c) 45%, var(--c2));
+  --shadow: rgb(0 0 0 / calc(var(--shadow-alpha) * 0.75));
+}
+@supports (color: oklch(from red l c h)) {
+  .friend-row.offline .friend-ava {
+    --fill: color-mix(in srgb, oklch(from var(--c2) l calc(c * 0.4) h) 75%, var(--c2));
+    --stroke: color-mix(in srgb, oklch(from var(--c) l calc(c * 0.4) h) 75%, var(--c2));
+  }
 }
 .friend-name {
   min-width: 0;

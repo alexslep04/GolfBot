@@ -267,6 +267,14 @@ function openLobbyRules(kept = null) {
 const avatarIcon = (id) =>
   (avatars.find((avatar) => avatar.id === id) || avatars[0] || {}).icon ||
   "dog.fill";
+/**
+ * The size to draw an avatar at so it is no more than `wide` rem across (and no bigger
+ * than `size`): beside a name, a wide one (a tortoise, a hare) would lie over its start.
+ */
+const avatarFit = (id, size, wide) => {
+  const across = ICONS[avatarIcon(id)]?.b[2];
+  return across ? Math.min(size, Math.floor((wide * 1000) / across)) : size;
+};
 const avatarBadge = (id, color = "c-fw") =>
   `<span class="avatar-badge ${color}">${icon(avatarIcon(id), 24, { idle: false })}</span>`;
 function name() {

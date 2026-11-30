@@ -1393,6 +1393,10 @@ function playPaneHtml() {
  * and how many tries they have had under their name;
  * `from` draws only the rows from there on (the rest are already in the list).
  */
+// (an avatar beside a name sits in a column 4rem wide: its outline and shadow reach a
+// little way into the gap either side of it, so the glyph itself is kept about that
+// wide: see .friend-row and .pz-leaders .pb-ava)
+const AVATAR_COLUMN = 4.1;
 function puzzleRowsHtml(info, size = 19, { ranked = false, from = 0 } = {}) {
   if (!info.board.length) return `<p class="pb-empty">No scores yet.<br>Be the first!</p>`;
   const places = info.board.map((row, i, all) => all.findIndex((other) => other.score === row.score) + 1);
@@ -1406,7 +1410,7 @@ function puzzleRowsHtml(info, size = 19, { ranked = false, from = 0 } = {}) {
       const name = `<span class="pb-name">${row.mine ? youStar() : row.friend ? friendMark() : ""}${e(row.name)}${row.mmr != null ? `<small class="pb-mmr">${statNumber(row.mmr)}${row.provisional ? "?" : ""}</small>` : ""}</span>`;
       // (the ranked list has room under each name for how many tries the margin took)
       const tries = row.attempts ? `<small class="pb-tries">${row.attempts} ${row.attempts === 1 ? "try" : "tries"}</small>` : "";
-      return `<${tag}${attrs} class="pb-row${i === 0 ? " first" : ""}${ranked ? " ranked" : ""}" style="--i:${Math.min(i, 6)}">${ranked ? `<span class="pb-rank">${places[i]}</span>` : ""}<span class="pb-ava">${icon(avatarIcon(row.avatar), size, { idle: false })}</span>${ranked ? `<span class="pb-who">${name}${tries}</span>` : name}<span class="pb-score">${stickerText(puzzleMargin(row.score), { key: `pb:${i}` })}${ranked ? stickerText("pts", { cls: "pts", key: `pb-pts:${i}` }) : ""}</span></${tag}>`;
+      return `<${tag}${attrs} class="pb-row${i === 0 ? " first" : ""}${ranked ? " ranked" : ""}" style="--i:${Math.min(i, 6)}">${ranked ? `<span class="pb-rank">${places[i]}</span>` : ""}<span class="pb-ava">${icon(avatarIcon(row.avatar), ranked ? avatarFit(row.avatar, size, AVATAR_COLUMN) : size, { idle: false })}</span>${ranked ? `<span class="pb-who">${name}${tries}</span>` : name}<span class="pb-score">${stickerText(puzzleMargin(row.score), { key: `pb:${i}` })}${ranked ? stickerText("pts", { cls: "pts", key: `pb-pts:${i}` }) : ""}</span></${tag}>`;
     })
     .join("");
 }
@@ -1543,7 +1547,7 @@ function friendsHtml() {
     const points = playing && friend.points != null
       ? `<span class="friend-pts" aria-label="${e(`${status}: ${friend.points} points`)}">${stickerText(String(friend.points), { split: true, idle: false, key: `fp:${i}` })}${stickerText("pts", { cls: "pts", idle: false, key: `fpp:${i}` })}</span>`
       : `<span class="friend-status">${status}</span>`;
-    return `<div class="friend-row ${friend.status}" style="--i:${i}"><span class="friend-ava">${tilted(avatarIcon(friend.avatar), 34, { key: `fa:${friend.unique_name}` })}</span><button type="button" class="friend-name" data-stats-player="${e(friend.id)}" aria-label="${e(friend.display_name)}'s profile"><b>${e(friend.display_name)}</b>${friend.mmr != null ? `<small>${statNumber(friend.mmr)}</small>` : ""}</button>${points}${watch}</div>`;
+    return `<div class="friend-row ${friend.status}" style="--i:${i}"><span class="friend-ava">${tilted(avatarIcon(friend.avatar), avatarFit(friend.avatar, 34, AVATAR_COLUMN), { key: `fa:${friend.unique_name}` })}</span><button type="button" class="friend-name" data-stats-player="${e(friend.id)}" aria-label="${e(friend.display_name)}'s profile"><b>${e(friend.display_name)}</b>${friend.mmr != null ? `<small>${statNumber(friend.mmr)}</small>` : ""}</button>${points}${watch}</div>`;
   }).join("");
   const more = hidden > 0 ? `<button type="button" class="friends-more" data-friends-more>${glyph("chevron.down", 14)}<span>View ${hidden} more</span></button>` : "";
   return boxed("c-fw", "Friends", `${rows || `<p class="friends-empty">No friends yet. Add someone by their @name.</p>`}${more}${add}`, "friends-box");

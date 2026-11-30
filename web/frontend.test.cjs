@@ -1299,6 +1299,28 @@ test('Pool\'s caustics drift inside a still sheet the size of the screen, and th
   assert.ok(z('.emote-pop')>z('.slot.dragging'));assert.ok(z('.slot.dragging')>z('.slot.returning'));assert.ok(z('.emote-pop')<z('.flyer'));
 });
 
+test('an offline friend is greyed in its colors, not by a filter, and a wide avatar is drawn to fit beside a name',()=>{
+  const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  // (Safari on iPhone can leave a filtered sticker undrawn, or where it used to be)
+  const rules=[...css.matchAll(/\.friend-row\.offline \.friend-ava \{([^}]*)\}/g)].map((m)=>m[1]);
+  assert.equal(rules.length,2);
+  for(const rule of rules){assert.doesNotMatch(rule,/filter|opacity:/);assert.match(rule,/--fill:/);assert.match(rule,/--stroke:/);}
+  assert.match(css,/@supports \(color: oklch\(from red l c h\)\) \{\s*\.friend-row\.offline \.friend-ava \{/);
+  const h=harness();
+  h.run('avatars=[{id:"tortoise",icon:"tortoise.fill"},{id:"fork",icon:"fork.knife"}]');
+  const across=(id)=>h.run(`ICONS[avatarIcon("${id}")].b[2]`);
+  // a narrow one at the size asked for; a wide one smaller, as wide as the column lets it be
+  assert.equal(h.run('avatarFit("fork",34,4.6)'),34);
+  const fitted=h.run('avatarFit("tortoise",34,4.6)');
+  assert.ok(fitted<34);assert.ok(across('tortoise')*fitted/1000<=4.6);assert.ok(across('tortoise')*(fitted+1)/1000>4.6);
+  h.run(`homeData.friends={signed_in:true,incoming:[],outgoing:[],friends:[{id:'account:a',unique_name:'a',display_name:'Ann',avatar:'tortoise',status:'offline',last_seen:1},{id:'account:b',unique_name:'b',display_name:'Bo',avatar:'fork',status:'online'}]}`);
+  const html=h.run('friendsHtml()');
+  const widths=[...html.matchAll(/<span class="friend-ava">[^]*?<svg[^>]*style="width:([\d.]+)rem/g)].map((m)=>Number(m[1]));
+  assert.equal(widths.length,2);
+  // (each is its glyph and the room its outline takes: none much wider than the column)
+  assert.ok(widths.every((w)=>w<5.6),String(widths));
+});
+
 test('the results leaderboard ranks each player, tied margins sharing a place, and more rows load after the first',()=>{
   const h=harness();
   const board=[{name:'Ann',score:9,id:'browser:a',attempts:3},{name:'Bo',score:5,id:'account:b',attempts:1},{name:'Cy',score:5,id:'browser:c',attempts:12},{name:'Di',score:1}];
