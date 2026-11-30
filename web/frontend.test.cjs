@@ -1003,7 +1003,7 @@ test('the Daily Puzzle shows its starting hand, every score fetched in a scrolli
   // your own row has the star before your name; nobody else's does
   assert.match(html,/<span class="pb-name"><svg class="[^"]*you-star[^"]*"[^]*?<\/svg>Me<\/span>/);assert.equal(html.match(/you-star/g).length,1);assert.match(html,/<div class="pb-scroll" data-pb-list><div class="pb-list">/);assert.doesNotMatch(html,/view more/);assert.match(html,/<p class="tab-sub">Your best: -3 · #2 · can you do better\?<\/p>/);assert.doesNotMatch(html,/class="sub"/);
   h.run('homeData.puzzle.best=null;homeData.puzzle.board=[];homeData.puzzle.players=0');
-  const fresh=h.run('puzzleHtml()');assert.match(fresh,/<p class="tab-sub">In 5 moves, get the biggest margin vs PuzzleBot<\/p>/);assert.match(fresh,/<div class="pb-list empty"><p class="pb-empty">No scores yet/);
+  const fresh=h.run('puzzleHtml()');assert.match(fresh,/<p class="tab-sub">In 5 moves, get the biggest margin vs PuzzleBot<\/p>/);assert.match(fresh,/<span>Solve Daily<span class="sub">No score yet!<\/span><\/span>/);assert.match(fresh,/<div class="pb-list empty"><p class="pb-empty">No scores yet/);
 });
 
 test('Friends: a guest is asked to sign in; friends show what they are up to, with a way to watch a game',()=>{
@@ -1286,12 +1286,29 @@ test('a rule\'s parts in the stats tables are marked in the table itself (no :ha
   assert.doesNotMatch(css,/:has\(\s*\+|:has\(\s*tfoot/);
 });
 
+test('Pool\'s caustics drift inside a still sheet the size of the screen, and the emote bar sits over any lifted card',()=>{
+  const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8').replace(/\/\*[^]*?\*\//g,'');
+  // nothing pinned to the screen is larger than it or moving: on an iPhone that stranded the tab bar part way up the page
+  assert.doesNotMatch(css,/body::(before|after)/);
+  const sheet=css.match(/:root\[data-theme="pool"\] #caustics \{([^}]*)\}/)[1];
+  assert.match(sheet,/position: fixed;/);assert.match(sheet,/inset: 0;/);assert.match(sheet,/overflow: hidden;/);assert.match(sheet,/pointer-events: none;/);assert.doesNotMatch(sheet,/animation/);
+  const layers=css.match(/#caustics::before,\s*:root\[data-theme="pool"\] #caustics::after \{([^}]*)\}/)[1];
+  assert.match(layers,/position: absolute;/);assert.match(layers,/animation: caustics /);
+  assert.match(fs.readFileSync(path.join(__dirname,'index.html'),'utf8'),/<div id="caustics" aria-hidden="true"><\/div>/);
+  const z=(rule)=>Number(css.match(new RegExp(rule.replace(/[.]/g,'\\.')+' \\{[^}]*?z-index: (\\d+);'))[1]);
+  assert.ok(z('.emote-pop')>z('.slot.dragging'));assert.ok(z('.slot.dragging')>z('.slot.returning'));assert.ok(z('.emote-pop')<z('.flyer'));
+});
+
 test('the results leaderboard ranks each player, tied margins sharing a place, and more rows load after the first',()=>{
   const h=harness();
-  const board=[{name:'Ann',score:9,id:'browser:a'},{name:'Bo',score:5,id:'account:b'},{name:'Cy',score:5,id:'browser:c'},{name:'Di',score:1}];
+  const board=[{name:'Ann',score:9,id:'browser:a',attempts:3},{name:'Bo',score:5,id:'account:b',attempts:1},{name:'Cy',score:5,id:'browser:c',attempts:12},{name:'Di',score:1}];
   const ranked=h.run(`puzzleRowsHtml({board:${JSON.stringify(board)}},30,{ranked:true})`);
   assert.deepEqual([...ranked.matchAll(/<span class="pb-rank">(\d+)<\/span>/g)].map((m)=>m[1]),['1','2','2','4']);
   assert.equal((ranked.match(/data-stats-player=/g)||[]).length,3);
+  // under each name, in the secondary text color, how many tries they have had (none known: no line)
+  assert.deepEqual([...ranked.matchAll(/<span class="pb-who"><span class="pb-name">([^<]*)<\/span>(?:<small class="pb-tries">([^<]*)<\/small>)?<\/span>/g)].map((m)=>[m[1],m[2]]),[['Ann','3 tries'],['Bo','1 try'],['Cy','12 tries'],['Di',undefined]]);
+  assert.match(fs.readFileSync(path.join(__dirname,'style.css'),'utf8'),/\.pb-tries \{[^}]*color: var\(--gray\);/);
+  assert.doesNotMatch(h.run(`puzzleRowsHtml({board:${JSON.stringify(board)}})`),/pb-tries|pb-who/);
   // (the home card's list has no places; a page of more rows is only the new ones)
   assert.doesNotMatch(h.run(`puzzleRowsHtml({board:${JSON.stringify(board)}})`),/pb-rank/);
   const more=h.run(`puzzleRowsHtml({board:${JSON.stringify(board)}},19,{from:2})`);

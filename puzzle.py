@@ -13,9 +13,11 @@ Each day's puzzle is made, not just dealt (see generate):
   moves to make count. Each sets the rules, and the moves and cards face up it
   may have.
 - Several deals of that theme are played out by Golfbot on both sides, once
-  thinking ahead and once taking the move that looks best right now. The deal
-  kept is the one where thinking ahead pays most, the theme's rules come into
-  play, and the hand is winnable but not easy.
+  thinking ahead and once taking the move that looks best right now, and each
+  at every number of moves the theme allows. The puzzle kept is the deal, at
+  the number of moves, where thinking ahead pays most, the theme's rules come
+  into play, the hand is winnable but not easy, and every move is needed: so
+  the number of moves is the deal's own, not one drawn for the day.
 The puzzle made is kept (PuzzleScores.save_spec): it stays the same all day.
 A day runs midnight to midnight, server time (as the "today" records do).
 """
@@ -32,7 +34,7 @@ from match_settings import HOUSE_KEYS
 # puzzle #1 is the first day there was one
 FIRST_DAY = date(2026, 11, 24)
 BOARD_SIZE = 50  # best scores kept on the day's board
-CANDIDATES = 16  # deals of the day's theme played out to choose from
+CANDIDATES = 10  # deals of the day's theme played out to choose from (each at every number of moves: see contenders)
 SEARCH_BUDGET = 300  # how hard Golfbot thinks while trying them (the live PuzzleBot thinks harder)
 
 
@@ -50,7 +52,7 @@ class Theme:
     name: str
     blurb: str  # what makes it, for the player
     rules: frozenset
-    moves: tuple  # the moves each it may run to
+    moves: tuple  # the moves each it may run to: the day's deal settles which (see contenders)
     face_up: tuple  # the cards each it may start with face up
 
 
@@ -58,31 +60,31 @@ ALL_RULES = frozenset(key for key, _ in RULE_OPTIONS)
 EVERY_PUZZLE = frozenset({"royal_pairs"})  # rules in every puzzle, on top of its theme's
 THEMES = (
     Theme("royal_court", "Royal Court", "Jacks and Queens earn swaps; Kings and Queens score by color",
-          frozenset({"royal_pairs", "king_queen", "all_in_color"}), (5, 6), (2,)),
+          frozenset({"royal_pairs", "king_queen", "all_in_color"}), (3, 4, 5, 6), (2,)),
     Theme("poker_night", "Poker Night", "Make a poker hand: a flush, a straight, four of a kind",
-          frozenset({"holdem", "four_kind", "suited_rows"}), (5, 6, 7), (2, 3)),
+          frozenset({"holdem", "four_kind", "suited_rows"}), (4, 5, 6, 7), (2, 3)),
     Theme("angel_numbers", "Angel Numbers", "Rows of 6s to 9s, and Vs that divide your score",
-          frozenset({"angel_numbers", "roman_fives", "v10"}), (5, 6), (2, 3)),
+          frozenset({"angel_numbers", "roman_fives", "v10"}), (3, 4, 5, 6), (2, 3)),
     Theme("straight_lines", "Straight Lines", "Rows that run up, run down, or keep to one suit",
-          frozenset({"tricky_straights", "suited_rows", "holdem"}), (4, 5, 6), (2, 3)),
+          frozenset({"tricky_straights", "suited_rows", "holdem"}), (3, 4, 5, 6), (2, 3)),
     Theme("beggars_banquet", "Beggars' Banquet", "Guess the card before it flips; four of a kind moves into place",
-          frozenset({"beggars", "royal_pairs", "four_kind"}), (5, 6), (2,)),
+          frozenset({"beggars", "royal_pairs", "four_kind"}), (3, 4, 5, 6), (2,)),
     Theme("seeing_red", "Seeing Red", "Colors and suits decide it: red rows hurt, black rows help",
-          frozenset({"all_in_color", "suited_rows", "king_queen", "ripped_five"}), (5, 6), (2, 3)),
+          frozenset({"all_in_color", "suited_rows", "king_queen", "ripped_five"}), (3, 4, 5, 6), (2, 3)),
     Theme("high_fives", "High Fives", "Fives and Vs: the ripped 5, V2 and the V10 engine",
-          frozenset({"ripped_five", "roman_fives", "v10", "tricky_straights"}), (5, 6), (2,)),
-    Theme("sprint", "Sprint", "Three moves each to make count",
-          frozenset({"royal_pairs", "four_kind", "v10"}), (3,), (3,)),
+          frozenset({"ripped_five", "roman_fives", "v10", "tricky_straights"}), (3, 4, 5, 6), (2,)),
+    Theme("sprint", "Sprint", "Only a few moves each to make count",
+          frozenset({"royal_pairs", "four_kind", "v10"}), (2, 3), (3,)),
     Theme("blind_draw", "Blind Draw", "House rules, every card face down",
-          HOUSE_KEYS, (5, 6), (0,)),
+          HOUSE_KEYS, (4, 5, 6, 7), (0,)),
     Theme("open_book", "Open Book", "House rules, four cards face up each, and only a few moves",
-          HOUSE_KEYS, (3, 4), (4,)),
+          HOUSE_KEYS, (2, 3, 4), (4,)),
     Theme("everything", "Everything Goes", "Every rule in the book at once",
-          ALL_RULES, (5, 6), (2,)),
+          ALL_RULES, (3, 4, 5, 6), (2,)),
     Theme("pure_golf", "Pure Golf", "Nothing but the Jack and Queen swaps: just the lowest hand",
-          frozenset(), (4, 5), (2, 3)),
+          frozenset(), (3, 4, 5, 6), (2, 3)),
     Theme("house", "House Rules", "The House rules, as you know them",
-          HOUSE_KEYS, (5,), (2,)),
+          HOUSE_KEYS, (3, 4, 5, 6), (2,)),
 )
 BY_KEY = {theme.key: theme for theme in THEMES}
 
@@ -113,6 +115,15 @@ def candidates(day, count=CANDIDATES):
     rules = sorted(theme.rules | EVERY_PUZZLE)
     return [{"theme": theme.key, "seed": _seed("deal", day.isoformat(), i), "moves": rng.choice(theme.moves),
              "face_up": rng.choice(theme.face_up), "rules": rules} for i in range(count)]
+
+
+def contenders(day, count=CANDIDATES):
+    """Every puzzle the day's may be: each of its deals at each number of moves its
+    theme allows, fewest first (with one deal, that deal as it is dealt)."""
+    options = candidates(day, count)
+    if len(options) == 1:
+        return options
+    return [{**option, "moves": moves} for option in options for moves in sorted(theme_for(day).moves)]
 
 
 def new_puzzle(spec):
@@ -166,20 +177,24 @@ def _squash(points, cap=40):
 
 
 def evaluate(spec):
-    """How a deal plays: margins thinking ahead and not, and the rules each side set off."""
+    """How a deal plays: margins thinking ahead and not, the rules each side set off,
+    and the moves you had over when thinking ahead ended the hand."""
     careful, greedy = play_out(spec, True), play_out(spec, False)
     if careful.phase != "over" or greedy.phase != "over":
         return None
     return {"careful": careful.score(1) - careful.score(0), "greedy": greedy.score(1) - greedy.score(0),
             "fired": sorted(careful.activated_rules[0]), "bot_fired": sorted(careful.activated_rules[1]),
-            "greedy_fired": sorted(greedy.activated_rules[0])}
+            "greedy_fired": sorted(greedy.activated_rules[0]),
+            "unused": max(0, spec["moves"] - (careful.turns - careful.bot_moves))}
 
 
 def fun(spec, metrics):
     """A deal's score as a puzzle (higher is better):
     - thinking ahead should pay: the careful margin well above the greedy one;
     - the theme's rules should come into play, yours above all;
-    - it should be winnable with care, and not won without it."""
+    - it should be winnable with care, and not won without it;
+    - it should need every move it has: the hand ends when your last card turns
+      up, so more moves than the deal can use are moves nobody plays."""
     if metrics is None:
         return float("-inf")
     careful, greedy = _squash(metrics["careful"]), _squash(metrics["greedy"])
@@ -195,19 +210,22 @@ def fun(spec, metrics):
     score -= 5 if careful <= 0 else 0
     score -= 8 if greedy > 10 else 0  # too easy: won without thinking
     score -= 6 if careful < -10 else 0  # too hard: lost even with care
+    score -= 8 * metrics.get("unused", 0)  # (puzzles made before moves were fitted have no count)
     return score
 
 
 def choose(options, results):
-    """The deal to keep: the most fun of those played out (the first, should they tie)."""
+    """The puzzle to keep: the most fun of those played out (the first, should they tie:
+    of one deal, the one with the fewest moves)."""
     best = max(range(len(options)), key=lambda i: (fun(options[i], results[i]), -i))
     return {**options[best], "metrics": results[best]}
 
 
 def generate(day, count=CANDIDATES, evaluate_with=None):
-    """The day's puzzle: the best of `count` deals of its theme (with one, that one).
-    `evaluate_with` maps evaluate over the deals (a process pool's map, say)."""
-    options = candidates(day, count)
+    """The day's puzzle: the best of `count` deals of its theme, each at every number of
+    moves it may have (with one deal, that one as dealt).
+    `evaluate_with` maps evaluate over them (a process pool's map, say)."""
+    options = contenders(day, count)
     if len(options) == 1:
         return {**options[0], "metrics": None}
     return choose(options, list((evaluate_with or map)(evaluate, options)))

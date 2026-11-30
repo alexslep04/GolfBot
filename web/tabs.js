@@ -1389,7 +1389,8 @@ function playPaneHtml() {
 }
 /**
  * The Best Margins rows (or, with none yet, a line saying so). `ranked` puts each
- * player's place before them (tied margins share one, as "Best today · #2" counts);
+ * player's place before them (tied margins share one, as "Best today · #2" counts)
+ * and how many tries they have had under their name;
  * `from` draws only the rows from there on (the rest are already in the list).
  */
 function puzzleRowsHtml(info, size = 19, { ranked = false, from = 0 } = {}) {
@@ -1402,7 +1403,10 @@ function puzzleRowsHtml(info, size = 19, { ranked = false, from = 0 } = {}) {
       // each row opens that player's profile
       const tag = row.id ? "button" : "div";
       const attrs = row.id ? ` type="button" data-stats-player="${e(row.id)}" aria-label="${ranked ? `${places[i]}. ` : ""}${e(row.name)}'s profile"` : "";
-      return `<${tag}${attrs} class="pb-row${i === 0 ? " first" : ""}${ranked ? " ranked" : ""}" style="--i:${Math.min(i, 6)}">${ranked ? `<span class="pb-rank">${places[i]}</span>` : ""}<span class="pb-ava">${icon(avatarIcon(row.avatar), size, { idle: false })}</span><span class="pb-name">${row.mine ? youStar() : row.friend ? friendMark() : ""}${e(row.name)}${row.mmr != null ? `<small class="pb-mmr">${statNumber(row.mmr)}${row.provisional ? "?" : ""}</small>` : ""}</span><span class="pb-score">${stickerText(puzzleMargin(row.score), { key: `pb:${i}` })}${ranked ? stickerText("pts", { cls: "pts", key: `pb-pts:${i}` }) : ""}</span></${tag}>`;
+      const name = `<span class="pb-name">${row.mine ? youStar() : row.friend ? friendMark() : ""}${e(row.name)}${row.mmr != null ? `<small class="pb-mmr">${statNumber(row.mmr)}${row.provisional ? "?" : ""}</small>` : ""}</span>`;
+      // (the ranked list has room under each name for how many tries the margin took)
+      const tries = row.attempts ? `<small class="pb-tries">${row.attempts} ${row.attempts === 1 ? "try" : "tries"}</small>` : "";
+      return `<${tag}${attrs} class="pb-row${i === 0 ? " first" : ""}${ranked ? " ranked" : ""}" style="--i:${Math.min(i, 6)}">${ranked ? `<span class="pb-rank">${places[i]}</span>` : ""}<span class="pb-ava">${icon(avatarIcon(row.avatar), size, { idle: false })}</span>${ranked ? `<span class="pb-who">${name}${tries}</span>` : name}<span class="pb-score">${stickerText(puzzleMargin(row.score), { key: `pb:${i}` })}${ranked ? stickerText("pts", { cls: "pts", key: `pb-pts:${i}` }) : ""}</span></${tag}>`;
     })
     .join("");
 }
@@ -1461,8 +1465,10 @@ function puzzleHtml() {
   const mine = info.best == null ? "" : `Your best: ${puzzleMargin(info.best)}${info.rank ? ` · #${info.rank}` : ""} · can you do better?`;
   // (before your first finish, what the puzzle asks of you)
   const tagline = `In ${info.moves ?? 5} moves, get the biggest margin vs PuzzleBot`;
+  // (and the button says so until then)
+  const untried = info.best == null ? `<span class="sub">No score yet!</span>` : "";
   return `<section class="home-section puzzle-section">${tabTitle(`Daily Puzzle #${info.number}`, e(mine || tagline), "puzzle")}<div class="puzzle-row"><div class="puzzle-hand">${hand}</div>${board}</div>
-    <button type="button" class="btn c-p1 solve-btn" data-puzzle-start>${tilted("puzzlepiece.fill", 30)}<span>Solve Daily</span>${tilted("puzzlepiece.fill", 30, { mirror: true })}</button></section>`;
+    <button type="button" class="btn c-p1 solve-btn" data-puzzle-start>${tilted("puzzlepiece.fill", 30)}<span>Solve Daily${untried}</span>${tilted("puzzlepiece.fill", 30, { mirror: true })}</button></section>`;
 }
 /**
  * Before the Daily Puzzle's table: a sheet with today's puzzle (the card from "How to

@@ -743,7 +743,12 @@ function syncCards(prev, view) {
   for (const key of Object.keys(after)) poses[key] = pose(key);
   for (const [key, entry] of Object.entries(after)) {
     const slot = board.slots.get(key);
-    if (changedKeys.includes(key)) motionFor(slot).reset();
+    if (changedKeys.includes(key)) {
+      motionFor(slot).reset();
+      // (with its motion forgotten, nothing else would set a card that was on its way
+      // back down: it would stay lifted over whatever is drawn above the table)
+      if (!(board.drag?.slot === slot || board.carry?.slot === slot)) slot.classList.remove("returning");
+    }
     applySlot(slot, entry, JSON.parse(slot.dataset.ref));
   }
   if (fresh) {

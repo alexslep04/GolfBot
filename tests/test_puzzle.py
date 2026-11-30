@@ -157,6 +157,38 @@ class PuzzleMakingTests(unittest.TestCase):
             self.assertEqual(game.visible_count(0), option["face_up"])
         self.assertEqual(puzzle.candidates(day, 5), options)
 
+    def test_every_deal_is_tried_at_each_number_of_moves_its_theme_allows(self):
+        day = date(2026, 12, 9)
+        theme, deals = puzzle.theme_for(day), puzzle.candidates(day, 5)
+        options = puzzle.contenders(day, 5)
+        self.assertGreater(len(theme.moves), 1)
+        # (deal by deal, the fewest moves first: the rest of a deal is as it was dealt)
+        self.assertEqual([(option["seed"], option["moves"]) for option in options],
+                         [(deal["seed"], moves) for deal in deals for moves in sorted(theme.moves)])
+        self.assertEqual([{**option, "moves": 0} for option in options],
+                         [{**deal, "moves": 0} for deal in deals for _ in theme.moves])
+        # (one deal: taken as it is)
+        self.assertEqual(puzzle.contenders(day, 1), puzzle.candidates(day, 1))
+        # every theme has a choice of moves, and they are not all the same choice
+        self.assertTrue(all(len(theme.moves) > 1 for theme in puzzle.THEMES))
+        self.assertGreater(len({theme.moves for theme in puzzle.THEMES}), 2)
+
+    def test_the_number_of_moves_kept_is_the_one_the_deal_needs(self):
+        day = date(2026, 12, 2)  # (Royal Court: 3 to 6 moves)
+        option = puzzle.candidates(day, 1)[0]
+        tight = {"careful": 12, "greedy": -10, "fired": [], "bot_fired": [], "greedy_fired": [], "unused": 0}
+        # (moves nobody plays count against a puzzle, more so the more there are)
+        self.assertGreater(puzzle.fun(option, tight), puzzle.fun(option, {**tight, "unused": 1}))
+        self.assertGreater(puzzle.fun(option, {**tight, "unused": 1}), puzzle.fun(option, {**tight, "unused": 3}))
+        # (a puzzle made before moves were counted is scored as it was)
+        self.assertEqual(puzzle.fun(option, {key: value for key, value in tight.items() if key != "unused"}), puzzle.fun(option, tight))
+        # one deal that plays the same however many moves it has, but ends after four of yours:
+        # four is kept, not five or six (three is too few to win it)
+        def played(_, options):
+            return [{**tight, "careful": 12 if option["moves"] >= 4 else -4, "unused": max(0, option["moves"] - 4)} for option in options]
+        spec = puzzle.generate(day, 2, evaluate_with=played)
+        self.assertEqual((spec["moves"], spec["seed"], spec["metrics"]["unused"]), (4, puzzle.candidates(day, 2)[0]["seed"], 0))
+
     def test_the_deal_kept_rewards_thinking_ahead_and_brings_the_rules_in(self):
         day = date(2026, 12, 2)  # (Royal Court)
         rules = sorted(puzzle.theme_for(day).rules)
@@ -165,10 +197,13 @@ class PuzzleMakingTests(unittest.TestCase):
         royal = {"careful": 6, "greedy": 0, "fired": rules[:2], "bot_fired": [], "greedy_fired": []}
         easy = {"careful": 30, "greedy": 25, "fired": [], "bot_fired": [], "greedy_fired": []}
         canned = [flat, None, deep, easy, royal]
-        spec = puzzle.generate(day, 5, evaluate_with=lambda _, options: canned[:len(options)])
+        # (each deal plays the same at every number of moves here)
+        seeds = [option["seed"] for option in puzzle.candidates(day, 5)]
+        spec = puzzle.generate(day, 5, evaluate_with=lambda _, options: [canned[seeds.index(option["seed"])] for option in options])
         # (the theme's rules in your hand count for more than thinking ahead alone)
         self.assertEqual(spec["metrics"], royal)
-        self.assertEqual(spec["seed"], puzzle.candidates(day, 5)[4]["seed"])
+        # (and of that deal, the fewest moves: nothing tells them apart)
+        self.assertEqual((spec["seed"], spec["moves"]), (seeds[4], min(puzzle.theme_for(day).moves)))
         self.assertGreater(puzzle.fun(puzzle.candidates(day, 1)[0], deep), puzzle.fun(puzzle.candidates(day, 1)[0], flat))
         option = puzzle.candidates(day, 1)[0]
         self.assertGreater(puzzle.fun(option, royal), puzzle.fun(option, flat))
@@ -179,8 +214,10 @@ class PuzzleMakingTests(unittest.TestCase):
     def test_a_deal_is_played_out_both_ways(self):
         spec = {**puzzle.candidates(date(2026, 12, 1), 1)[0], "moves": 2}
         metrics = puzzle.evaluate(spec)
-        self.assertEqual(set(metrics), {"careful", "greedy", "fired", "bot_fired", "greedy_fired"})
-        self.assertTrue(all(isinstance(metrics[key], int) for key in ("careful", "greedy")))
+        self.assertEqual(set(metrics), {"careful", "greedy", "fired", "bot_fired", "greedy_fired", "unused"})
+        self.assertTrue(all(isinstance(metrics[key], int) for key in ("careful", "greedy", "unused")))
+        # (the moves you had over when the hand ended: none, or some of the two)
+        self.assertIn(metrics["unused"], (0, 1, 2))
 
     def test_a_days_puzzle_is_kept_once_made(self):
         scores = puzzle.PuzzleScores(MatchHistory())

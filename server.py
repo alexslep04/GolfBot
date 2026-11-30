@@ -816,7 +816,7 @@ class PuzzleMaker:
         return self.specs[day]
 
     async def make(self, day):
-        options = daily_puzzle.candidates(day, self.candidates)
+        options = daily_puzzle.contenders(day, self.candidates)
         if len(options) > 1:
             try:
                 if self.pool is None:

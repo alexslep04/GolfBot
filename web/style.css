@@ -663,18 +663,34 @@ body {
    different sizes, drift different ways, so the light shifts as they cross.
    Each layer runs a tile past the screen and slides one tile, so it loops
    without a jump; it never takes a tap. */
-:root[data-theme="pool"] body::before,
-:root[data-theme="pool"] body::after {
-  content: "";
+/* (The layers drift inside #caustics, a still sheet pinned to the screen and
+   exactly its size, which clips them. They were once pinned to the screen
+   themselves, larger than it and moving: on an iPhone that left everything else
+   pinned there, the tab bar and Start a Game, stranded part way up the page
+   after a scroll.) */
+#caustics {
+  display: none;
+}
+:root[data-theme="pool"] #caustics {
+  display: block;
   position: fixed;
-  inset: -480px 0 0 -480px;
+  inset: 0;
+  min-height: 100lvh;
   z-index: 1000;
+  overflow: hidden;
+  contain: strict;
   pointer-events: none;
+}
+:root[data-theme="pool"] #caustics::before,
+:root[data-theme="pool"] #caustics::after {
+  content: "";
+  position: absolute;
+  inset: -480px 0 0 -480px;
   background: url(assets/caustics.svg) 0 0 / 480px repeat;
   opacity: 0.19;
   animation: caustics 38s linear infinite;
 }
-:root[data-theme="pool"] body::after {
+:root[data-theme="pool"] #caustics::after {
   inset: 0 -640px -640px 0;
   background-size: 640px;
   opacity: 0.13;
@@ -691,13 +707,13 @@ body {
   }
 }
 /* (held still for anyone who has asked for less motion, in their system or in Settings) */
-:root.reduce-motion[data-theme="pool"] body::before,
-:root.reduce-motion[data-theme="pool"] body::after {
+:root.reduce-motion[data-theme="pool"] #caustics::before,
+:root.reduce-motion[data-theme="pool"] #caustics::after {
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  :root[data-theme="pool"] body::before,
-  :root[data-theme="pool"] body::after {
+  :root[data-theme="pool"] #caustics::before,
+  :root[data-theme="pool"] #caustics::after {
     animation: none;
   }
 }
@@ -3326,7 +3342,8 @@ button.tag-rules:active > .tag-in {
   position: absolute;
   left: 7rem;
   bottom: 12rem;
-  z-index: 40;
+  /* over every card, one lifted off the table too (.slot.dragging is 60) */
+  z-index: 70;
   display: flex;
   gap: 0.6rem;
   padding: 0.8rem;
@@ -7581,6 +7598,19 @@ button:disabled > .haptic-switch {
 .pz-leaders .pb-name {
   font-size: 2.1rem;
   color: var(--black);
+}
+/* (under each name, how many tries they have had today: the secondary text color) */
+.pb-who {
+  min-width: 0;
+  display: grid;
+  gap: 0.1rem;
+}
+.pb-tries {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 700 1.4rem/1.1 var(--text);
+  color: var(--gray);
 }
 .pz-leaders .pb-score {
   font-size: 2.6rem;
