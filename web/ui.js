@@ -731,7 +731,7 @@ function logoHtml() {
   return `<a class="logo${logoReady ? "" : " pending"}" href="." data-nav="home" aria-label="Golf home">${letter("G", 62.797, "var(--p1b)", "var(--p1)", -4)}${letter("o", 45, "var(--p3b)", "var(--p3)", 0)}<span class="lg club"><span class="club-box idle" style="${idleStyle("logo:club")}">${LOGO_CLUB}</span></span>${letter("f", 42.571, "var(--fw3)", "var(--fw)", 8)}</a>`;
 }
 
-/** A Daily Puzzle margin (Golfbot's points minus yours) with its sign: +5, 0, -3. */
+/** A puzzle's margin (your points minus PuzzleBot's: lower is better) with its sign: -5, 0, +3. */
 const puzzleMargin = (n) => (n > 0 ? `+${n}` : String(n));
 
 /*

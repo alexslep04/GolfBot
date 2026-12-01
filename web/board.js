@@ -1098,6 +1098,59 @@ function renderStreak() {
   // a new win pops the number, like the points counter
   if (changed && before !== undefined && count > Number(before)) holder.querySelector(".score").classList.add("bump");
 }
+/*
+ * People playing each other have state.move_seconds for a move (see Room.clock on the
+ * server); then it is made for them: a card drawn and discarded. state.clock is the clock
+ * running now: whose it is (seats) and the seconds left as the state was sent, counted
+ * down here from when it arrived (not by the two machines' clocks, which need not agree).
+ *
+ * For the last CLOCK_LOW seconds the band of that player's tag says so in place of
+ * "Your turn" / "Their turn", flashing. On wide screens your own clock also stands at the
+ * top of the action bar, all the time: counting down on your move, full while you wait.
+ */
+const CLOCK_LOW = 15;
+const clockSeen = new WeakMap();
+function clockLeft() {
+  const clock = state?.clock;
+  if (!clock || state.status !== "playing") return null;
+  if (!clockSeen.has(clock)) clockSeen.set(clock, performance.now());
+  // (it stands still while a void offer waits for its answer)
+  return clock.paused ? clock.left : Math.max(0, clock.left - (performance.now() - clockSeen.get(clock)) / 1000);
+}
+function renderClock() {
+  if (!board.el || !state?.game) return;
+  const left = clockLeft();
+  const seconds = left == null ? null : Math.ceil(left);
+  const on = (player) => seconds != null && player != null && state.clock.seats.includes(player);
+  for (const [side, player] of [["me", state.viewer], ["opp", board.view?.opp]]) {
+    const tag = board.el.querySelector(`[data-score-for='${side}']`);
+    if (!tag) continue;
+    const low = on(player) && seconds <= CLOCK_LOW;
+    tag.classList.toggle("clock-low", low);
+    if (!low) continue;
+    // (one piece, so the band lays it out as a line; the s stays small though the band is in capitals)
+    const words = `<span class="clock-left">${seconds}<span class="lc">s</span> left!</span>`;
+    const label = tag.querySelector("[data-turn-label]");
+    if (label.innerHTML !== words) label.innerHTML = words;
+  }
+  const holder = state.move_seconds ? board.el.querySelector("[data-clock]") : null;
+  if (!holder) return;
+  const mine = !state.spectator && on(state.viewer);
+  const shown = mine ? seconds : state.move_seconds;
+  holder.classList.toggle("resting", !mine);
+  holder.setAttribute("aria-label", mine ? `${shown} seconds left for your move` : `${shown} seconds for each move`);
+  patch("clock-num", holder.querySelector("[data-clock-num]"), String(shown), () => stickerText(String(shown), { split: true, idle: false }));
+}
+if (typeof setInterval === "function") setInterval(() => typeof page !== "undefined" && page === "room" && state?.clock && board.el?.isConnected && renderClock(), 250);
+/** A move made for you when your time ran out is said once, as it lands. */
+let forcedTold = "";
+function tellForced() {
+  const forced = state?.forced;
+  const key = forced ? `${state.id}|${state.round}|${forced.version}` : "";
+  if (!forced || key === forcedTold || forced.version !== state.version) return;
+  forcedTold = key;
+  if (!state.spectator && forced.seats.includes(state.viewer) && typeof toast === "function") toast("Out of time: your move was made for you");
+}
 let lastTurnBuzz = "";
 function renderTags() {
   renderStreak();
@@ -1282,6 +1335,8 @@ function renderTags() {
   board.el.querySelector("[data-draw-label]").textContent =
     `go-fish pile (${g.draw_count})`;
   glideCycle(cycleWrap, cycleAt);
+  renderClock();
+  tellForced();
 }
 
 function promptText() {
@@ -1450,10 +1505,13 @@ function renderChrome() {
         : "",
   );
   const bar = board.el.querySelector("[data-actionbar]");
+  // (people playing each other: your move clock heads the bar, a line between it and the actions)
+  const timed = !!state.move_seconds && !state.spectator;
   const drawn = patch(
     "actionbar",
     bar,
-    "static",
+    `static|${timed}`,
+    (timed ? `<div class="act-clock" data-clock role="timer"><span class="clock-num" data-clock-num></span><span class="clock-unit">left</span></div><hr class="act-rule">` : "") +
     ACTIONS
       .map(
         ([action, label, symbol]) =>
@@ -1461,6 +1519,10 @@ function renderChrome() {
       )
       .join(""),
   );
+  if (drawn) {
+    delete board.signatures["clock-num"];
+    renderClock();
+  }
   if (drawn && text) placeCallout(); // on desktop the bar's arrival moves the table up under the tooltip
   bar.querySelectorAll("[data-action]").forEach((button) => {
     button.disabled = !actionAllowed(button.dataset.action);
@@ -1935,8 +1997,9 @@ function renderPuzzle() {
   }
   settleLifted();
   if (info.kind === "move") return renderRulePuzzle(holder, info, last);
-  // the day's score is the margin over PuzzleBot (its points minus yours): +5 is a win by 5
-  const margin = last.margin ?? last.bot - last.score;
+  // the day's score is the margin against PuzzleBot (your points minus its): -5 is a win by 5,
+  // and lower is better, as a score in Golf is
+  const margin = last.margin ?? last.score - last.bot;
   // (the puzzle is scored by margin: what matters is whether this try beat your best)
   const mood = last.new_best ? "win" : "lose";
   const word = last.new_best ? "New Best!" : "Not a Best";
@@ -1955,7 +2018,7 @@ function renderPuzzle() {
       `<button type="button" class="close-btn ${color}" ${attrs}>${icon(symbol, size)}<span>${label}</span></button>`;
     const action = `<div class="summary-actions">${sticker("data-leave", "c-fw", "rectangle.portrait.and.arrow.right", "Quit")}<button type="button" class="btn c-p1 summary-main" data-puzzle-retry>${tilted("arrow.clockwise", 30)}<span>${padTag("y")}Try again</span></button>${sticker('data-summary-toggle aria-label="View the board"', "c-fw", "binoculars.fill", "View")}</div>`;
     // where a game's points graph would be: today's best margins (the home screen's rows)
-    const leaders = `<figure class="eval-chart pz-leaders c-p1"><figcaption><span class="chart-title">Today's best margins</span> <small>higher is better</small></figcaption><div class="pz-leaders-scroll"><div class="pb-list${info.board?.length ? "" : " empty"}">${puzzleRowsHtml({ board: info.board || [] }, 30, { ranked: true })}</div></div></figure>`;
+    const leaders = `<figure class="eval-chart pz-leaders c-p1"><figcaption><span class="chart-title">Today's best margins</span> <small>lower is better</small></figcaption><div class="pz-leaders-scroll"><div class="pb-list${info.board?.length ? "" : " empty"}">${puzzleRowsHtml({ board: info.board || [] }, 30, { ranked: true })}</div></div></figure>`;
     // (a puzzle piece either side of the verdict, in its colors: whatever the verdict says)
     const piece = (side) => `<span class="result-ico ${side}">${tilted("puzzlepiece.fill", 26, { key: `result-ico:${side}`, sw: 5, tilt: side === "left" ? -8 : 8, mirror: side === "right" })}</span>`;
     const heading = resultTitle(mood, title, sub, word).replace(/<span class="word" aria-hidden="true">([^]*?)<\/span>(<small|<\/h2>)/, (_, letters, after) => `<span class="word" aria-hidden="true">${piece("left")}${letters}${piece("right")}</span>${after}`); // (first: it starts the clock the entrance runs on)
@@ -1997,12 +2060,12 @@ function moveWords(parts) {
 }
 /**
  * A rule puzzle's result: whether your move was the best there was (correct), one of the
- * best three (not quite) or neither (incorrect),
+ * best three (almost) or neither (incorrect),
  * the best three moves there were with yours marked, and your two scores: how often you
  * have made the best move, and how often a move among the best three (each over all
  * time, with the last 7 days under it).
- * A move is judged on the margin over PuzzleBot it gives on average (its points minus
- * yours: higher is better), so the luck of a draw is no part of it.
+ * A move is judged on the margin against PuzzleBot it gives on average (your points minus
+ * its: lower is better), so the luck of a draw is no part of it.
  */
 function renderRulePuzzle(holder, info, last) {
   const percent = (value) => (value == null ? null : Math.round(value));
@@ -2010,10 +2073,10 @@ function renderRulePuzzle(holder, info, last) {
   const stats = last.stats || {};
   const rule = (catalog.find((item) => item.key === info.rule) || {}).name || "Puzzle";
   const mood = last.best ? "win" : "lose";
-  // (one of the best three, but not the best, is not quite it; any other move is wrong)
+  // (one of the best three, but not the best, is almost it; any other move is wrong)
   const near = !last.best && !!last.top3;
-  const word = last.best ? "Correct!" : near ? "Not Quite!" : "Incorrect!";
-  const title = last.best ? "Correct: you found the best move" : near ? "Not quite: your move was one of the best three" : "Incorrect: there was a better move";
+  const word = last.best ? "Correct!" : near ? "Almost!" : "Incorrect!";
+  const title = last.best ? "Correct: you found the best move" : near ? "Almost: your move was one of the best three" : "Incorrect: there was a better move";
   const sub = last.bot == null ? `You scored ${last.score} pts` : `You ${last.score} pts · ${state.names[1] || "PuzzleBot"} ${last.bot} pts`;
   const signature = JSON.stringify([info.count, last, board.summaryHidden]);
   patch("summary", holder, signature, () => {
@@ -2023,9 +2086,9 @@ function renderRulePuzzle(holder, info, last) {
       `<div class="ready-tile ${color}"><span class="tile-points">${stickerText(value == null ? "–" : String(value), { split: true, idle: false })}${value == null ? "" : stickerText("%", { cls: "pts", idle: false })}</span><span class="who"><span class="name">${label}</span></span>${note ? `<small class="tile-tally">${note}</small>` : ""}</div>`;
     // (under a score: the same score over the last 7 days)
     const week = (value) => `7 days: ${value == null ? "–" : `${percent(value)}%`}`;
-    // this puzzle is right, not quite right (a gray dash) or wrong; then the two scores, the share of your puzzles
+    // this puzzle is right, almost right (a gray dash) or wrong; then the two scores, the share of your puzzles
     // where you made the best move and the share where your move was among the best three
-    const verdict = `<div class="ready-tile ${last.best ? "c-p4" : "c-p2"} pz-verdict${near ? " near" : ""}"><span class="tile-points">${tilted(last.best ? "checkmark.circle.fill" : near ? "minus.circle.fill" : "xmark.circle.fill", 34, { key: "pz-verdict", idle: false })}</span><span class="who"><span class="name">${last.best ? "Correct" : near ? "Not quite" : "Incorrect"}</span></span><small class="tile-tally">This puzzle</small></div>`;
+    const verdict = `<div class="ready-tile ${last.best ? "c-p4" : "c-p2"} pz-verdict${near ? " near" : ""}"><span class="tile-points">${tilted(last.best ? "checkmark.circle.fill" : near ? "minus.circle.fill" : "xmark.circle.fill", 34, { key: "pz-verdict", idle: false })}</span><span class="who"><span class="name">${last.best ? "Correct" : near ? "Almost" : "Incorrect"}</span></span><small class="tile-tally">This puzzle</small></div>`;
     const tiles =
       verdict +
       tile("c-p1", percent(stats.all?.best_score), "Best move", week(stats.week?.best_score)) +
@@ -2034,7 +2097,7 @@ function renderRulePuzzle(holder, info, last) {
       `<button type="button" class="close-btn ${color}" ${attrs}>${icon(symbol, size)}<span>${label}</span></button>`;
     const action = `<div class="summary-actions">${sticker("data-leave", "c-fw", "rectangle.portrait.and.arrow.right", "Quit")}<button type="button" class="btn c-p4 summary-main" data-rule-puzzle-next>${tilted("arrowshape.backward.fill", 28, { mirror: true })}<span>${padTag("y")}Next puzzle</span></button>${sticker('data-summary-toggle aria-label="View the board"', "c-fw", "binoculars.fill", "View")}</div>`;
     // where a game's points graph would be: the best three moves there were, best first,
-    // each with the margin over PuzzleBot it gives on average, and its place (1, 2 or 3) by
+    // each with the margin against PuzzleBot it gives on average (lower is better), and its place (1, 2 or 3) by
     // it. Yours among them has a sign instead, and a line over it saying so: a tick if it
     // was the best, a gray dash if it was the second or third (neither right nor wrong);
     // a move outside the three has a row of its own under them, with a cross and its place
@@ -2053,9 +2116,9 @@ function renderRulePuzzle(holder, info, last) {
     const rows =
       top.map((row) => line(row.yours ? (row.place === 1 ? "good" : "near") : "other", row.yours ? `${placed(row.place)} · Your move` : "", row.text, row.value, row.place, row.parts)).join("") +
       (top.length && !listed ? line("bad", `Your move · #${last.place} of ${last.moves}`, last.played, last.value, last.place, last.played_parts) : "");
-    const review = `<figure class="eval-chart pz-review c-p4"><figcaption><span class="chart-title">${e(rule)}</span> <small>margin vs PuzzleBot · higher is better</small></figcaption>${rows}</figure>`;
+    const review = `<figure class="eval-chart pz-review c-p4"><figcaption><span class="chart-title">${e(rule)}</span> <small>margin vs PuzzleBot · lower is better</small></figcaption>${rows}</figure>`;
     // (how a move is judged: a note over the buttons, in the panel's own green)
-    const judged = `<p class="hint pz-note">Judged on the average margin over PuzzleBot (its points minus yours): luck doesn't count.</p>`;
+    const judged = `<p class="hint pz-note">Judged on the average margin vs PuzzleBot (your points minus its): luck doesn't count.</p>`;
     const piece = (side) => `<span class="result-ico ${side}">${tilted("puzzlepiece.fill", 26, { key: `result-ico:${side}`, sw: 5, tilt: side === "left" ? -8 : 8, mirror: side === "right" })}</span>`;
     const heading = resultTitle(mood, title, sub, word).replace(/<span class="word" aria-hidden="true">([^]*?)<\/span>(<small|<\/h2>)/, (_, letters, after) => `<span class="word" aria-hidden="true">${piece("left")}${letters}${piece("right")}</span>${after}`);
     const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);

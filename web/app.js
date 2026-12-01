@@ -1436,22 +1436,27 @@ function togglePref(key) {
   if (help) help.outerHTML = padHelpHtml();
   if (state?.game && page === "room") renderBoard();
 }
+/** How to play: the rules' page, or at a puzzle's table how that kind of puzzle works. */
+function howToPlayButton(puzzle = false, color = "c-p1") {
+  return puzzle
+    ? `<button type="button" class="btn ${color}" data-puzzle-help>${tilted("puzzlepiece.fill", 26)} ${puzzle === "move" ? "How puzzles work" : "How to play the daily puzzle"}</button>`
+    : `<button type="button" class="btn ${color}" data-nav="rules">${tilted("list.bullet.clipboard.fill", 26)} How to play</button>`;
+}
 /**
- * What Settings offers, the same everywhere (the home screen, a table, watching one):
- * the pages, the preferences, the controller's buttons and the note at the end. A table's
- * menu puts its own actions above these (see gameMenuSheet).
+ * What Settings offers: the pages, the preferences, the controller's buttons and the note
+ * at the end. A table's menu (see gameMenuSheet) has its own actions and How to play above
+ * the preferences and none of the other pages (pages: false): they are a tap away from the
+ * home screen, and only crowd a menu opened in the middle of a game.
  */
-function settingsBodyHtml({ resume = true, puzzle = false } = {}) {
-  return `<div class="menu-list">
+function settingsBodyHtml({ resume = true, pages = true } = {}) {
+  return `${pages ? `<div class="menu-list">
       ${resume && session.room_id && page !== "room" ? `<button type="button" class="btn c-p1" data-nav="resume">${tilted("play.fill", 26)} Resume your table</button>` : ""}
-      ${puzzle
-        ? `<button type="button" class="btn c-p1" data-puzzle-help>${tilted("puzzlepiece.fill", 26)} ${puzzle === "move" ? "How puzzles work" : "How to play the daily puzzle"}</button>`
-        : `<button type="button" class="btn c-p1" data-nav="rules">${tilted("list.bullet.clipboard.fill", 26)} How to play</button>`}
+      ${howToPlayButton()}
       <button type="button" class="btn c-p3" data-nav="history">${tilted("clock.arrow.circlepath", 26)} Match history</button>
       <button type="button" class="btn c-p2" data-nav="notifications">${tilted("bell.fill", 26)} Notifications</button>
       <button type="button" class="btn c-p4" data-nav="patches">${tilted("newspaper.fill", 26)} Patch notes</button>
       <a class="btn c-fw" href="privacy">${tilted("lock.fill", 26)} Privacy</a>
-    </div>
+    </div>` : ""}
     ${prefsHtml()}
     ${padHelpHtml()}
     <p class="hint dark sheet-note">This website has been programmed by Claude Fable 5.2. Front-end design was handmade in <a href="https://www.figma.com/design/OtrBljPuG5YggsJYThYGpq/Golf?node-id=114-91&amp;t=EDkY7LXjEWflPbP6-0" target="_blank" rel="noopener">Figma${textSymbol("arrow.up.right", "out-arrow")}</a> by Spencer.</p>`;
@@ -1473,7 +1478,7 @@ function rulePuzzleHelpSheet() {
   openSheet(`<section class="sheet c-p4" role="dialog" aria-modal="true" aria-label="How puzzles work">
     <div class="sheet-head"><h2>How puzzles work</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
     <div class="stack">
-    <section class="panel c-p1"><h2>${tilted("puzzlepiece.fill", 26)} The goal</h2>${body("You get <b>one move</b>. Then every card is turned up and scored. Find the move that gives you the <b>biggest margin</b> over PuzzleBot: its score minus yours.")}${body("<b>PuzzleBot</b> makes no move, but its hand counts: a move that costs it points is worth as much as one that saves you the same.")}</section>
+    <section class="panel c-p1"><h2>${tilted("puzzlepiece.fill", 26)} The goal</h2>${body("You get <b>one move</b>. Then every card is turned up and scored. Find the move that gives you the <b>lowest margin</b> against PuzzleBot: your score minus its, so lower is better.")}${body("<b>PuzzleBot</b> makes no move, but its hand counts: a move that costs it points is worth as much as one that saves you the same.")}</section>
     <section class="panel c-p3"><h2>${tilted("hand.tap.fill", 26)} Your one move</h2>${body("Anything a turn allows: swap the discard with one of your cards, flip a face-down card first, or go fish and decide once you see the card.")}${body("You <b>can't preview point values</b> before confirming a move: working out the score is part of the puzzle.")}${body("Each puzzle is about <b>one rule</b>, the only one in play, and the cards are set out so that it matters.")}</section>
     <section class="panel c-p2"><h2>${tilted("checkmark.seal.fill", 26)} Scores</h2>${body("A face-down card or a go-fish draw could be anything, so a move is judged on the margin it gives <b>on average</b>, over every card that could have turned up. A lucky draw doesn't make a poor move good, and an unlucky one doesn't spoil the best move.")}${body("After your move you are shown the <b>best three moves</b> there were, and whether yours was one of them.")}${body("A puzzle is <b>correct</b> if you made the best move, and incorrect otherwise.")}${body("You have two scores, kept for all time and for the last 7 days. Your <b>best move score</b> is how often you made the best move. Your <b>top 3 move score</b> is how often your move was one of the best three.")}</section>
     ${rule ? `<section class="panel c-fw"><h2>This puzzle's rule</h2>${ruleHelpCard(rule)}</section>` : ""}
@@ -1493,7 +1498,7 @@ function puzzleHelpSheet() {
   openSheet(`<section class="sheet c-p1" role="dialog" aria-modal="true" aria-label="How to play the daily puzzle">
     <div class="sheet-head"><h2>How to play the daily puzzle</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
     <div class="stack">
-    <section class="panel c-p1"><h2>${tilted("puzzlepiece.fill", 26)} The goal</h2>${body("One hand of Golf against <b>PuzzleBot</b>. Finish with the <b>biggest margin</b>: PuzzleBot's points minus yours. A margin of +5 means you won by 5 points; higher is better.")}</section>
+    <section class="panel c-p1"><h2>${tilted("puzzlepiece.fill", 26)} The goal</h2>${body("One hand of Golf against <b>PuzzleBot</b>. Finish with the <b>lowest margin</b>: your points minus PuzzleBot's. A margin of -5 means you won by 5 points; lower is better.")}</section>
     <section class="panel c-p3"><h2>${tilted("hand.tap.fill", 26)} How it plays</h2>${body(`You go first, then take turns as in any game. Each of you has <b>${moves} moves</b>: the hand ends with PuzzleBot's last one (or when the go-fish pile runs out), and every card is turned up and scored.`)}${body("<b>Turn your last card face up and the hand ends right there</b>, however many moves are left: PuzzleBot gets no reply. (PuzzleBot turning up its own last card ends nothing.)")}${body("The deck is the same every attempt, and is never reshuffled, so what you learn about it carries over. Try as often as you like: only your best margin counts.")}${body("You <b>can't preview point values</b> before confirming a move: working out the score is part of the puzzle.")}</section>
     ${todaysPuzzleHtml(theme)}
     <section class="panel c-p4"><h2>${tilted("trophy.fill", 26)} Best Margins</h2>${body("Your best margin today goes on the Best Margins board on the home screen, beside everyone else's. Ties go to whoever got there first.")}</section>
@@ -1839,7 +1844,7 @@ function watchNextSeat() {
 function tableMenuLine() {
   const n = state.best_of;
   const line = state.puzzle?.kind === "move"
-    ? `Puzzle ${state.puzzle.count} · One move, biggest margin`
+    ? `Puzzle ${state.puzzle.count} · One move, lowest margin`
     : state.puzzle
     ? `Try ${state.round} · Same deal every try`
     : n === null || n === undefined
@@ -1853,13 +1858,17 @@ function tableMenuLine() {
 }
 function gameMenuSheet() {
   const link = `${location.origin}${appPath(`/lobby/${state.id}`)}`;
+  // (How to play under Rules & scores, in a color of its own)
+  const help = howToPlayButton(state.puzzle?.kind === "move" ? "move" : !!state.puzzle, "c-p4");
   openSheet(`<section class="sheet c-fw" role="dialog" aria-modal="true" aria-label="Table menu">
     <div class="sheet-head"><h2>${e(state.name)}<small class="sheet-sub">${e(tableMenuLine())}</small></h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
     ${state.spectator ? `<div class="menu-list">
       <button type="button" class="btn c-p1" data-rules-for="me">${tilted("checklist", 26)} Rules &amp; scores</button>
+      ${help}
       <button type="button" class="btn c-p2" data-leave>${tilted("eye.fill", 26)} Stop watching</button>
     </div>` : `<div class="menu-list">
       <button type="button" class="btn c-p1" data-rules-for="me">${tilted("checklist", 26)} Rules &amp; scores</button>
+      ${help}
       ${state.solo ? "" : `<button type="button" class="btn c-p3" data-copy="${e(link)}">${tilted("link", 26)} Copy invite link</button>`}
       ${voidOfferButton()}
       ${debugMenuHtml()}
@@ -1868,8 +1877,7 @@ function gameMenuSheet() {
         : state.puzzle ? `<button type="button" class="btn c-p1" data-puzzle-retry>${tilted("arrow.clockwise", 26)} Restart the puzzle</button>` : ""}
       <button type="button" class="btn c-p2" data-leave>${tilted("rectangle.portrait.and.arrow.right", 26)} Leave table</button>
     </div>`}
-    <p class="hint dark debug-label">Settings</p>
-    ${settingsBodyHtml({ resume: false, puzzle: state.puzzle?.kind === "move" ? "move" : !!state.puzzle })}
+    ${settingsBodyHtml({ pages: false })}
   </section>`);
 }
 
@@ -2155,7 +2163,7 @@ function rulesPicker() {
     ["vanilla", "Vanilla", "checkmark.seal.text.page.fill"],
   ];
   const row = (rule) =>
-    `<button type="button" class="rule-row" role="checkbox" aria-checked="${!!draft.rules[rule.key]}" data-draft-rule="${e(rule.key)}" title="${e(rule.description)}">${tilted(draft.rules[rule.key] ? "checkmark.circle.fill" : "circle.fill", 24, { idle: false, sw: 2.5, cls: draft.rules[rule.key] ? "" : "bare" })}<span>${e(rule.name)}${NEW_RULES.includes(rule.key) ? ` <span class="new-tag">NEW</span>` : ""}</span></button>`;
+    `<button type="button" class="rule-row" role="checkbox" aria-checked="${!!draft.rules[rule.key]}" data-draft-rule="${e(rule.key)}" title="${e(ruleHoverText(rule))}">${tilted(draft.rules[rule.key] ? "checkmark.circle.fill" : "circle.fill", 24, { idle: false, sw: 2.5, cls: draft.rules[rule.key] ? "" : "bare" })}<span>${e(rule.name)}${NEW_RULES.includes(rule.key) ? ` <span class="new-tag">NEW</span>` : ""}</span></button>`;
   const group = (title, rules) =>
     rules.length
       ? `<div class="rule-group"><h4>${title}</h4>${rules.map(row).join("")}</div>`
@@ -2306,7 +2314,7 @@ function passPlayPage(step = passStep) {
   if (passStep === 0) {
     show(
       "passplay",
-      `<div class="page scroll">${subHeader("Pass & Play", "play")}<div class="stack wide">
+      `<div class="page scroll">${subHeader("Pass & Play", "friends")}<div class="stack wide">
       ${selectField("Players", `data-pass-count aria-label="Number of players"`, [2, 3, 4, 5, 6, 7, 8].map((n) => [n, `${n} players`, n === passPlayers.length]), "person.2.fill")}
       <div class="stack" data-rules-picker>${rulesPicker()}</div>
       <div class="row">${entryButton("data-pass-next", "Choose players")}</div>
@@ -2574,7 +2582,8 @@ async function friendsPage() {
         : emptyNote("No open tables yet.", "Host one and invite a friend!")
     }
     <div class="stack"><button type="button" class="btn c-p1" data-nav="host">${twin[0]}<span>${padTag("y")}Host a Table</span></button>
-    <button type="button" class="btn c-p4" data-nav="tournament">${tilted("trophy.fill", 33)}<span>Host a Tournament</span></button></div></div>`,
+    <button type="button" class="btn c-p4" data-nav="tournament">${tilted("trophy.fill", 33)}<span>Host a Tournament</span></button>
+    <button type="button" class="btn c-s7 c-passplay" data-nav="passplay">${tilted("person.2.fill", 33)}<span>Pass &amp; Play</span></button></div></div>`,
   );
 }
 async function publicLobby(id) {
@@ -2819,7 +2828,7 @@ function seriesTally(player, everyone = false) {
   if (state.puzzle?.kind === "move") {
     // (a rule puzzle: one move of yours, and the one rule it is about)
     const rule = catalog.find((item) => item.key === state.puzzle.rule);
-    const line = player === 1 ? `${e(state.names[1])} makes no move, but its score counts` : "Find the move that gives the biggest margin on average";
+    const line = player === 1 ? `${e(state.names[1])} makes no move, but its score counts` : "Find the move that gives the lowest margin on average";
     return `<div class="series-info"><h3>${kind}</h3><div class="meta"><span class="pill">1 move</span><span class="pill">${state.puzzle.face_up} face up</span><button type="button" class="pill pill-btn" data-rules-player="${player}">${e(rule?.name || rules)}${glyph("chevron.right", 11)}</button></div><div class="tally plain" data-series-tally><div><span>${line}</span></div></div></div>`;
   }
   if (state.puzzle) {
@@ -3666,6 +3675,11 @@ function matchExampleKey(player, rule) {
   }
   return `${player}:${rule}`;
 }
+/** A rule in full, for a hover: its explanation, then its sub rules (which a rule's card shows as stickers). */
+function ruleHoverText(rule) {
+  const variants = (typeof RULE_VARIANTS !== "undefined" && RULE_VARIANTS[rule.key]) || [];
+  return [rule.description, ...variants.map(([, text]) => `${text}.`)].join(" ");
+}
 function ruleHelpCard(rule, {player = null, on = true, editable = false} = {}) {
   const inMatch = player !== null;
   const preview = inMatch ? state.game.rule_previews?.[player]?.[rule.key] : null;
@@ -3684,7 +3698,7 @@ function ruleHelpCard(rule, {player = null, on = true, editable = false} = {}) {
   } else {
     examples = (RULE_EXAMPLES[rule.key] || []).map(([caption,cards,other,otherCaption]) => `<p class="example-caption">${e(caption)}</p>${exampleHand(cards)}${other ? `<p class="example-caption">${e(otherCaption)}</p>${exampleHand(other)}` : ""}`).join("");
   }
-  return `<div class="rule-card${on ? "" : " off"}"${inMatch ? ` data-flip="rule:${e(rule.key)}" data-on="${on}"` : ""}><span class="rule-ico">${icon(RULE_ICON[rule.key] || "star.fill",30,{idle:false})}</span><div class="rule-help-copy"><strong>${e(rule.name)}${active ? ` <span class="pill rule-state active">active</span>` : near ? ` <span class="pill rule-state near">one move away</span>` : ""}</strong><p>${e(rule.description)}</p>${variantsHtml(rule.key)}<div class="rule-example" id="example-${e(token)}"${expanded ? "" : " hidden"}>${examples}</div></div><div class="rule-side">${editable ? `<button type="button" class="rule-check" role="checkbox" aria-checked="${on}" data-live-rule="${e(rule.key)}" data-enable="${!on}" aria-label="${e(rule.name)}">${icon(on ? "checkmark.circle.fill" : "circle.fill", 24, { idle: false, sw: 2.5, cls: on ? "" : "bare" })}</button>` : ""}<button type="button" class="rule-eye${expanded ? " c-p3" : ""}" data-rule-example="${e(token)}"${inMatch ? ` data-rule-player="${player}" data-rule-key="${e(rule.key)}"` : ""} aria-expanded="${expanded}" aria-controls="example-${e(token)}" aria-label="Show examples for ${e(rule.name)}">${icon("eye.fill",18,{idle:false})}</button></div></div>`;
+  return `<div class="rule-card${on ? "" : " off"}"${inMatch ? ` data-flip="rule:${e(rule.key)}" data-on="${on}"` : ""}><span class="rule-ico">${icon(RULE_ICON[rule.key] || "star.fill",30,{idle:false})}</span><div class="rule-help-copy"><strong>${e(rule.name)}${active ? ` <span class="pill rule-state active">active</span>` : near ? ` <span class="pill rule-state near">one move away</span>` : ""}</strong><p>${e(rule.description)}</p>${variantsHtml(rule.key)}<div class="rule-example" id="example-${e(token)}"${expanded ? "" : " hidden"}>${examples}</div></div><div class="rule-side">${editable ? `<button type="button" class="rule-check" role="checkbox" aria-checked="${on}" data-live-rule="${e(rule.key)}" data-enable="${!on}" aria-label="${e(rule.name)}">${icon(on ? "checkmark.circle.fill" : "circle.fill", 24, { idle: false, sw: 2.5, cls: on ? "" : "bare" })}</button>` : ""}<button type="button" class="rule-eye${expanded ? " c-p3" : ""}" data-rule-example="${e(token)}"${inMatch ? ` data-rule-player="${player}" data-rule-key="${e(rule.key)}"` : ""} aria-expanded="${expanded}" aria-controls="example-${e(token)}" aria-label="Show examples for ${e(rule.name)}">${icon("eye.fill",18,{idle:false})}<span class="rule-eye-label" aria-hidden="true">View</span></button></div></div>`;
 }
 
 let voidTimer;
@@ -3829,7 +3843,7 @@ function recordCards(records = {}, personal = {}, { link = true } = {}) {
     }${note ? `<p class="record-note">${note}</p>` : ""}</${tag}>${mine(value)}</div>`;
   };
   const days = (at) => Math.max(0, Math.floor((Date.now() / 1000 - at) / 86400));
-  const { ai_vs_players: ai, luck, gospel, spectacle, recruit, upset } = records;
+  const { ai_vs_players: ai, luck, gospel, spectacle, recruit, upset, connected } = records;
   // lowest total wins, so whoever has fewer points is ahead
   const aiLead = ai ? ai.player_points - ai.bot_points : 0;
   const { highest_mmr: elo, comeback, most_modifier: most, least_modifier: least, comeback_modifier: clutch, pvp_streak: streak, games_today: today, modifiers_in_game: stacked, most_time: hours, yapper, longest_pvp: marathon, bogey, lowest, party } = records;
@@ -3863,7 +3877,8 @@ function recordCards(records = {}, personal = {}, { link = true } = {}) {
     card(18, "c-s5", "leaf.fill", "Newest recruit", recruit, recruit && (recruit.at ? (days(recruit.at) === 0 ? "Today" : days(recruit.at)) : "New"), recruit?.at && days(recruit.at) > 0 ? (days(recruit.at) === 1 ? "day ago" : "days ago") : "", recruit && `<strong>${who(recruit)}</strong> is the newest Golf account${recruit.at ? ` · joined ${when(recruit.at)}` : ""}`, "No accounts yet.", "", pr(18, recruit?.id && recruit.id === P.id ? recruit : null, P.recruit, myDays === 0 ? "Today" : statNumber(myDays), myDays === 0 ? "" : myDays === 1 ? "day ago" : "days ago", "You joined")),
     card(19, "c-p2", "arrow.up.right.circle.fill", "David vs. Goliath", upset, upset && statNumber(upset.gap), "pts apart", upset && `<strong>${who(upset)}</strong> (${statNumber(upset.ratings[0])}) won a series against ${e(upset.opponent)} (${statNumber(upset.ratings[1])})${upset.points ? `, ${e([upset.points[upset.winner], upset.points[1 - upset.winner]].join(" to "))}` : ""}: the biggest upset by rating${upset.at ? ` · ${when(upset.at)}` : ""}`, "No rated series has gone to the lower-rated player yet.", "", pr(19, upset, P.upset, P.upset && statNumber(P.upset.gap), "pts apart", "Your biggest")),
   );
-  const held = [elo, streak, comeback, today, most, least, clutch, stacked, yapper, marathon, bogey, lowest, party, hours, ai, luck, gospel, spectacle, recruit, upset];
+  cards.push(card(20, "c-p1", "person.2.fill", "Well connected", connected, connected && statNumber(connected.count), connected?.count === 1 ? "friend" : "friends", connected && `<strong>${who(connected)}</strong> has added the most friends`, "Nobody has added a friend yet.", "", pr(20, connected, P.connected, P.connected && statNumber(P.connected.count), plural(P.connected?.count, "friend"), "Yours")));
+  const held = [elo, streak, comeback, today, most, least, clutch, stacked, yapper, marathon, bogey, lowest, party, hours, ai, luck, gospel, spectacle, recruit, upset, connected];
   return cards.map((html, i) => ({ html, record: held[i] }));
 }
 /** The last leaderboards fetched (Aces and You draw from it). */

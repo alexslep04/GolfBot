@@ -2,6 +2,8 @@ import unittest
 from itertools import permutations
 from game import Card, GolfGame, Rules, Slot, RULE_OPTIONS
 from scoring import holdem_categories, score_adjustments, straight_direction, V_PATTERNS, column_score, active_rule_effects, visible_effect_total, modifier_instance_counts, rule_preview_data
+from pathlib import Path
+
 from rule_help import load_rule_help
 from dataclasses import FrozenInstanceError
 from itertools import product
@@ -389,7 +391,22 @@ class FeatureTests(unittest.TestCase):
         help_text = load_rule_help()
         self.assertEqual(set(help_text), {key for key, _ in RULE_OPTIONS})
         self.assertIn("either V", help_text["v10"][1])
-        self.assertIn("Apply once", help_text["holdem"][1])
+        # one short paragraph each; what a rule's sub rules say (shown as stickers in the app)
+        # is listed after it in the document, and is no part of it
+        self.assertEqual(help_text["king_queen"][1], "A King and a Queen in one column, scored by their suits' colors (♦♥ red, ♣♠ black).")
+        # (each rule that goes by color says which suits are which)
+        for key in ("king_queen", "suited_rows", "all_in_color"):
+            self.assertIn("(♦♥ red, ♣♠ black)", help_text[key][1])
+        self.assertEqual(help_text["roman_fives"][1], "A V totaling 10 base points: final score ÷2, rounded up. Both Vs: ÷4. "
+                         "A=1, 2=-2, J/Q=10, K=0. Column cancellations and other effects are ignored.")
+        for key in ("angel_numbers", "king_queen", "holdem", "tricky_straights", "suited_rows", "all_in_color", "royal_pairs"):
+            self.assertNotIn("Sub rules", help_text[key][1])
+        self.assertNotIn("×6", help_text["angel_numbers"][1])
+        self.assertTrue(all(text and "\n" not in text and "<!--" not in text and not text.startswith("-") for _, text in help_text.values()))
+        # (the document itself still says what each sub rule does)
+        source = (Path(__file__).parent.parent / "RULES.md").read_text(encoding="utf-8")
+        self.assertIn("Sub rules: 666: every opponent's final score ×6.", source)
+        self.assertIn("Sub rules: Same color: 5 points. Different colors: 15 points.", source)
 
     def test_multiple_effects_report_each_numeric_value(self):
         hand = [Slot(c, True) for c in cards([1, 2, 3, 5, 4, 3])]

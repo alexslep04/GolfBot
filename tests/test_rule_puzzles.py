@@ -279,10 +279,10 @@ class SolverTests(unittest.TestCase):
         self.assertEqual(len(best["top"]), rp.TOP)
         self.assertEqual([row["yours"] for row in best["top"]], [True, False, False])
         self.assertEqual(best["top"][0]["text"], best["chosen"])
-        # told as margins over PuzzleBot (its score less yours), the best first: higher is better
-        self.assertEqual([row["value"] for row in best["top"]], [round(-root[move], 1) for move in ranked[:3]])
+        # told as margins against PuzzleBot (your score less its), the best first: lower is better
+        self.assertEqual([row["value"] for row in best["top"]], [round(root[move], 1) for move in ranked[:3]])
         self.assertEqual(best["value"], best["top"][0]["value"])
-        self.assertGreaterEqual(best["top"][0]["value"], best["top"][1]["value"])
+        self.assertLessEqual(best["top"][0]["value"], best["top"][1]["value"])
         self.assertEqual(best["top"][0]["place"], 1)
         # the third best is among them; the worst is not, and is told its place
         third = rp.step(solver, game, *((ranked[2][0], ranked[2][1]) if len(ranked[2]) > 1 else (ranked[2][0],)))
@@ -296,6 +296,8 @@ class SolverTests(unittest.TestCase):
         # (moves as good as each other share a place)
         self.assertEqual(rp.told(0.04), 0.0)
         self.assertEqual(str(rp.told(0.0)), "0.0")
+        self.assertEqual(str(rp.told(-0.04)), "0.0")
+        self.assertEqual((rp.told(-3.26), rp.told(3.26)), (-3.3, 3.3))
 
 
 class PuzzleTests(unittest.TestCase):
@@ -319,7 +321,7 @@ class PuzzleTests(unittest.TestCase):
         # (right or not: a move that gave points up is not correct, however few)
         off = rp.grade(spec, [{"loss": 6.0}, {"loss": 4.0}])
         # (told as margins over PuzzleBot: 4 points over it at best, 14 as played)
-        self.assertEqual((off["best"], off["loss"], off["expected"], off["best_expected"]), (False, 10.0, -14.0, -4.0))
+        self.assertEqual((off["best"], off["loss"], off["expected"], off["best_expected"]), (False, 10.0, 14.0, 4.0))
         self.assertFalse(rp.grade(spec, [{"loss": 0.5}])["best"])
 
     def test_a_puzzle_is_a_top_three_one_if_the_move_that_left_the_best_line_was_among_the_best_three(self):
@@ -411,7 +413,7 @@ class TableTests(unittest.TestCase):
         self.assertIsNone(last["better"])
         self.assertTrue(last["played"])
         # the margin over PuzzleBot, and the best three moves with yours first among them
-        self.assertEqual(last["margin"], last["bot"] - last["score"])
+        self.assertEqual(last["margin"], last["score"] - last["bot"])
         self.assertEqual((last["place"], last["top"][0]["yours"], last["top"][0]["text"]), (1, True, last["played"]))
         self.assertLessEqual(len(last["top"]), rp.TOP)
         self.assertEqual(last["value"], last["top"][0]["value"])
@@ -442,7 +444,7 @@ class TableTests(unittest.TestCase):
         self.assertEqual(last["top"][0]["text"], last["better"])
         self.assertGreater(last["place"], 1)
         self.assertEqual(any(row["yours"] for row in last["top"]), any(row["text"] == last["played"] for row in last["top"]))
-        self.assertLess(last["value"], last["top"][0]["value"])
+        self.assertGreater(last["value"], last["top"][0]["value"])  # (a poorer move: a higher margin)
 
     def test_leaving_a_puzzle_puts_it_away(self):
         state = self.client.post('/api/rule-puzzle').json()

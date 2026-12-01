@@ -1338,11 +1338,12 @@ async function homeClick(button, data, event) {
     await profileFriend(button, data.profileFriend);
     return true;
   }
-  if ("profileStats" in data) {
-    // (a profile sheet's full stats, opened or put away again)
+  if ("profileStats" in data || "profileCompare" in data) {
+    // (a profile sheet's full stats, or its comparison, opened or put away again)
     const holder = button.closest("[data-profile-sheet]");
+    const which = "profileStats" in data ? "statsOpen" : "compareOpen";
     if (holder && profileShown) {
-      profileShown.opts = { ...profileShown.opts, statsOpen: !profileShown.opts.statsOpen };
+      profileShown.opts = { ...profileShown.opts, [which]: !profileShown.opts[which] };
       holder.innerHTML = profileHtml(profileShown.profile, profileShown.stats, profileShown.opts);
     }
     return true;
@@ -1468,7 +1469,7 @@ function puzzleHtml() {
   // how you have done today sits under the title, as a tab's subtitle does
   const mine = info.best == null ? "" : `Your best: ${puzzleMargin(info.best)}${info.rank ? ` · #${info.rank}` : ""} · can you do better?`;
   // (before your first finish, what the puzzle asks of you)
-  const tagline = `In ${info.moves ?? 5} moves, get the biggest margin vs PuzzleBot`;
+  const tagline = `In ${info.moves ?? 5} moves, get the lowest margin vs PuzzleBot`;
   // (and the button says so until then)
   const untried = info.best == null ? `<span class="sub">No score yet!</span>` : "";
   return `<section class="home-section puzzle-section">${tabTitle(`Daily Puzzle #${info.number}`, e(mine || tagline), "puzzle")}<div class="puzzle-row"><div class="puzzle-hand">${hand}</div>${board}</div>
@@ -1522,7 +1523,7 @@ async function puzzleBoardSheet() {
   const info = await api("/api/puzzle?limit=50");
   openSheet(`<section class="sheet c-p1" role="dialog" aria-modal="true" aria-label="Best margins">
     <div class="sheet-head"><h2>Puzzle #${info.number}</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
-    <p class="hint dark">Today's biggest margins: PuzzleBot's points minus yours, so higher is better. Everyone plays the same deal; it changes at midnight.</p>
+    <p class="hint dark">Today's best margins: your points minus PuzzleBot's, so lower is better. Everyone plays the same deal; it changes at midnight.</p>
     <div class="list leader-list">${info.board.map((row, i) => `<div class="list-item board-row ${i === 0 ? "c-p3" : "c-fw"}${row.mine ? " mine" : ""}" style="--i:${i}"><span class="rank">${i === 0 ? tilted("trophy.fill", 30, { key: "pz-first" }) : stickerText(String(i + 1), { key: `pz-rank:${i}` })}</span><span class="pb-ava">${icon(avatarIcon(row.avatar), 26, { idle: false })}</span><div class="grow"><strong>${row.mine ? youStar() : row.friend ? friendMark() : ""}${e(row.name)}</strong><small>${row.attempts} ${row.attempts === 1 ? "attempt" : "attempts"}</small></div><b class="rate">${puzzleMargin(row.score)}</b></div>`).join("") || `<p class="hint dark">No margins yet today.</p>`}</div>
   </section>`);
 }
@@ -1687,11 +1688,10 @@ function startGameHtml() {
   return `<div class="start-game${startOpen ? " open" : ""}" data-start-game>
     <div class="start-modes" id="start-modes" ${startOpen ? "" : "hidden"}>
       ${session.room_id ? mode('data-nav="resume"', "c-fw", "play.fill", "Resume your table", "Pick up where you left off") : ""}
-      ${mode('data-nav="friends"', "c-p1", "figure.2", "Play with Friends", "Host or join a table", `<span id="lobby-count" class="badge" hidden></span>`)}
+      ${mode('data-nav="friends"', "c-p1", "figure.2", "Play with Friends", "or Pass &amp; Play", `<span id="lobby-count" class="badge" hidden></span>`)}
       ${mode("data-queue-toggle", "c-p3", "sparkles", "Play Ranked", 'id="queue-sub"', `<span id="queue-count" class="badge" hidden></span>`)}
       ${mode('data-nav="solo"', "c-p2", "dumbbell.fill", "Play Solo", "Test your skills vs Golfbot")}
       ${mode("data-rule-puzzles", "c-p4", "puzzlepiece.fill", "Play Puzzles", "One move: find the best play")}
-      ${mode('data-nav="passplay"', "c-s7 c-passplay", "person.2.fill", "Pass &amp; Play", "Share one device")}
       ${document.documentElement.dataset?.debug !== undefined ? mode("data-debug-bots", "c-fw", "ladybug.fill", "Debug Table", "You and seven bots") : ""}
     </div>
     <button type="button" class="btn start-btn c-p3${startOpen ? " dimmed" : ""}" data-start-toggle aria-expanded="${startOpen}" aria-controls="start-modes">${startOpen ? `<span>Close</span>` : `${twin("figure.golf")[0]}<span>Start a Game${queued ? `<span class="sub">${e(queueLabel())}</span>` : ""}</span>${twin("figure.golf")[1]}${startCorner()}`}</button>
@@ -2231,6 +2231,7 @@ function personalRecordItems(P) {
     ["c-s6", "cpu.fill", "Vs. the CPU", P.vs_cpu && [statNumber(Math.abs(cpuLead)), "pts", null, `${cpuLead > 0 ? "Ahead of" : cpuLead < 0 ? "Behind" : "Level with"} Golfbot: ${statNumber(P.vs_cpu.player_points)} pts to its ${statNumber(P.vs_cpu.bot_points)} over ${statNumber(P.vs_cpu.games)} solo ${plural(P.vs_cpu.games, "game")} (lowest wins)`]],
     ["c-p1", "dice.fill", "Went first", P.luck && [statPercent(P.luck.rate), "", null, `${statNumber(P.luck.first)} of ${statNumber(P.luck.games)} games`]],
     ["c-s7", "link", "Players invited", P.gospel && [statNumber(P.gospel.count), plural(P.gospel.count, "player")]],
+    ["c-p1", "person.2.fill", "Friends", P.connected && [statNumber(P.connected.count), plural(P.connected.count, "friend")]],
     ["c-p4", "binoculars.fill", "Biggest crowd", P.spectacle && [statNumber(P.spectacle.count), plural(P.spectacle.count, "spectator"), P.spectacle.at]],
     ["c-p2", "arrow.up.right.circle.fill", "Biggest upset", P.upset && [statNumber(P.upset.gap), "pts apart", P.upset.at, `Beat ${P.upset.opponent}, ${statNumber(P.upset.ratings[0])} to ${statNumber(P.upset.ratings[1])} on rating`]],
     ["c-s5", "leaf.fill", "Joined", P.recruit && [joinedDays === 0 ? "Today" : statNumber(joinedDays), joinedDays === 0 ? "" : joinedDays === 1 ? "day ago" : "days ago", P.recruit.at]],
@@ -2253,7 +2254,7 @@ function personalRecordsHtml(P, mine = null, empty = "Play a few games and your 
   };
   // A best that is the all-time record (this player holds it on Aces) says so at its foot.
   const records = (typeof leaderboardCache !== "undefined" && leaderboardCache?.records) || homeData.boards?.records || {};
-  const RECORD_OF = { "Highest MMR": "highest_mmr", "Best PvP win streak": "pvp_streak", "Best win streak vs people": "pvp_streak", "Longest game": "longest_pvp", "Biggest Comeback": "comeback", "Most Games Today": "games_today", "Lowest score": "lowest", "Highest score": "bogey", "Most rules on one hand": "modifiers_in_game", "Longest 1v1 game": "longest_pvp", "Emotes sent": "yapper", "Biggest party": "party", "Time played": "most_time", "Went first": "luck", "Players invited": "gospel", "Biggest crowd": "spectacle", "Biggest upset": "upset", "Joined": "recruit" };
+  const RECORD_OF = { "Highest MMR": "highest_mmr", "Best PvP win streak": "pvp_streak", "Best win streak vs people": "pvp_streak", "Longest game": "longest_pvp", "Biggest Comeback": "comeback", "Most Games Today": "games_today", "Lowest score": "lowest", "Highest score": "bogey", "Most rules on one hand": "modifiers_in_game", "Longest 1v1 game": "longest_pvp", "Emotes sent": "yapper", "Biggest party": "party", "Time played": "most_time", "Went first": "luck", "Players invited": "gospel", "Friends": "connected", "Biggest crowd": "spectacle", "Biggest upset": "upset", "Joined": "recruit" };
   const holds = (title) => {
     const record = records[RECORD_OF[title]];
     return !!(P.id && record && (record.id === P.id || record.ids?.includes(P.id)));
@@ -2304,7 +2305,7 @@ const FLAGS = [
   { name: "No longer a casual", reward: "word", word: "ranked", detail: "Play 3 Ranked matches." },
   { name: "Good Sport", reward: "word", word: "gg", detail: "Play 5 minutes of Golf." },
   { name: "Under Pressure", reward: "word", word: "isit", detail: "Win 3 games with at least 1 spectator watching." },
-  { name: "Give me a min", reward: "word", word: "brb", detail: "Go 2 minutes without making a move while a game waits on you." },
+  { name: "Give me a min", reward: "word", word: "brb", detail: "Run out of time on a move against another player, or go 90 seconds without making a move against Golfbot." },
   // (a secret: how it is earned stays hidden until it is)
   { name: "Chat disabled for 3s.", reward: "word", word: "save", secret: true, detail: "Send the same emote 3 times in a row within 2 seconds while a game is being played." },
 ];
@@ -2351,7 +2352,7 @@ const RECORD_NEWS = {
   comeback: ["Biggest comeback", "arrow.up.right"], games_today: ["Most games today", "clock.arrow.circlepath"],
   modifiers_in_game: ["Most rules in play on one hand", "sparkles"], yapper: ["Biggest yapper", "text.bubble.fill"],
   bogey: ["Bogey monster", "tortoise.fill"], lowest: ["Lowest score", "bird.fill"], most_time: ["Most hours played", "hourglass"],
-  luck: ["Luck of the draw", "dice.fill"], gospel: ["Spreading the gospel", "link"], upset: ["David vs. Goliath", "arrow.up.right.circle.fill"],
+  luck: ["Luck of the draw", "dice.fill"], gospel: ["Spreading the gospel", "link"], connected: ["Well connected", "person.2.fill"], upset: ["David vs. Goliath", "arrow.up.right.circle.fill"],
 };
 function checkRecords(records) {
   if (!records || typeof myPlayerId !== "function") return;
@@ -2580,7 +2581,7 @@ function profileNumbersHtml(profile) {
   const [played, playedUnit] = timeParts(profile.seconds_played || 0);
   return `<div class="list leader-list profile-rows">${row("c-p3", "crown.fill", "Current MMR", mmr ?? "—", mmr ? "MMR" : "")}${streakRow("c-s4", "Solo Win Streak", profile.solo_streak || 0, profile.current_solo_streak || 0)}${streakRow("c-p2", "PvP Win Streak", profile.pvp_streak || 0, profile.current_pvp_streak || 0)}${row("c-p4", "hourglass", "Time Played", statNumber(played), playedUnit)}</div>`;
 }
-function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading = tabTitle, extra = "", opponent = null, sheet = false, statsOpen = false } = {}) {
+function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading = tabTitle, extra = "", opponent = null, sheet = false, statsOpen = false, compareOpen = false } = {}) {
   const entry = stats?.player,
     you = stats?.comparison;
   const name = profile.label || entry?.profile.label || "Player";
@@ -2662,10 +2663,14 @@ function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading =
   const theirs = !you || !you.profile?.id || you.profile.id === other.id || other.id === myPlayerId() ? you : null;
   // (on every other player's page, even before or without their stats: then their column
   // reads "—" until there is something to show)
+  const compareTable = `<section class="panel ${tone} profile-compare"><div class="table-wrap"><table class="match-table"><thead><tr><th scope="col">Stat</th><th scope="col">${handle}</th><th scope="col">${other.id === myPlayerId() ? who(you, "You") : e(other.label)}</th></tr></thead><tbody>${lines.map(([label, read]) => `<tr><th scope="row">${label}</th><td>${read(entry)}</td><td>${read(theirs)}</td></tr>`).join("")}</tbody></table></div></section>`;
+  // (over the table the two players are always there to pick, and the long table of their
+  // numbers side by side is opened on request, as their stats are)
+  const compareButton = `<button type="button" class="btn small ${accent}" data-profile-compare aria-expanded="${compareOpen}">${tilted(compareOpen ? "chevron.up" : "person.2.fill", 22)}${compareOpen ? "Hide comparison" : "Show comparison"}</button>`;
   const compare =
     profile.self
       ? ""
-      : `${heading("Compare Players", "", "profile-compare", tint)}<div class="profile-versus">${boxed(tone, handle, `<span class="profile-pick">${avatar ? icon(avatarIcon(avatar), 22, { idle: false }) : icon("person.fill", 20, { idle: false })}<b>${handle}</b></span>`)}${boxed(tone, "Other Player", `<span class="profile-pick">${icon(avatarIcon(other.avatar), 22, { idle: false })}<b>${e(other.label)}</b>${glyph("chevron.down", 14)}</span><select class="cover" data-profile-opponent aria-label="Compare with">${choices.map((choice) => `<option value="${e(choice.id)}" ${choice.id === other.id ? "selected" : ""}>${e(choice.label)}</option>`).join("")}</select>`)}</div><section class="panel ${tone} profile-compare"><div class="table-wrap"><table class="match-table"><thead><tr><th scope="col">Stat</th><th scope="col">${handle}</th><th scope="col">${other.id === myPlayerId() ? who(you, "You") : e(other.label)}</th></tr></thead><tbody>${lines.map(([label, read]) => `<tr><th scope="row">${label}</th><td>${read(entry)}</td><td>${read(theirs)}</td></tr>`).join("")}</tbody></table></div></section>`;
+      : `${heading("Compare Players", "", "profile-compare", tint)}<div class="profile-versus">${boxed(tone, handle, `<span class="profile-pick">${avatar ? icon(avatarIcon(avatar), 22, { idle: false }) : icon("person.fill", 20, { idle: false })}<b>${handle}</b></span>`)}${boxed(tone, "Other Player", `<span class="profile-pick">${icon(avatarIcon(other.avatar), 22, { idle: false })}<b>${e(other.label)}</b>${glyph("chevron.down", 14)}</span><select class="cover" data-profile-opponent aria-label="Compare with">${choices.map((choice) => `<option value="${e(choice.id)}" ${choice.id === other.id ? "selected" : ""}>${e(choice.label)}</option>`).join("")}</select>`)}</div>${sheet && !compareOpen ? compareButton : `${compareTable}${sheet ? compareButton : ""}`}`;
   // (headed "Their Records", "Their Flags": yours, at the table, "Your")
   const whose = profile.self ? "Your" : "Their";
   // (over the table, only the all-time records they hold, for as long as they hold them,
@@ -2676,15 +2681,15 @@ function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading =
       ? `${heading(`${whose} All Time Records`, "", "profile-records", tint)}${hugColumns(held)}`
       : ""
     : `${heading(`${whose} Records`, "", "profile-records", tint)}${personalRecordsHtml(profile.personal || {}, profile.mine, `${e(name)} has no records yet.`)}`;
-  // (and over the table their full stats and every best of their own, opened on request
-  // as Show my stats is on the You tab)
+  // (and over the table their full stats, opened on request as Show my stats is on the You
+  // tab; every best of their own is under that, always there)
   const full =
     sheet && entry
       ? `${heading(`${whose} Stats`, "", "profile-stats", tint)}<div class="stack wide you-stats">${
           statsOpen
-            ? `${statsTable([entry], "overall", profile.self ? "Every game you've played" : `Every game ${e(name)} has played`, tone)}${heading(`${whose} Personal Records`, "", "profile-personal", tint)}${personalRecordsHtml(profile.personal || {}, profile.mine, `${e(name)} has no records yet.`)}<button type="button" class="btn small ${accent}" data-profile-stats>${tilted("chevron.up", 22)}Hide stats</button>`
+            ? `${statsTable([entry], "overall", profile.self ? "Every game you've played" : `Every game ${e(name)} has played`, tone)}<button type="button" class="btn small ${accent}" data-profile-stats>${tilted("chevron.up", 22)}Hide stats</button>`
             : `<button type="button" class="btn small ${accent}" data-profile-stats>${tilted("chart.bar.fill", 22)}${profile.self ? "Show my stats" : "Show stats"}</button>`
-        }</div>`
+        }</div>${heading(`${whose} Personal Records`, "", "profile-personal", tint)}${personalRecordsHtml(profile.personal || {}, profile.mine, `${e(name)} has no records yet.`)}`
       : "";
   // another player's flags: only the ones they have completed, in their own color
   const earned = new Set(profile.flags || []);
@@ -2740,7 +2745,8 @@ async function compareProfileWith(select) {
   try {
     const { stats } = await fetchProfile(shown.profile.id, opponent);
     if (!holder.isConnected) return;
-    shown.opts = { ...shown.opts, opponent };
+    // (someone picked to compare with: the comparison opens)
+    shown.opts = { ...shown.opts, opponent, compareOpen: true };
     shown.stats = stats;
     holder.innerHTML = profileHtml(shown.profile, stats, shown.opts);
   } catch (error) {

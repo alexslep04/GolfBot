@@ -85,6 +85,16 @@ class Friends:
             result.append({"id": other, "status": status, "since": accepted_at or at})
         return result
 
+    def counts(self):
+        """How many friends each account has: [(account id, friends, when the last was made)],
+        most first, and of two with as many, whoever got there first. A request not yet
+        accepted is no friend."""
+        with self.lock:
+            return self.db.execute("""SELECT id, COUNT(*), MAX(accepted_at) FROM (
+                SELECT a AS id, accepted_at FROM friends WHERE accepted_at IS NOT NULL
+                UNION ALL SELECT b, accepted_at FROM friends WHERE accepted_at IS NOT NULL)
+                GROUP BY id ORDER BY COUNT(*) DESC, MAX(accepted_at), id""").fetchall()
+
     def seen(self, account_id, avatar=None, now=None):
         with self.lock, self.db:
             self.db.execute('INSERT INTO account_seen (account_id, at, avatar) VALUES (?, ?, ?) '

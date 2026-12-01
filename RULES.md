@@ -1,6 +1,6 @@
 # Golf rules
 
-The single source of truth for Golf. Match creation defaults to **House rules**: enable every optional rule below except **Beggars Will be Choosers** and **Fantastic 4**. Those two stay off. **All in red/black** and **Suited rows** are included in House rules. The preset and random first-player setting are locked. Turn House rules off to customize; in custom solo games, rules remain editable until the second opening flip. Multiplayer rules stay fixed after creation. Hover help reads the short marked descriptions below.
+The single source of truth for Golf. Match creation defaults to **House rules**: enable every optional rule below except **Beggars Will be Choosers** and **Fantastic 4**. Those two stay off. **All in red/black** and **Suited rows** are included in House rules. The preset and random first-player setting are locked. Turn House rules off to customize; in custom solo games, rules remain editable until the second opening flip. Multiplayer rules stay fixed after creation. The Rules page and hover help read the first paragraph under each marked rule below. A rule's **sub rules** are shown under it in the app as stickers of their own, so that paragraph does not repeat them.
 
 **Match length:** choose a single game; Best of 3, 5, or 9 (first to 2, 3, or 5 wins); a fixed 3-, 5-, or 9-game series (lowest total points wins, equal totals draw); or **Continuous**. Fixed series play every scheduled game, including after a player builds a lead. Continuous has no win target; ready up until someone leaves. After everyone leaves, most game wins decides Continuous; lower total points breaks a tie. Equal wins and points means no winner. Completed games count in stats; unfinished games do not. In solo, leaving closes Golfbot's seat too.
 
@@ -12,7 +12,7 @@ The single source of truth for Golf. Match creation defaults to **House rules**:
 
 ## Base version
 
-**Terms:** each player has a **6-card hand**. Drawing from the **go-fish pile** is called **going fish**. Discards go face up onto the top of the **discard pile**.
+**Terms:** each player has a **6-card hand**. Drawing from the **go-fish pile** is called **going fish**. Discards go face up onto the top of the **discard pile**. Diamonds and hearts are **red**; clubs and spades are **black**, whatever colors the cards are drawn in.
 
 **Start:** shuffle 52 cards. Deal each player six face-down cards in two rows of three. The rest form the go-fish pile; flip its top card to start the discard pile. Each player reveals any two of their own cards. The dealer plays first; turns alternate.
 
@@ -59,67 +59,81 @@ Two cards of the same rank in a column score zero, regardless of suit. Breaking 
 ### Queen-Queen and Jack-Jack bonus swaps
 <!-- rule: royal_pairs -->
 
-A visible Queen-Queen or Jack-Jack column earns a swap of any two table cards at turn end or final reveal, including either hand and both pile tops. Each physical Jack or Queen may activate a bonus only once per game. Both cards must be unused; replacing one with a third Jack or Queen cannot retrigger it. Fresh disjoint pairs can earn separate swaps.
+A face-up pair in a column swaps any two table cards (hands or pile tops), at turn end or the final reveal. Each Jack or Queen counts once per game, so a pair needs two unused ones.
+
+Sub rules: Jack pair. Queen pair.
 
 ### Angel numbers
 <!-- rule: angel_numbers -->
 
-A visible row of three 6s, 7s, 8s, or 9s earns its number. 666 multiplies every opponent's final score by 6 and 888 by 8; 777 divides your own final score by 7 and 999 by 9, rounded up. Each number is earned once per player and stays earned if the row breaks; different numbers stack. Final scoring reveals do not earn them.
+A face-up row of three 6s, 7s, 8s or 9s earns its number, once each per player. Divisions round up. Kept if the row breaks, and numbers stack. Not earned at the final reveal.
+
+Sub rules: 666: every opponent's final score ×6. 777: your final score ÷7. 888: every opponent's final score ×8. 999: your final score ÷9.
 
 ### King-Queen Column
 <!-- rule: king_queen -->
 
-A King-Queen column scores 5 if the suits share a color, or 15 if their colors differ.
+A King and a Queen in one column, scored by their suits' colors (♦♥ red, ♣♠ black).
+
+Sub rules: Same color: 5 points. Different colors: 15 points.
 
 ### Hold 'em
 <!-- rule: holdem -->
 
-A five-card flush, straight, full house, or four of a kind subtracts 5 points. Apply once, even with multiple qualifying combinations. Aces may be low or high; straights do not wrap.
+Five cards making any of these: -5, once per hand. Aces low or high; straights do not wrap.
+
+Sub rules: Flush. Straight. Full house. Four of a kind.
 
 ### V10 engine
 <!-- rule: v10 -->
 
-One 10, one Jack, and one Queen forming either V, in any order, divide the final score by 5, rounded up. Repeated ranks do not count (e.g. Q-Q-10 or J-J-J). Apply once.
+10, J and Q on either V, any order, no repeats: final score ÷5 (rounded up), once.
 
 ### Tricky straights
 <!-- rule: tricky_straights -->
 
-An ascending consecutive row adds its rightmost card's base Golf points to your opponent's score. A descending row subtracts those points from your score. Each row counts separately; Aces may be low or high. Apply before divisions.
+A row of three consecutive ranks moves its rightmost card's base points. Per row. Aces low or high. Before divisions.
+
+Sub rules: Ascending: added to your opponent's score. Descending: subtracted from your score.
 
 ### The ripped 5
 <!-- rule: ripped_five -->
 
-A 5 of diamonds cancels one other 5 in the opposite row to zero, along with itself, even in a different column. It does this even if it has already canceled a 5 in its own column. Ordinary column pairs cancel first; the ripped 5 is the first 5 left to right in the opposite row that is not already canceled.
+5♦ zeroes itself and one 5 in the other row, any column, even if already paired in its own. Column pairs first, then the leftmost uncanceled 5.
 
 ### V2
 <!-- rule: roman_fives -->
 
-A V totaling 10 **base Golf points** earns final score /2, rounded up. A=1, 2=-2, J/Q=10, K=0. Ignore column cancellations and other effects when checking the V. Either orientation counts, and the two stack: with both Vs totaling 10 at once, the final score is halved twice (/4).
+A V totaling 10 **base points**: final score ÷2, rounded up. Both Vs: ÷4. A=1, 2=-2, J/Q=10, K=0. Column cancellations and other effects are ignored.
 
 ### Beggars Will be Choosers
 <!-- rule: beggars -->
 
-The player with the highest visible card value may guess an opponent's chosen hidden card before it flips. At a table of three or more, only the next player in turn may guess, and only when they hold that highest value. A correct rank guess trades their highest visible card for the opponent's lowest visible card. Tied highest values give no guess; tied trade choices belong to the guesser.
+Before an opponent's card flips, whoever shows the highest card may guess its rank. Right: their highest face-up card swaps with that opponent's lowest. 3+ players: only the next player in turn, if they hold the highest. Tied highest: no guess. Tied trade cards: guesser picks.
 
 ### Fantastic 4
 <!-- rule: four_kind -->
 
-Four visible cards of one rank may immediately be moved into any two columns, or left in place. With extra decks, choose four of the matches with the least movement. Offer once per rank per player. Preserve hidden cards; resume the turn afterward.
+Four face-up cards of a rank: move them into any two columns, or leave them. Once per rank per player. Hidden cards stay hidden; the turn resumes. Extra decks: the four that move least.
 
 ### Poisoned Card
 <!-- rule: poisoned_card -->
 
-The first player to reveal all six cards adds 1 to their score before divisions. Apply once, even if bonus swaps later hide a card. Final scoring reveals do not trigger it.
+First to have all six cards face up: +1, before divisions. Once, even if a bonus swap later hides a card. Not at the final reveal.
 
 ### Suited rows
 <!-- rule: suited_rows -->
 
-A row of three cards of one suit uses the middle card's base Golf points: red adds them to every opponent's final score; black subtracts them from your final score. Each row counts separately. Apply before multipliers and divisions.
+A row of one suit (♦♥ red, ♣♠ black) moves its middle card's base points. Per row. Before multipliers and divisions.
+
+Sub rules: Red row: added to every opponent's final score. Black row: subtracted from your final score.
 
 ### All in red/black
 <!-- rule: all_in_color -->
 
-Six red cards multiply every opponent's final score by 2. Six black cards divide your final score by 2. Check the final hand; apply once per player, after additions and before rounding up once.
+Six cards of one color (♦♥ red, ♣♠ black). Final hand only, once per player, after additions, before rounding.
+
+Sub rules: All red: every opponent's final score ×2. All black: your final score ÷2.
 
 ## Shared conventions
 

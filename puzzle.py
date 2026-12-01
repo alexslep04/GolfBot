@@ -3,8 +3,8 @@
 A puzzle is one hand of Golf against Golfbot, as PuzzleBot (see GolfGame's
 puzzle mode): a seeded deck that never reshuffles, and you play first. It runs a
 set number of moves each: Golfbot's last move ends it, as does the deck running
-out, or you turning your last card face up (then it ends at once). Your score is your margin over Golfbot (its points minus yours, so +5 is a
-win by 5 points); the biggest margin wins the day.
+out, or you turning your last card face up (then it ends at once). Your score is your margin against Golfbot (your points minus its, so -5 is a
+win by 5 points); the lowest margin wins the day, as the lowest score wins at Golf.
 
 Each day's puzzle is made, not just dealt (see generate):
 - The day has a theme, in a rotation that never repeats one two days running.
@@ -232,8 +232,12 @@ def generate(day, count=CANDIDATES, evaluate_with=None):
 
 
 class PuzzleScores:
-    """Each player's best margin over Golfbot and attempt count, per day.
+    """Each player's best margin against Golfbot and attempt count, per day.
 
+    A margin is your points minus Golfbot's: lower is better (-5 is a win by 5). The table
+    keeps each best the other way up, as Golfbot's points minus yours, which is how margins
+    were first told; they are turned over on the way in and out (finish, board, mine), so
+    every score saved before stands as it is.
     (The margins have their own table: the first puzzles were scored by raw points.)"""
 
     def __init__(self, history):
@@ -263,9 +267,10 @@ class PuzzleScores:
                             'ON CONFLICT(day, player) DO UPDATE SET attempts = attempts + 1, name = excluded.name, '
                             'avatar = excluded.avatar', (day.isoformat(), player, name, avatar))
 
-    def finish(self, day, player, name, avatar, score, now=None):
+    def finish(self, day, player, name, avatar, margin, now=None):
         """Record a finished attempt's margin; returns whether it is the player's new best."""
         now = time.time() if now is None else now
+        score = -margin  # (as the table keeps it: see the class)
         with self.lock, self.db:
             row = self.db.execute('SELECT best FROM puzzle_margins WHERE day=? AND player=?',
                                   (day.isoformat(), player)).fetchone()
@@ -279,12 +284,12 @@ class PuzzleScores:
         return better
 
     def board(self, day, limit=BOARD_SIZE):
-        """The day's best margins, biggest first (ties: whoever got there first)."""
+        """The day's best margins, lowest first (ties: whoever got there first)."""
         with self.lock:
             rows = self.db.execute('SELECT player, name, avatar, best, attempts FROM puzzle_margins '
                                    'WHERE day=? AND best IS NOT NULL ORDER BY best DESC, best_at LIMIT ?',
                                    (day.isoformat(), limit)).fetchall()
-        return [{"player": player, "name": name, "avatar": avatar, "score": best, "attempts": attempts}
+        return [{"player": player, "name": name, "avatar": avatar, "score": -best, "attempts": attempts}
                 for player, name, avatar, best, attempts in rows]
 
     def last_seen(self, player):
@@ -313,4 +318,4 @@ class PuzzleScores:
             with self.lock:
                 rank = 1 + self.db.execute('SELECT COUNT(*) FROM puzzle_margins WHERE day=? AND best IS NOT NULL AND best > ?',
                                            (day.isoformat(), best)).fetchone()[0]
-        return {"best": best, "attempts": attempts, "rank": rank}
+        return {"best": None if best is None else -best, "attempts": attempts, "rank": rank}

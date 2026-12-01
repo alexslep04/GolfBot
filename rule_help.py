@@ -1,4 +1,4 @@
-"""Read hover explanations from the one authoritative rules document."""
+"""Read each rule's explanation (the Rules page, hover help) from the one authoritative rules document."""
 from pathlib import Path
 import re
 
@@ -11,7 +11,9 @@ def load_rule_help():
         marker = re.search(r"<!-- rule: ([\w, ]+) -->", body)
         if marker is None:
             continue
-        plain = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+        # (the first paragraph: a rule's sub rules, listed after it, are shown in the app
+        # as stickers of their own, with their own words)
+        plain = re.sub(r"<!--.*?-->", "", body, flags=re.S).strip().split("\n\n")[0]
         plain = plain.replace("**", "").replace("`", "")
         plain = " ".join(plain.split())
         for key in marker.group(1).split(","):

@@ -13,7 +13,7 @@ class RecordTests(unittest.TestCase):
     def test_empty_history_has_no_records(self):
         self.assertEqual(build_records([]), {'highest_mmr': None, 'comeback': None, 'most_modifier': None,
                                              'ai_vs_players': None, 'luck': None, 'gospel': None, 'spectacle': None,
-                                             'recruit': None, 'upset': None,
+                                             'recruit': None, 'upset': None, 'connected': None,
                                              'least_modifier': None, 'comeback_modifier': None,
                                              'pvp_streak': None, 'games_today': None, 'modifiers_in_game': None, 'most_time': None,
                                              'yapper': None, 'longest_pvp': None, 'bogey': None, 'lowest': None, 'party': None,
@@ -134,7 +134,10 @@ class RecordTests(unittest.TestCase):
                     'rounds': [{'winner': 0, 'scores': [0, 1], 'forfeit': True, 'series_winner': 0, 'series_forfeit': 1,
                                 'mmr': [{'id': ann['id'], 'before': 600, 'after': 700}, {'id': bob['id'], 'before': 1500, 'after': 1400}]}]}]
         extras = {'invites': [{'id': bob['id'], 'label': 'bob', 'count': 3, 'at': 7}, {'id': ann['id'], 'label': 'ann', 'count': 1, 'at': 9}],
-                  'newest': {'id': bob['id'], 'unique_name': 'bob', 'display_name': 'Bob', 'created_at': None}}
+                  'newest': {'id': bob['id'], 'unique_name': 'bob', 'display_name': 'Bob', 'created_at': None},
+                  # (Ann and Bob each have two friends: Ann got there first, so she is listed first)
+                  'friends': [{'id': ann['id'], 'label': 'Ann', 'count': 2, 'at': 5}, {'id': bob['id'], 'label': 'Bob', 'count': 2, 'at': 8},
+                              {'id': 'account:cy', 'label': 'Cy', 'count': 1, 'at': 3}]}
         records = build_records(results, extras=extras)
         ai = records['ai_vs_players']
         self.assertEqual((ai['id'], ai['bot_points'], ai['player_points'], ai['games']), ('bot:golfbot', 21 * 9 + 30 * 2, 21 * 3 + 30 * 8, 51))
@@ -142,6 +145,11 @@ class RecordTests(unittest.TestCase):
         self.assertEqual((luck['label'], luck['first'], luck['games']), ('Ann', 14, 21))
         self.assertAlmostEqual(luck['rate'], 2 / 3)
         self.assertEqual((records['gospel']['label'], records['gospel']['count']), ('bob', 3))
+        # Well connected: whoever has the most friends, the first there of two with as many
+        self.assertEqual(records['connected'], {'id': ann['id'], 'label': 'Ann', 'count': 2, 'at': 5})
+        self.assertIn('connected', player_card(results, [], ann['id'], extras)['records'])
+        self.assertNotIn('connected', player_card(results, [], bob['id'], extras)['records'])
+        self.assertIsNone(build_records(results, extras={'friends': []})['connected'])
         spectacle = records['spectacle']
         self.assertEqual((spectacle['count'], spectacle['players'], spectacle['scores'], spectacle['label']), (4, ['Ann', 'Bob'], [14, 6], 'Bob'))
         # no creation date was kept for Bob's account: the day of his first game stands in
@@ -160,6 +168,9 @@ class RecordTests(unittest.TestCase):
         self.assertEqual((mine['luck']['first'], mine['luck']['games']), (14, 21))
         self.assertAlmostEqual(mine['luck']['rate'], 2 / 3)
         self.assertEqual(mine['gospel']['count'], 1)
+        self.assertEqual(mine['connected']['count'], 2)
+        self.assertEqual(personal_records(results, [], bob['id'], extras)['connected']['count'], 2)
+        self.assertIsNone(personal_records(results, [], 'account:nobody', extras)['connected'])
         self.assertEqual((mine['spectacle']['count'], mine['spectacle']['players']), (4, ['Ann', 'Bob']))
         # (her only win from behind on rating was the older series: 990 against 1040)
         self.assertEqual((mine['upset']['gap'], mine['upset']['opponent']), (50, 'Bob'))

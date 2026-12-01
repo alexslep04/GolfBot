@@ -9,7 +9,7 @@ import puzzle
 from game import PUZZLE_MOVES, GolfGame, rules_from
 from match_history import MatchHistory
 from match_settings import HOUSE_KEYS, house_rules
-from server import Store, create_app
+from server import COOKIE, Store, create_app
 
 
 def play_out(game, flip_every=0):
@@ -230,16 +230,31 @@ class PuzzleMakingTests(unittest.TestCase):
 
 
 class PuzzleScoreTests(unittest.TestCase):
-    def test_best_margins_rank_biggest_first_and_attempts_add_up(self):
+    def test_best_margins_rank_lowest_first_and_attempts_add_up(self):
+        # (a margin is your points minus PuzzleBot's: lower is better, as a score is)
         scores = puzzle.PuzzleScores(MatchHistory())
         day = date(2026, 12, 1)
         scores.attempt(day, "a", "Ann", "dog")
-        self.assertTrue(scores.finish(day, "a", "Ann", "dog", -4, now=1))
+        self.assertTrue(scores.finish(day, "a", "Ann", "dog", 4, now=1))
         scores.attempt(day, "a", "Ann", "dog")
-        self.assertFalse(scores.finish(day, "a", "Ann", "dog", -7, now=2))
-        self.assertTrue(scores.finish(day, "b", "Bo", "cat", 12, now=3))
-        self.assertEqual([(row["name"], row["score"]) for row in scores.board(day)], [("Bo", 12), ("Ann", -4)])
-        self.assertEqual(scores.mine(day, "a"), {"best": -4, "attempts": 2, "rank": 2})
+        self.assertFalse(scores.finish(day, "a", "Ann", "dog", 7, now=2))
+        self.assertTrue(scores.finish(day, "b", "Bo", "cat", -12, now=3))
+        self.assertEqual([(row["name"], row["score"]) for row in scores.board(day)], [("Bo", -12), ("Ann", 4)])
+        self.assertEqual(scores.mine(day, "a"), {"best": 4, "attempts": 2, "rank": 2})
+        # (a lower one is a new best)
+        self.assertTrue(scores.finish(day, "a", "Ann", "dog", -12, now=4))
+        self.assertEqual([(row["name"], row["score"]) for row in scores.board(day)], [("Bo", -12), ("Ann", -12)])
+        self.assertEqual(scores.mine(day, "a")["rank"], 1)  # (as low as Bo's: the same place)
+        self.assertTrue(scores.finish(day, "a", "Ann", "dog", -13, now=5))
+        self.assertEqual(scores.board(day)[0]["name"], "Ann")
+        scores.db.execute("UPDATE puzzle_margins SET best=-4, best_at=1 WHERE player='a'")
+        # a best saved before margins were turned over (kept as PuzzleBot's points minus
+        # yours: 9 was a win by 9) reads the new way round, and still ranks where it did
+        scores.db.execute("INSERT INTO puzzle_margins (day, player, name, avatar, best, best_at, attempts) VALUES (?, 'old', 'Old', 'cat', 9, 0, 1)", (day.isoformat(),))
+        self.assertEqual([(row["name"], row["score"]) for row in scores.board(day)], [("Bo", -12), ("Old", -9), ("Ann", 4)])
+        self.assertEqual(scores.mine(day, "old"), {"best": -9, "attempts": 1, "rank": 2})
+        scores.db.execute("DELETE FROM puzzle_margins WHERE player='old'")
+        self.assertEqual(scores.mine(day, "a"), {"best": 4, "attempts": 2, "rank": 2})
         self.assertEqual(scores.mine(day, "nobody"), {"best": None, "attempts": 0, "rank": None})
         self.assertEqual(scores.board(date(2026, 12, 2)), [])
         # PuzzleBot's record: every attempt against it, all time and today, and by how many players
@@ -266,6 +281,34 @@ class PuzzleServerTests(unittest.TestCase):
                                     json={'action': action, 'version': state['version'], **extra})
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
+
+    def test_a_place_in_the_ranked_queue_is_kept_through_a_puzzle(self):
+        token = self.client.cookies.get(COOKIE)
+        self.assertEqual(self.client.post('/api/queue/join', json={'username': 'One'}).json()['status'], 'waiting')
+        # the Daily Puzzle, a fresh try at it, and a look at the home screen in between
+        state = self.client.post('/api/puzzle').json()
+        self.assertIn(token, self.store.queue)
+        self.assertEqual(self.client.post('/api/presence', json={'username': 'One'}).json()['queue']['status'], 'waiting')
+        self.client.post('/api/puzzle').raise_for_status()
+        self.assertIn(token, self.store.queue)
+        # a rule puzzle after it: still waiting
+        self.client.post(f"/api/lobbies/{state['id']}/leave").raise_for_status()
+        self.client.post('/api/rule-puzzle').raise_for_status()
+        self.assertIn(token, self.store.queue)
+        # someone else joins: the match is offered at the puzzle's table, and taking it puts the puzzle away
+        other = TestClient(self.app)
+        self.addCleanup(other.close)
+        other.get('/api/session')
+        offer = other.post('/api/queue/join', json={'username': 'Two'}).json()
+        self.assertEqual(offer['status'], 'offer')
+        self.assertEqual(self.client.post('/api/presence', json={'username': 'One'}).json()['queue']['id'], offer['id'])
+        puzzle_table = self.store.sessions[token].room_id
+        self.client.post(f"/api/queue/offers/{offer['id']}/respond", json={'accept': True}).raise_for_status()
+        result = other.post(f"/api/queue/offers/{offer['id']}/respond", json={'accept': True}).json()
+        room = self.store.rooms[result['room_id']]
+        self.assertTrue(room.rated)
+        self.assertIn(token, room.seats)
+        self.assertNotEqual(self.store.sessions[token].room_id, puzzle_table)
 
     def test_play_a_puzzle_to_the_end_then_try_again_on_the_same_deal(self):
         info = self.client.get('/api/puzzle').json()
@@ -308,7 +351,7 @@ class PuzzleServerTests(unittest.TestCase):
         score = last['score']
         self.assertEqual((score, last['bot']), (room.game.score(0), room.game.score(1)))
         self.assertEqual(last['won'], score < last['bot'])
-        margin = last['bot'] - score
+        margin = score - last['bot']  # (your points minus PuzzleBot's: lower is better)
         self.assertEqual(last['margin'], margin)
         # no streak, no saved match: the puzzle is its own thing
         self.assertIsNone(state['streak'])

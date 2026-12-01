@@ -419,6 +419,16 @@ def top_inviter(invites):
     return dict(best) if best and best['count'] > 0 else None
 
 
+def well_connected(friends):
+    """Who has the most friends (of two with as many, whoever got there first)."""
+    return top_inviter(friends)
+
+
+def friends_made(friends, player):
+    """How many friends one player has."""
+    return invited(friends, player)
+
+
 def newest_recruit(newest, results):
     """The account made most recently; if its date was not kept, the day of its first game."""
     if not newest:
@@ -480,7 +490,7 @@ def most_time_played(results):
 
 HELD_RECORDS = ('highest_mmr', 'pvp_streak', 'comeback', 'games_today', 'modifiers_in_game', 'most_time',
                 'yapper', 'longest_pvp', 'bogey', 'lowest', 'party', 'ai_vs_players', 'luck', 'gospel',
-                'spectacle', 'recruit', 'upset')
+                'spectacle', 'recruit', 'upset', 'connected')
 
 
 def held_records(records, player):
@@ -557,7 +567,8 @@ def golfbot_records(results):
 def personal_records(results, ratings, player, extras=None):
     """One player's own best at each record, for the box under its card (None where they have none).
     Every record on the Records tab has one. extras: what the saved games cannot say:
-    {'invites': Accounts.invite_counts(), 'joined': when this player's account was made}."""
+    {'invites': Accounts.invite_counts(), 'friends': each account's friends (as invites are
+    counted), 'joined': when this player's account was made}."""
     if not player:
         return {}
     if player == BOT_ID:
@@ -568,6 +579,7 @@ def personal_records(results, ratings, player, extras=None):
             'comeback_modifier': comeback_modifier(results, player),
             'vs_cpu': versus_golfbot(results, player), 'luck': own_luck(results, player),
             'gospel': invited(extras.get('invites') or [], player),
+            'connected': friends_made(extras.get('friends') or [], player),
             'spectacle': most_watched_game(results, player),
             'recruit': joined(results, player, extras.get('joined')),
             'upset': biggest_upset(results, player),
@@ -581,12 +593,14 @@ def personal_records(results, ratings, player, extras=None):
 
 
 def build_records(results, ratings=(), extras=None):
-    """extras: what the saved games cannot say: {'invites': Accounts.invite_counts(), 'newest': Accounts.newest()}."""
+    """extras: what the saved games cannot say: {'invites': Accounts.invite_counts(),
+    'friends': each account's friends, most first (as invites are counted), 'newest': Accounts.newest()}."""
     modifiers = modifier_frequency(results)
     extras = extras or {}
     return {'highest_mmr': highest_mmr(results, ratings), 'comeback': largest_comeback(results),
             'ai_vs_players': ai_vs_players(results), 'luck': luck_of_the_draw(results),
             'gospel': top_inviter(extras.get('invites') or []), 'spectacle': most_watched_game(results),
+            'connected': well_connected(extras.get('friends') or []),
             'recruit': newest_recruit(extras.get('newest'), results), 'upset': biggest_upset(results),
             'most_modifier': modifiers['most'], 'least_modifier': modifiers['least'],
             'comeback_modifier': comeback_modifier(results),

@@ -159,7 +159,7 @@ class FlagTests(unittest.TestCase):
         # (a game left open for hours counts for half an hour at most; pass & play not at all)
         self.assertEqual(flags.standing([match([timed(0, 99999)], local=True)], 'account:me')["Good Sport"], (None, 0))
 
-    def test_two_minutes_without_a_move_earn_give_me_a_min(self):
+    def test_running_out_of_time_or_keeping_golfbot_waiting_earns_give_me_a_min(self):
         brb = "Give me a min"
         self.assertEqual(flags.FLAGS[brb][3], ('emote', 'brb'))
         self.assertEqual(flags.FLAG_EMOTES['brb'], brb)
@@ -327,7 +327,12 @@ class FlagServerTests(unittest.TestCase):
         self.move(self.clients[other], 'discard')
         self.assertEqual(self.room.move_log[other], ['d', 'x'])
 
-    def test_a_move_the_table_waited_two_minutes_for_is_saved_with_the_game(self):
+    def test_running_out_of_time_against_another_player_is_saved_with_the_game(self):
+        from server import enforce_clock
+
+        class Socket:
+            async def send_json(self, state):
+                pass
         self.assertEqual(self.room.long_waits, [False, False])
         seat = self.room.game.current
         client, other = self.clients[seat], self.clients[1 - seat]
@@ -335,15 +340,20 @@ class FlagServerTests(unittest.TestCase):
         def earlier(seconds):
             self.room.moved_at -= seconds
             self.room.round_started_at -= seconds
-        # a move made in good time is nothing
-        earlier(flags.IDLE_SECONDS - 5)
+        # Where moves are on the clock, a long wait is not what counts: with nobody else at the
+        # table no clock runs, and a move made after any wait is only a move
+        earlier(flags.IDLE_SECONDS + 5)
         self.move(client, 'draw')
         self.assertEqual(self.room.long_waits, [False, False])
-        # the table then waits two minutes for the next one: noted for whoever kept it waiting
-        earlier(flags.IDLE_SECONDS)
-        self.move(client, 'discard')
+        # with the other player there the clock runs; in time, nothing
+        self.room.clients = {token: {Socket()} for token in self.room.seats}
+        deadline = self.room.clock()["deadline"]
+        self.assertFalse(enforce_clock(self.room, now=deadline - 1))
+        self.assertEqual(self.room.long_waits, [False, False])
+        # out of time: the move is made for them, and it is noted for whoever ran out
+        self.assertTrue(enforce_clock(self.room, now=deadline + 0.01))
         self.assertEqual(self.room.long_waits, [seat == 0, seat == 1])
-        # (the other player, moving promptly after that, is not marked)
+        # (the other player, moving in time after that, is not marked)
         self.move(other, 'draw')
         self.assertEqual(self.room.long_waits, [seat == 0, seat == 1])
         # it is saved with the game, and a new deal starts with nobody marked
@@ -352,18 +362,49 @@ class FlagServerTests(unittest.TestCase):
         self.assertEqual(self.room.history[-1]['long_waits'], [seat == 0, seat == 1])
         self.room.start_round()
         self.assertEqual(self.room.long_waits, [False, False])
-        # (a game picked up with no move or deal timed yet does not count its first move)
-        for index in (0, 1):
-            self.move(self.host, 'flip', index=index)
-            self.move(self.guest, 'flip', index=index)
-        self.room.moved_at, self.room.round_started_at = 0, None
-        self.move(self.clients[self.room.game.current], 'draw')
-        self.assertEqual(self.room.long_waits, [False, False])
+        # opening flips left to the clock count as well, for each player who left them
+        self.move(self.host, 'flip', index=0)
+        self.move(self.host, 'flip', index=1)
+        self.assertTrue(enforce_clock(self.room, now=self.room.clock()["deadline"] + 0.01))
+        self.assertEqual(self.room.long_waits, [False, True])
+        self.room.long_waits = [False, False]
         # and with that game saved the flag is theirs, and its emote with it (not the other player's)
         path = f'/api/lobbies/{self.id}/emote'
         self.assertEqual(client.get('/api/flags').json()['earned'], ["Give me a min"])
         self.assertEqual(client.post(path, json={'emote': 'brb'}).status_code, 200)
         self.assertEqual(other.post(path, json={'emote': 'brb'}).status_code, 403)
+
+    def test_ninety_seconds_without_a_move_against_golfbot_is_saved_with_the_game(self):
+        self.assertEqual(flags.IDLE_SECONDS, 90)
+        solo = TestClient(self.app)
+        self.addCleanup(solo.close)
+        solo.get('/api/session')
+        state = solo.post('/api/solo', json={}).json()
+        room = self.store.rooms[state['id']]
+        self.assertFalse(room.timed)
+        move = lambda action, **extra: self.assertEqual(solo.post(
+            f"/api/lobbies/{room.id}/action", json={'action': action, 'version': room.version, **extra}).status_code, 200)
+        for index in (0, 1):
+            move('flip', index=index)
+        if room.game.current != 0:
+            room.game.current, room.game.phase = 0, "choose"
+        def earlier(seconds):
+            room.moved_at -= seconds
+            room.round_started_at -= seconds
+        # a move made in good time is nothing
+        earlier(flags.IDLE_SECONDS - 5)
+        move('draw')
+        self.assertEqual(room.long_waits, [False, False])
+        # Golfbot then waits 90 seconds for the next one: noted for the player
+        earlier(flags.IDLE_SECONDS)
+        move('discard')
+        self.assertEqual(room.long_waits, [True, False])
+        # (a game picked up with no move or deal timed yet does not count its first move)
+        room.long_waits = [False, False]
+        room.game.current, room.game.phase = 0, "choose"
+        room.moved_at, room.round_started_at = 0, None
+        move('draw')
+        self.assertEqual(room.long_waits, [False, False])
 
     def test_the_same_emote_three_times_in_two_seconds_while_playing_is_saved_as_spam(self):
         from unittest import mock

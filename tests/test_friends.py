@@ -28,6 +28,23 @@ class FriendsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             friends.request("a", "a")
 
+    def test_how_many_friends_each_account_has_most_first(self):
+        friends = Friends(MatchHistory())
+        self.assertEqual(friends.counts(), [])
+        # (a request not yet accepted is no friend)
+        friends.request("a", "b", now=1)
+        self.assertEqual(friends.counts(), [])
+        friends.accept("b", "a", now=2)
+        friends.request("c", "a", now=3)
+        friends.accept("a", "c", now=4)
+        friends.request("b", "c", now=5)
+        self.assertEqual(friends.counts(), [("a", 2, 4), ("b", 1, 2), ("c", 1, 4)])
+        # as many as each other: whoever got there first
+        friends.accept("c", "b", now=6)
+        self.assertEqual(friends.counts(), [("a", 2, 4), ("b", 2, 6), ("c", 2, 6)])
+        friends.remove("a", "b")
+        self.assertEqual(friends.counts(), [("c", 2, 6), ("a", 1, 4), ("b", 1, 6)])
+
     def test_last_seen_keeps_the_latest_time_and_avatar(self):
         friends = Friends(MatchHistory())
         friends.seen("a", "dog", now=10)
@@ -70,6 +87,38 @@ class FriendsServerTests(unittest.TestCase):
         self.assertEqual(ann.get('/api/friends').json()['friends'][0]['status'], 'puzzle')
         self.assertEqual(ann.delete('/api/friends/bobo').status_code, 200)
         self.assertEqual(ann.get('/api/friends').json()['friends'], [])
+
+    def test_well_connected_is_the_record_of_whoever_has_the_most_friends(self):
+        ann = self.signed_in('ann-sub', 'ann', 'Ann')
+        bo = self.signed_in('bo-sub', 'bobo', 'Bo')
+        cy = self.signed_in('cy-sub', 'cy_', 'Cy')
+        ids = {name: 'account:' + self.store.accounts.by_unique_name(name)['id'] for name in ('ann', 'bobo', 'cy_')}
+        boards = ann.get('/api/leaderboards').json()
+        self.assertIsNone(boards['records']['connected'])
+        self.assertIsNone(boards['personal']['connected'])
+        # a request is not a friend yet
+        ann.post('/api/friends', json={'unique_name': 'bobo'})
+        self.assertIsNone(ann.get('/api/leaderboards').json()['records']['connected'])
+        self.assertEqual(self.store.friends_changed, 0)
+        bo.post('/api/friends/ann/accept').raise_for_status()
+        cy.post('/api/friends', json={'unique_name': 'bobo'})
+        # (asking someone who has asked you makes you friends there and then)
+        self.assertEqual(bo.post('/api/friends', json={'unique_name': 'cy_'}).json()['outcome'], 'accepted')
+        self.assertEqual(self.store.friends_changed, 2)
+        boards = ann.get('/api/leaderboards').json()
+        record = boards['records']['connected']
+        self.assertEqual((record['id'], record['label'], record['count']), (ids['bobo'], 'Bo', 2))
+        self.assertEqual(boards['personal']['connected']['count'], 1)
+        self.assertEqual(bo.get('/api/leaderboards').json()['personal']['connected']['count'], 2)
+        # it is one of the records a player's card shows they hold
+        self.assertIn('connected', ann.get('/api/player-card', params={'player': ids['bobo']}).json()['records'])
+        self.assertNotIn('connected', ann.get('/api/player-card', params={'player': ids['ann']}).json()['records'])
+        # a friend lost: the record goes to whoever has the most then
+        bo.delete('/api/friends/ann').raise_for_status()
+        self.assertEqual(self.store.friends_changed, 3)
+        record = ann.get('/api/leaderboards').json()['records']['connected']
+        self.assertEqual((record['count'], {record['id']}), (1, {record['id']} & {ids['bobo'], ids['cy_']}))
+        self.assertIsNone(ann.get('/api/leaderboards').json()['personal']['connected'])
 
     def test_a_host_can_notify_a_friend_who_is_not_on_to_join_their_table(self):
         from unittest import mock

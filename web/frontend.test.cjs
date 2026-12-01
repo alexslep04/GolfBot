@@ -294,6 +294,86 @@ test('the turn tooltip points up at the opponent on show when the turn is theirs
   assert.match(sheet,/\.callout\.hinted \{\s*flex-direction: column;/);assert.match(sheet,/\.callout-hint \{[^}]*color: color-mix\(in srgb, var\(--c\) 30%, #fff\);/);
 });
 
+test('a table\'s menu has its actions, How to play and the preferences, and none of the other pages',()=>{
+  const h=harness();
+  const menu=(table)=>{h.run(`state=${JSON.stringify({id:'t1',name:'Solo table',names:['Me','Golfbot'],viewer:0,status:'playing',round:181,best_of:null,solo:true,game:{phase:'choose'},...table})};page="room";gameMenuSheet()`);return h.nodes.get('sheet').innerHTML;};
+  const buttons=(html)=>[...html.matchAll(/<(?:button|a)[^>]*class="btn (c-\w+)"[^>]*>(?:<svg[^]*?<\/svg>|<span[^]*?<\/span>)*\s*([^<]*)</g)].map((m)=>[m[1],m[2].trim()]);
+  const solo=menu({});
+  assert.match(solo,/Solo table<small class="sheet-sub">Game 181 · Play until you leave<\/small>/);
+  // Rules & scores, How to play (a color of its own) and Leave table; then the preferences
+  assert.deepEqual(buttons(solo.slice(0,solo.indexOf('<h3>Preferences</h3>'))),[['c-p1','Rules &amp; scores'],['c-p4','How to play'],['c-p2','Leave table']]);
+  assert.match(solo,/<\/div>\s*<h3>Preferences<\/h3><div class="menu-list" data-prefs>/);
+  for(const gone of [/Match history/,/data-nav="notifications"/,/Patch notes/,/href="privacy"/,/debug-label">Settings/]) assert.doesNotMatch(solo,gone);
+  // a table of people has its invite link too, between them
+  const friends=menu({solo:false,best_of:3,wins:[0,0],target:2});
+  assert.deepEqual(buttons(friends.slice(0,friends.indexOf('<h3>Preferences</h3>'))).map((b)=>b[1]),['Rules &amp; scores','How to play','Copy invite link','Leave table']);
+  // a puzzle's table: how that kind of puzzle works, in How to play's place
+  const puzzle=menu({puzzle:{kind:'move',rule:'holdem',count:2}});
+  assert.deepEqual(buttons(puzzle.slice(0,puzzle.indexOf('<h3>Preferences</h3>'))),[['c-p1','Rules &amp; scores'],['c-p4','How puzzles work'],['c-p1','Skip to another puzzle'],['c-p2','Leave table']]);
+  // watching a table: the same, with Stop watching
+  const watching=menu({spectator:true});
+  assert.deepEqual(buttons(watching.slice(0,watching.indexOf('<h3>Preferences</h3>'))),[['c-p1','Rules &amp; scores'],['c-p4','How to play'],['c-p2','Stop watching']]);
+  // (Settings on the home screen keeps every page)
+  const home=h.run('page="home";settingsBodyHtml()');
+  for(const kept of [/data-nav="rules"[^>]*>[^]*?How to play/,/Match history/,/data-nav="notifications"/,/Patch notes/,/href="privacy"/]) assert.match(home,kept);
+});
+
+test('people playing each other see the move clock: the last 15 seconds on the tag, and always on the wide action bar',()=>{
+  const h=harness();
+  // (this harness's elements keep no classes: what each is given is noted on it)
+  h.run(`board.el=document.createElement("div");board.view={opp:1};
+    for(const key of ["[data-score-for='me']","[data-score-for='opp']","[data-clock]"]){const el=board.el.querySelector(key);el.cls={};el.classList={add(){},remove(){},toggle(name,on){el.cls[name]=!!on;}};}
+    state={id:"t",round:1,version:9,viewer:0,status:"playing",move_seconds:90,names:["Alice","Bob"],game:{phase:"choose"},clock:null};`);
+  const tag=(side)=>h.run(`(()=>{const tag=board.el.querySelector("[data-score-for='${side}']");return JSON.stringify([!!tag.cls["clock-low"],tag.querySelector("[data-turn-label]").innerHTML]);})()`);
+  const bar=()=>h.run(`(()=>{const el=board.el.querySelector("[data-clock]");return JSON.stringify([el.querySelector("[data-clock-num]").innerHTML.replace(/<[^>]*>/g,""),!!el.cls.resting,el.attributes["aria-label"]]);})()`);
+  const tick=(clock,ago=0)=>h.run(`state.clock=${JSON.stringify(clock)};if(state.clock)clockSeen.set(state.clock,performance.now()-${ago});renderClock()`);
+  const left=(n)=>`<span class="clock-left">${n}<span class="lc">s</span> left!</span>`;
+  // your move, with time in hand: the band says whose turn it is as ever; the bar counts down
+  tick({seats:[0],left:62.4,paused:false});
+  assert.equal(tag('me'),JSON.stringify([false,'']));assert.equal(bar(),JSON.stringify(['63',false,'63 seconds left for your move']));
+  // (counted from when the state arrived)
+  tick({seats:[0],left:62.4,paused:false},20000);assert.equal(JSON.parse(bar())[0],'43');
+  // the last 15 seconds: the band counts them down, flashing
+  tick({seats:[0],left:14.2,paused:false});
+  assert.equal(tag('me'),JSON.stringify([true,left(15)]));assert.equal(JSON.parse(tag('opp'))[0],false);assert.equal(JSON.parse(bar())[0],'15');
+  tick({seats:[0],left:14.2,paused:false},11000);assert.equal(tag('me'),JSON.stringify([true,left(4)]));
+  tick({seats:[0],left:14.2,paused:false},60000);assert.equal(tag('me'),JSON.stringify([true,left(0)]));
+  // the other player's move: their band at the end of it; your clock stands full, and faint
+  tick({seats:[1],left:9.01,paused:false});
+  assert.equal(JSON.parse(tag('me'))[0],false);assert.equal(tag('opp'),JSON.stringify([true,left(10)]));
+  assert.equal(bar(),JSON.stringify(['90',true,'90 seconds for each move']));
+  // (opening flips: everyone with cards to turn up)
+  tick({seats:[0,1],left:5,paused:false});assert.deepEqual([JSON.parse(tag('me'))[0],JSON.parse(tag('opp'))[0]],[true,true]);
+  // a void offer waiting: the clock stands still
+  tick({seats:[0],left:30,paused:true},25000);assert.equal(JSON.parse(bar())[0],'30');
+  // nobody waiting on anyone, or the game over: no clock
+  tick(null);assert.deepEqual([JSON.parse(tag('me'))[0],JSON.parse(tag('opp'))[0],JSON.parse(bar())[0]],[false,false,'90']);
+  h.run('state.status="round_over"');tick({seats:[0],left:5,paused:false});assert.equal(JSON.parse(tag('me'))[0],false);h.run('state.status="playing"');
+  // a spectator's bottom seat is someone else's: its band counts down, the bar's clock is nobody's
+  h.run('state.spectator=true');tick({seats:[0],left:5,paused:false});assert.equal(JSON.parse(tag('me'))[0],true);assert.equal(JSON.parse(bar())[1],true);h.run('state.spectator=false');
+  // a move made for you is said once, as it lands (not to the other player, nor on a later state)
+  h.run('globalThis.said=[];toast=(text)=>said.push(text)');
+  const told=(set)=>h.run(`${set};tellForced();JSON.stringify(said)`);
+  assert.equal(told('state.forced=null'),'[]');
+  assert.equal(told('state.forced={seats:[1],version:9}'),'[]');
+  assert.equal(told('state.forced={seats:[0],version:8}'),'[]');
+  assert.equal(told('state.version=10;state.forced={seats:[0],version:10}'),JSON.stringify(['Out of time: your move was made for you']));
+  assert.equal(told('1'),JSON.stringify(['Out of time: your move was made for you']));
+  assert.equal(JSON.parse(told('state.version=12;state.forced={seats:[0],version:12}')).length,2);
+  // the action bar is headed by the clock, a line under it, only where moves are timed
+  h.run(`prefs.hideTips=false;presenceState.queue=null;state.game={phase:"choose",current:0,decision_player:0,final_turn:false,turn_order:[0,1],legal:{flip:[],guess:false,arrange:[]}};
+    board.el.querySelector("[data-actionbar]").querySelectorAll=()=>[];renderSummary=()=>{};renderModal=()=>{};renderEmotes=()=>{};placeCallout=()=>{};renderChrome();`);
+  const drawn=()=>h.run('board.el.querySelector("[data-actionbar]").innerHTML');
+  assert.match(drawn(),/^<div class="act-clock" data-clock role="timer"><span class="clock-num" data-clock-num><\/span><span class="clock-unit">left<\/span><\/div><hr class="act-rule"><button type="button" class="act" data-action="flip"/);
+  h.run('state.move_seconds=null;renderChrome()');assert.match(drawn(),/^<button type="button" class="act" data-action="flip"/);
+  h.run('state.move_seconds=90;state.spectator=true;renderChrome()');assert.doesNotMatch(drawn(),/data-clock/);
+  const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  assert.match(sheet,/\.clock-low > \.turn-label \{[^}]*color: #fff;[^}]*animation: clock-flash 1s steps\(1, end\) infinite;/);
+  assert.match(sheet,/\.turn-label \.lc \{\s*text-transform: none;/);
+  assert.match(sheet,/\.act-clock\.resting \{\s*opacity: 0\.35;/);assert.match(sheet,/\.act-rule \{[^}]*border-top: 0\.3rem solid/);
+  assert.match(sheet,/prefers-reduced-motion: reduce\) \{[^@]*\.clock-low > \.turn-label \{\s*animation: none;/);
+});
+
 test('a reaction from a player who is off screen is a tooltip by the cycle button with their avatar and name in their color',()=>{
   const h=harness();
   h.run(`board.el=document.createElement("div");board.view={opp:1};state={viewer:0,status:"playing",names:["Alice","Bob","Cy <b>"],avatars:["dog","dog","dog"],game:{}};
@@ -458,16 +538,26 @@ test('a profile shows who the player is, their numbers, how they compare with yo
   // over the table: only the all-time records they hold (none: no section), and their full stats on request
   const sheet=(extra,opts)=>h.run(`profileHtml(${JSON.stringify({...profile,...extra})},${JSON.stringify({player:side('Nathan','nathan',668)})},${JSON.stringify({sheet:true,...opts})})`);
   const none=sheet({records:{}},{});
-  assert.doesNotMatch(none,/Their Records|Their All Time Records|Their Personal Records|Highest MMR|Your best/);assert.match(none,/data-profile-stats>[^]*?Show stats/);assert.doesNotMatch(none,/Hide stats/);
+  assert.doesNotMatch(none,/Their Records|Their All Time Records/);assert.match(none,/data-profile-stats>[^]*?Show stats/);assert.doesNotMatch(none,/Hide stats|Every game Nathan has played/);
+  // (every best of their own is under the stats button, there without opening anything, with yours under them)
+  assert.match(none,/data-profile-stats>[^]*?Show stats<\/button><\/div>[^]*?aria-label="Their Personal Records"[^]*?Highest MMR[^]*?Your best/);
+  // the two players to compare are always there to pick; the table of their numbers opens on request
+  assert.match(none,/aria-label="Compare Players"[^]*?<div class="profile-versus">[^]*?data-profile-opponent[^]*?<\/div><button type="button" class="btn small c-p1" data-profile-compare aria-expanded="false">[^]*?Show comparison<\/button>/);
+  assert.doesNotMatch(none,/class="panel c-fw profile-compare"|Hide comparison/);
+  const compared=sheet({records:{}},{compareOpen:true});
+  assert.match(compared,/<div class="profile-versus">[^]*?<section class="panel c-fw profile-compare">[^]*?Avg points per game[^]*?<\/section><button type="button" class="btn small c-p1" data-profile-compare aria-expanded="true">[^]*?Hide comparison<\/button>/);
+  assert.doesNotMatch(compared,/Show comparison/);
   const holds=sheet({records:{lowest:{id:'account:42',label:'Nathan',points:-12,at:5}}},{statsOpen:true});
   assert.match(holds,/aria-label="Their All Time Records"/);assert.match(holds,/Lowest score/);assert.doesNotMatch(holds,/data-stats-player/);
   // (opened: the table, then every best of their own, with yours under them as on their page)
-  assert.match(holds,/Every game Nathan has played[^]*?aria-label="Their Personal Records"[^]*?Highest MMR[^]*?Your best[^]*?data-profile-stats>[^]*?Hide stats/);
+  assert.match(holds,/Every game Nathan has played[^]*?data-profile-stats>[^]*?Hide stats<\/button><\/div>[^]*?aria-label="Their Personal Records"[^]*?Highest MMR[^]*?Your best/);
   // every record on the Records tab has a best of one's own
   const all=h.run(`personalRecordsHtml(${JSON.stringify({id:'account:42',least_modifier:{name:'Hold \'em',rate:0.25,active:5,games:20},comeback_modifier:{name:'Suited rows',wins:3},vs_cpu:{player_points:90,bot_points:120,games:12},luck:{first:13,games:20,rate:0.65},gospel:{count:2},spectacle:{count:4,at:5},upset:{gap:140,opponent:'Bo',ratings:[1100,1240],at:6},recruit:{at:Date.now()/1000-3*86400}})})`);
   for(const text of ['Rarest rule','in play in 5 of 20 games it was on','Comeback rule','Suited rows','Vs. the CPU','Ahead of Golfbot: 90 pts to its 120 over 12 solo games','Went first','13 of 20 games','Players invited','Biggest crowd','Biggest upset','Beat Bo, 1,?100 to 1,?240 on rating','Joined','days ago']) assert.match(all,new RegExp(text),text);
   // (their page keeps every best of theirs, and has no such button)
-  assert.doesNotMatch(html,/data-profile-stats|All Time Records/);
+  assert.doesNotMatch(html,/data-profile-stats|All Time Records|data-profile-compare/);
+  // (and its comparison is all there, with no button to open it)
+  assert.match(html,/<div class="profile-versus">[^]*?<section class="panel c-fw profile-compare">/);
   // friends already: no button to press
   assert.match(h.run(`profileHtml(${JSON.stringify({...profile,friend:'friend'})},null)`),/disabled>[^]*?Friends/);
 });
@@ -487,12 +577,27 @@ test('a signed-in player leaves an unfinished Practice game without a popup',asy
   assert.equal(h.requests[0].url,'/golf/api/lobbies/room/leave');
 });
 
+test('a rule\'s explanation is one short paragraph; its sub rules are told by their stickers, and a hover has both',()=>{
+  const h=harness();
+  const card=h.run('ruleHelpCard({key:"angel_numbers",name:"Angel numbers",description:"Earns its number. Kept if the row breaks."})');
+  assert.match(card,/<\/strong><p>Earns its number\. Kept if the row breaks\.<\/p>/);assert.doesNotMatch(card,/<ul|<li/);
+  // (what each number does is on its sticker, not in the paragraph)
+  assert.match(card,/666: opponents ×6/);assert.match(card,/999: your score ÷9/);
+  assert.equal(h.run('ruleHoverText({key:"king_queen",description:"A King and a Queen in one column."})'),'A King and a Queen in one column. Same color: 5 pts. Different colors: 15 pts.');
+  assert.equal(h.run('ruleHoverText({key:"v10",description:"Final score ÷5."})'),'Final score ÷5.');
+});
+
 test('rule eyes sit on the right of the card, outside description copy',()=>{
   const h=harness();const html=h.run('ruleHelpCard({key:"king_queen",name:"K-Q",description:"Description"})');
   const copy=html.indexOf('class="rule-help-copy"'),eye=html.indexOf('class="rule-eye"');
   assert.ok(copy>=0&&eye>copy);
   // the eye follows the copy's closing tag, so it is not inside the description
   assert.ok(html.slice(copy,eye).includes('class="rule-example"'));
+  // it says what it does under it, and pulses a little until it is opened
+  assert.match(html,/<button type="button" class="rule-eye" data-rule-example="king_queen" aria-expanded="false" aria-controls="example-king_queen" aria-label="Show examples for K-Q"><svg[^]*?<\/svg><span class="rule-eye-label" aria-hidden="true">View<\/span><\/button>/);
+  const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  assert.match(sheet,/\.rule-eye:not\(\.c-p3\) > \.ico \{ animation: eye-pulse 1\.2s ease-in-out infinite alternate; \}/);
+  assert.match(sheet,/prefers-reduced-motion: reduce\) \{ \.rule-eye > \.ico \{ animation: none !important; \} \}/);
 });
 
 test('examples reuse game card markup and front/back flip structure',()=>{
@@ -773,6 +878,16 @@ test('the records added in 1.4.0 each have a card',()=>{
   // the comeback modifier says what it leaves out
   assert.match(html,/in the most comeback wins<\/p><p class="record-note">Leaves out Poisoned Card\./);
   assert.match(html,/Highest MMR/);assert.doesNotMatch(html,/Elo/);
+  // Well connected: whoever has added the most friends, with your own count under it
+  assert.match(html,/<h3>Well connected<\/h3><p class="hint dark">Nobody has added a friend yet\.<\/p>/);
+  const friends=h.run(`recordsBody({connected:{id:"account:2",label:"Bob",count:12,at:5}},{id:"account:1",connected:{id:"account:1",label:"Ann",count:1,at:3}})`);
+  assert.match(friends,/<h3>Well connected<\/h3><div class="record-value">[^]*?Bob<\/strong><\/p><p>has added the most friends<\/p>/);
+  const slot=friends.slice(friends.indexOf('<h3>Well connected</h3>'));
+  assert.equal(slot.match(/<div class="record-value">([^]*?)<\/div>/)[1].replace(/<[^>]*>/g,''),'12friends');
+  assert.equal(slot.match(/<span class="record-pr-value">([^]*?)<\/span><span class="record-pr-text">/)[1].replace(/<[^>]*>/g,''),'1friend');
+  assert.match(h.run(`recordsBody({connected:{id:"account:1",label:"Ann",count:1}},{id:"account:1",connected:{id:"account:1",count:1}})`),/Well connected[^]*?You hold this record/);
+  assert.equal(h.run('RECORD_NEWS.connected[0]'),'Well connected');
+  assert.equal(h.run(`recordCards({connected:{id:"account:2",label:"Bob",count:12}}).filter(({record})=>record&&record.id==="account:2").length`),1);
   // Golfbot's own card lists the record it holds
   assert.equal(h.run(`recordCards({ai_vs_players:{id:"bot:golfbot",label:"Golfbot",bot_points:1,player_points:2,games:1}}).filter(({record})=>record&&record.id==="bot:golfbot").length`),1);
 });
@@ -1004,6 +1119,12 @@ test('the home screen has five tabs, Play in the middle; the one showing is lift
   h.run('startOpen=true');const start=h.run('startGameHtml()');
   for(const way of ['data-nav="friends"','data-queue-toggle','data-nav="solo"','data-rule-puzzles']) assert.ok(start.includes(way),way);
   assert.match(start,/aria-expanded="true"/);assert.match(start,/Close/);
+  // (Pass & Play is reached through Play with Friends, whose button says so; it has none of its own here)
+  assert.match(start,/data-nav="friends"[^>]*>[^]*?Play with Friends<span class="sub">or Pass &amp; Play<\/span>/);
+  assert.ok(!start.includes('data-nav="passplay"'));
+  const source=fs.readFileSync(path.join(__dirname,'app.js'),'utf8');
+  assert.match(source,/Host a Tournament<\/span><\/button>\s*<button type="button" class="btn c-s7 c-passplay" data-nav="passplay">/);
+  assert.match(source,/subHeader\("Pass & Play", "friends"\)/);
 });
 
 test('the Daily Puzzle shows its starting hand, every score fetched in a scrolling list, and your best',()=>{
@@ -1018,7 +1139,7 @@ test('the Daily Puzzle shows its starting hand, every score fetched in a scrolli
   // your own row has the star before your name; nobody else's does
   assert.match(html,/<span class="pb-name"><svg class="[^"]*you-star[^"]*"[^]*?<\/svg>Me<\/span>/);assert.equal(html.match(/you-star/g).length,1);assert.match(html,/<div class="pb-scroll" data-pb-list><div class="pb-list">/);assert.doesNotMatch(html,/view more/);assert.match(html,/<p class="tab-sub">Your best: -3 · #2 · can you do better\?<\/p>/);assert.doesNotMatch(html,/class="sub"/);
   h.run('homeData.puzzle.best=null;homeData.puzzle.board=[];homeData.puzzle.players=0');
-  const fresh=h.run('puzzleHtml()');assert.match(fresh,/<p class="tab-sub">In 5 moves, get the biggest margin vs PuzzleBot<\/p>/);assert.match(fresh,/<span>Solve Daily<span class="sub">No score yet!<\/span><\/span>/);assert.match(fresh,/<div class="pb-list empty"><p class="pb-empty">No scores yet/);
+  const fresh=h.run('puzzleHtml()');assert.match(fresh,/<p class="tab-sub">In 5 moves, get the lowest margin vs PuzzleBot<\/p>/);assert.match(fresh,/<span>Solve Daily<span class="sub">No score yet!<\/span><\/span>/);assert.match(fresh,/<div class="pb-list empty"><p class="pb-empty">No scores yet/);
 });
 
 test('Friends: a guest is asked to sign in; friends show what they are up to, with a way to watch a game',()=>{
@@ -1055,7 +1176,7 @@ test('Flags: each flag is locked for now, with what it would unlock; You has the
   assert.equal(shared.match(/flag-share/g).length,5);
   assert.match(shared,/<h3>1, 2, 3 Fantastic 4s<\/h3>[^]*?<p>Finish 3 games with Fantastic 4 active in your final hand\.<\/p>/);assert.doesNotMatch(shared,/5 Fantastic 4s/);
   // the new flag, and the saying it unlocks
-  assert.match(shared,/<h3>Give me a min<\/h3>[^]*?<p>Go 2 minutes without making a move while a game waits on you\.<\/p>/);
+  assert.match(shared,/<h3>Give me a min<\/h3>[^]*?<p>Run out of time on a move against another player, or go 90 seconds without making a move against Golfbot\.<\/p>/);
   assert.equal(h.run('emoteNames.brb'),'Brb!');assert.ok(h.run('TEXT_EMOTES.includes("brb")'));
   assert.equal(h.run('flagUnlocked("word","brb")'),false);h.run('myFlags.emotes=["brb"]');assert.equal(h.run('flagUnlocked("word","brb")'),true);
   h.run('myFlags={earned:[],emotes:[],themes:[],cards:[],progress:{},share:{}}');
@@ -1336,15 +1457,15 @@ test('an offline friend is greyed in its colors, not by a filter, and a wide ava
   assert.ok(widths.every((w)=>w<5.6),String(widths));
 });
 
-test('a rule puzzle result lists the best three moves by margin over PuzzleBot, each by its place, and marks yours',()=>{
+test('a rule puzzle result lists the best three moves by margin against PuzzleBot (lower is better), each by its place, and marks yours',()=>{
   const h=harness();
   h.run('fitSummary=()=>{}'); // (the sheet is fitted to a screen this harness has none of)
   const draw=(last)=>h.run(`(()=>{board.signatures={};board.summaryHidden=false;board.resultShown={at:0};board.el=document.createElement('div');
     state={names:['Me','PuzzleBot'],viewer:0,puzzle:{kind:'move',rule:'holdem',count:3}};const holder=document.createElement('div');
     renderRulePuzzle(holder,state.puzzle,${JSON.stringify(last)});return holder.innerHTML;})()`);
-  const top=[{text:'Swap discard (7♣) with top left card',value:12.5,place:1,yours:false},{text:'Go fish',value:4,place:2,yours:false},{text:'Flip top right card, then decide',value:-3.2,place:3,yours:false}];
+  const top=[{text:'Swap discard (7♣) with top left card',value:-12.5,place:1,yours:false},{text:'Go fish',value:-4,place:2,yours:false},{text:'Flip top right card, then decide',value:3.2,place:3,yours:false}];
   const mine=(n)=>top.map((row,i)=>({...row,yours:i===n}));
-  const base={score:9,bot:20,margin:11,rule:'holdem',best:false,top3:false,loss:8.5,expected:4,best_expected:12.5,stats:{}};
+  const base={score:9,bot:20,margin:-11,rule:'holdem',best:false,top3:false,loss:8.5,expected:-4,best_expected:-12.5,stats:{}};
   // each row: its kind, the line over it (only your own move has one), the move, and its margin
   const labels=(html)=>[...html.matchAll(/<div class="pz-move (\w+)">[^]*?<div class="grow">(?:<small>([^<]*)<\/small>)?<b>([^<]*)<\/b>[^]*?<span class="pz-move-pts">([^<]*)</g)].map((m)=>[m[1],m[2]||'',m[3],m[4]]);
   // what stands by a row that is not yours: its place among the moves (no trophy for the best)
@@ -1352,31 +1473,31 @@ test('a rule puzzle result lists the best three moves by margin over PuzzleBot, 
   // what stands by your own: a tick, a dash or a cross
   const sign=(html)=>{const at=html.match(/<span class="pz-move-mark">(<svg[^]*?<\/svg>)/)[1];return ['checkmark.circle.fill','minus.circle.fill','xmark.circle.fill'].find((name)=>at===h.run(`icon('${name}',26,{idle:false})`));};
   // the best move made: a tick on the first of the three
-  const best=draw({...base,best:true,top3:true,loss:0,expected:12.5,top:mine(0),place:1,moves:9,value:12.5,played:top[0].text,better:null});
-  assert.deepEqual(labels(best),[['good','Best move · Your move',top[0].text,'+12.5 pts'],['other','','Go fish','+4 pts'],['other','',top[2].text,'-3.2 pts']]);
-  assert.match(best,/You 9 pts · PuzzleBot 20 pts/);assert.match(best,/margin vs PuzzleBot · higher is better/);
+  const best=draw({...base,best:true,top3:true,loss:0,expected:-12.5,top:mine(0),place:1,moves:9,value:-12.5,played:top[0].text,better:null});
+  assert.deepEqual(labels(best),[['good','Best move · Your move',top[0].text,'-12.5 pts'],['other','','Go fish','-4 pts'],['other','',top[2].text,'+3.2 pts']]);
+  assert.match(best,/You 9 pts · PuzzleBot 20 pts/);assert.match(best,/margin vs PuzzleBot · lower is better/);
   assert.deepEqual(marks(best),[['2nd best','2'],['3rd best','3']]);assert.equal(sign(best),'checkmark.circle.fill');
   assert.doesNotMatch(best,/Your move was/); // (no line under the moves saying where yours came: its row says)
   // the second best: among the three, with a gray dash (not the best move, but no mistake)
   // what the result is called: the word over it, the sentence a screen reader has, and its tile
   const called=(html)=>[html.match(/<h2[^>]*aria-label="([^"]*)"/)?.[1],html.match(/<div class="ready-tile c-p\d pz-verdict( near)?">/)?.[1]?.trim()||'',html.match(/pz-verdict[^>]*>[^]*?<span class="name">([^<]*)</)[1]];
   assert.deepEqual(called(best),['Correct: you found the best move','','Correct']);
-  const second=draw({...base,top3:true,top:mine(1),place:2,moves:9,value:4,played:'Go fish',better:top[0].text});
+  const second=draw({...base,top3:true,top:mine(1),place:2,moves:9,value:-4,played:'Go fish',better:top[0].text});
   assert.deepEqual(labels(second).map((row)=>row.slice(0,2)),[['other',''],['near','2nd best · Your move'],['other','']]);
   assert.deepEqual(marks(second),[['Best move','1'],['3rd best','3']]);assert.equal(sign(second),'minus.circle.fill');
   assert.doesNotMatch(second,/trophy|pz-move-place first/);
-  assert.deepEqual(called(second),['Not quite: your move was one of the best three','near','Not quite']);
+  assert.deepEqual(called(second),['Almost: your move was one of the best three','near','Almost']);
   assert.equal(second.match(/pz-verdict near"><span class="tile-points">[^]*?(<svg[^]*?<\/svg>)/)[1].replace(/ style="[^"]*"/,''),h.run(`icon('minus.circle.fill',34,{idle:false})`).replace(/ style="[^"]*"/,''));
-  const third=draw({...base,top3:true,top:mine(2),place:3,moves:9,value:-3.2,played:top[2].text,better:top[0].text});
+  const third=draw({...base,top3:true,top:mine(2),place:3,moves:9,value:3.2,played:top[2].text,better:top[0].text});
   assert.deepEqual(labels(third).map((row)=>row.slice(0,2)),[['other',''],['other',''],['near','3rd best · Your move']]);assert.equal(sign(third),'minus.circle.fill');
   // a move outside the three: its own line under them, with its place among all the moves
-  const off=draw({...base,top,place:7,moves:9,value:-10,played:'Swap discard (7♣) with bottom right card',better:top[0].text});
-  assert.deepEqual(labels(off).map((row)=>[row[0],row[1],row[3]]),[['other','','+12.5 pts'],['other','','+4 pts'],['other','','-3.2 pts'],['bad','Your move · #7 of 9','-10 pts']]);
+  const off=draw({...base,top,place:7,moves:9,value:10,played:'Swap discard (7♣) with bottom right card',better:top[0].text});
+  assert.deepEqual(labels(off).map((row)=>[row[0],row[1],row[3]]),[['other','','-12.5 pts'],['other','','-4 pts'],['other','','+3.2 pts'],['bad','Your move · #7 of 9','+10 pts']]);
   assert.deepEqual(marks(off),[['Best move','1'],['2nd best','2'],['3rd best','3']]);assert.equal(sign(off),'xmark.circle.fill');
   assert.deepEqual(called(off),['Incorrect: there was a better move','','Incorrect']);
-  // (the word over each: Correct!, Not Quite! for one of the best three, Incorrect! for the rest)
+  // (the word over each: Correct!, Almost! for one of the best three, Incorrect! for the rest)
   const word=(html)=>html.match(/<span class="word" aria-hidden="true">([^]*?)<\/span>(?:<small|<\/h2>)/)[1].replace(/<span class="result-ico[^]*?<\/svg><\/span>/g,'').replace(/<[^>]*>/g,'').replace(/\s+/g,''); // (letter by letter: the gap between two words is not a letter)
-  assert.deepEqual([best,second,third,off].map(word),['Correct!','NotQuite!','NotQuite!','Incorrect!']);
+  assert.deepEqual([best,second,third,off].map(word),['Correct!','Almost!','Almost!','Incorrect!']);
   // a move told in pieces: each card it means is a little hand with that card marked, in its
   // owner's color, then what the card is if it shows (the words alone stay, for a screen reader).
   // A card named has its suit's symbol, the sticker that heads the suit on the Your Deck page:
@@ -1384,7 +1505,7 @@ test('a rule puzzle result lists the best three moves by margin over PuzzleBot, 
   const pieces=[{...top[0],text:'Swap discard (7♣) with top left card (K♥)',parts:['Swap discard (',{card:'7♣'},')',' with ',{owner:0,slot:0,card:'K♥'}]},
     {...top[1],text:'Bonus swap: bottom right card (J♠) with PuzzleBot’s top middle card (2♦)',parts:['Bonus swap: ',{owner:0,slot:5,card:'J♠'},' with ','PuzzleBot’s ',{owner:1,slot:1,card:'2♦'}]},
     {...top[2],parts:['Flip ',{owner:0,slot:2,card:null},' then swap with discard (',{card:'7♣'},')']}];
-  const drawn=draw({...base,top:pieces,place:7,moves:9,value:-10,played:'Go fish',played_parts:['Go fish'],better:pieces[0].text});
+  const drawn=draw({...base,top:pieces,place:7,moves:9,value:10,played:'Go fish',played_parts:['Go fish'],better:pieces[0].text});
   const hand=(color,on)=>`<span class="mini-hand ${color}" aria-hidden="true">${[0,1,2,3,4,5].map((i)=>i===on?'<i class="on"></i>':'<i></i>').join('')}</span>`;
   const suit=(rank,key)=>`<span class="pz-card suit-${key}">${rank}${h.run(`icon(SUIT_ICON.${key},12,{idle:false,sw:1.4})`)}</span>`;
   assert.match(suit('7','C'),/<svg class="ico"/); // (a sticker: its rough edge and its shadow)
@@ -1407,14 +1528,14 @@ test('a rule puzzle result lists the best three moves by margin over PuzzleBot, 
   // (a hyphen in a move's words is no place to break the line)
   assert.match(h.run(`moveWords(['Swap discard with face-down ',{owner:0,slot:1,card:null}])`),/^Swap discard with face\u2011down <span class="pz-spot">/);assert.ok(drawn.includes('>Go fish</b>'));
   // how a move is judged: a note in the panel, over its buttons
-  assert.match(drawn,/<div class="ready-tiles">[^]*<\/div><p class="hint pz-note">Judged on the average margin over PuzzleBot[^<]*<\/p><div class="stack">/);
+  assert.match(drawn,/<div class="ready-tiles">[^]*<\/div><p class="hint pz-note">Judged on the average margin vs PuzzleBot \(your points minus its\)[^<]*<\/p><div class="stack">/);
   assert.doesNotMatch(drawn,/<figure[^]*pz-note[^]*<\/figure>/);
   // your two scores, where there was an accuracy: how often the best move, how often one of the
   // best three, each over all time with the last 7 days under it (a dash with nothing to go on)
   const tiles=(html)=>[...html.matchAll(/<div class="ready-tile (c-p[13])"><span class="tile-points">([^]*?)<\/span><span class="who"><span class="name">([^<]*)<\/span><\/span><small class="tile-tally">([^<]*)<\/small>/g)]
     .map((m)=>[m[1],m[2].replace(/<[^>]*>/g,''),m[3],m[4]]);
   assert.deepEqual(tiles(best),[['c-p1','–','Best move','7 days: –'],['c-p3','–','Top 3 move','7 days: –']]);
-  const scored=draw({...base,top,place:7,moves:9,value:-10,played:'Go fish',stats:{all:{puzzles:8,best:3,best_score:37.5,top3:6,top3_of:8,top3_score:75},week:{puzzles:2,best:1,best_score:50,top3:2,top3_of:2,top3_score:100}}});
+  const scored=draw({...base,top,place:7,moves:9,value:10,played:'Go fish',stats:{all:{puzzles:8,best:3,best_score:37.5,top3:6,top3_of:8,top3_score:75},week:{puzzles:2,best:1,best_score:50,top3:2,top3_of:2,top3_score:100}}});
   assert.deepEqual(tiles(scored),[['c-p1','38%','Best move','7 days: 50%'],['c-p3','75%','Top 3 move','7 days: 100%']]);
   assert.match(scored,/Puzzle 3 · Your scores/);assert.doesNotMatch(scored,/accuracy/i);
   // (and How puzzles work tells of the two scores)
@@ -1423,7 +1544,7 @@ test('a rule puzzle result lists the best three moves by margin over PuzzleBot, 
   assert.match(help,/Scores<\/h2>/);assert.match(help,/<b>best move score<\/b> is how often you made the best move/);assert.match(help,/<b>top 3 move score<\/b> is how often your move was one of the best three/);
   assert.doesNotMatch(help,/accuracy/i);
   // (moves as good as each other share a place)
-  const tied=draw({...base,top:[{...top[0],yours:true},{...top[1],place:1},top[2]],place:1,moves:9,value:12.5,played:top[0].text});
+  const tied=draw({...base,top:[{...top[0],yours:true},{...top[1],place:1},top[2]],place:1,moves:9,value:-12.5,played:top[0].text});
   assert.deepEqual(labels(tied).map((row)=>row[1]),['Best move · Your move','','']);
   assert.deepEqual(marks(tied),[['Best move','1'],['3rd best','3']]);
 });

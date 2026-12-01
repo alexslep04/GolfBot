@@ -1,17 +1,16 @@
-"""Rule puzzles: one move, one rule, and the biggest margin over PuzzleBot you can get from it.
+"""Rule puzzles: one move, one rule, and the lowest margin against PuzzleBot you can get from it.
 
 A rule puzzle is a table dealt for the purpose (see make_deal): your six cards with
 some of them face up (two at least), a discard, and PuzzleBot's hand face up beside
 them. One rule is in play, and the cards are set out so that it matters. You make ONE
 move (any a turn allows: swap with the discard, flip a card first, go fish), PuzzleBot
-makes none, and then every card is turned up and scored. The aim is the biggest margin:
-PuzzleBot's score less yours. So PuzzleBot's hand counts: a move that costs it points
-(a row of 6s, a red suited row, a card of yours swapped for one of its own) is worth
-as much as one that saves you the same.
+makes none, and then every card is turned up and scored. The aim is the lowest margin:
+your score less PuzzleBot's, so lower is better, as a score in Golf is (-5: ahead by 5).
+So PuzzleBot's hand counts: a move that costs it points (a row of 6s, a red suited row,
+a card of yours swapped for one of its own) is worth as much as one that saves you the same.
 
-Inside this module a move's worth is YOUR POINTS OVER PUZZLEBOT'S (your score less
-its own), so lower is better, as a score is; players are told it the other way round,
-as the margin (see step and grade).
+A move's worth here is that margin, YOUR POINTS OVER PUZZLEBOT'S, and players are told
+it as it is (see step and grade).
 
 Since a move may turn up or draw a card nobody has seen, a move is judged on the margin
 it gives ON AVERAGE, over every card that could have come (see Solver): a lucky draw
@@ -484,8 +483,8 @@ def solver_for(spec, memo=None):
 def step(solver, game, action, index=None, refs=None):
     """A move about to be made at a puzzle's table, marked: what it is worth against the
     best there is at that point, or None if it is not one to mark. As players are told it:
-    "value" and "best_value" are margins over PuzzleBot on average (its score less yours:
-    higher is better), "top" the best three moves there were, best first (each
+    "value" and "best_value" are margins against PuzzleBot on average (your score less its:
+    lower is better), "top" the best three moves there were, best first (each
     {"text", "parts", "value", "yours"}), and "place" where the move made came among all
     "moves" (1 for the best; moves as good as each other share a place). A move's "parts"
     are its words with the cards it means set apart (see parts). Moves that come to the
@@ -549,8 +548,9 @@ def flip_plan(solver, move, options, held=None):
 
 
 def told(worth):
-    """A move's worth as players are told it: the margin over PuzzleBot (its score less yours), to a tenth."""
-    return round(-worth, 1) + 0.0  # (never "-0.0")
+    """A move's worth as players are told it: the margin against PuzzleBot (your score less its:
+    lower is better), to a tenth."""
+    return round(worth, 1) + 0.0  # (never "-0.0")
 
 
 REF_ORDER = {0: 0, 1: 1, "discard": 2, "draw": 3}
@@ -755,7 +755,7 @@ def grade(spec, steps):
     """A finished puzzle's marks from the moves made (each {"loss": points given up on average,
     "place": where it came among the moves there were, ...}): the loss in all, whether it was
     the best play (correct), whether it was among the best three (where the play first left
-    the best line, the move made there was one of the three best), and the margin over
+    the best line, the move made there was one of the three best), and the margin against
     PuzzleBot the play gave on average beside the best there was (see told)."""
     loss = sum(made["loss"] for made in steps)
     best = loss <= TOLERANCE

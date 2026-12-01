@@ -2105,6 +2105,23 @@ body > header.topbar {
 .up-next > .turn-label {
   opacity: 0.45;
 }
+/* The last seconds of a move's time (people playing each other): the band counts them
+   down in place of whose turn it is, flashing white. The s of "15s" stays small. */
+.clock-low > .turn-label {
+  opacity: 1;
+  transform: none;
+  color: #fff;
+  mix-blend-mode: normal;
+  animation: clock-flash 1s steps(1, end) infinite;
+}
+.turn-label .lc {
+  text-transform: none;
+}
+@keyframes clock-flash {
+  50% {
+    color: color-mix(in srgb, #fff 45%, transparent);
+  }
+}
 .tag.my-turn {
   animation: turn-pulse 0.9s ease-in-out infinite alternate;
 }
@@ -5630,6 +5647,35 @@ button:disabled > .haptic-switch {
     --fill: var(--p1);
     --stroke: var(--paper);
   }
+  /* Your move clock (people playing each other) heads the bar: the seconds as stickers,
+     "left" under them, and a line between it and the actions. Full and faint while the
+     table waits on someone else, as an action you cannot take is. */
+  .act-clock {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.2rem;
+    font-size: 1.6rem;
+    line-height: 1.3;
+    transition: opacity 0.2s;
+  }
+  .act-clock.resting {
+    opacity: 0.35;
+  }
+  .clock-num {
+    display: inline-flex;
+    justify-content: center;
+    min-width: 5rem;
+    font: 700 3.4rem/1.1 var(--round);
+    --sw: 0.6rem;
+  }
+  .act-rule {
+    align-self: stretch;
+    margin: 0.4rem 0.4rem 0.6rem;
+    border: 0;
+    border-top: 0.3rem solid color-mix(in srgb, var(--p1) 45%, transparent);
+    border-radius: 0.2rem;
+  }
   /* its frame breathes in step with your tags while the table waits on you */
   .actionbar.my-turn {
     animation: bar-pulse 0.9s ease-in-out infinite alternate;
@@ -5736,7 +5782,8 @@ button:disabled > .haptic-switch {
   .slot.selected::after,
   .slot.target::before,
   .tag.my-turn,
-  .actionbar.my-turn {
+  .actionbar.my-turn,
+  .clock-low > .turn-label {
     animation: none;
   }
   .page,
@@ -6072,10 +6119,16 @@ button:disabled > .haptic-switch {
   animation: none;
 }
 .rule-help-copy { min-width:0; flex:1; }
-/* the examples toggle: a small eye on the right of the rule, no box; gold while open */
-.rule-eye { flex:none; display:grid; place-items:center; padding:.6rem; margin:-.2rem -.4rem 0 0; cursor:pointer; opacity:.6; transition:opacity .2s, transform .25s var(--spring); }
+/* the examples toggle: a small eye on the right of the rule with "View" under it, no
+   box; gold while open. Until it is opened the eye pulses a little, to say it can be pressed. */
+.rule-eye { flex:none; display:flex; flex-direction:column; align-items:center; gap:.5rem; padding:.6rem .2rem; margin:-.2rem -.6rem 0 0; cursor:pointer; opacity:.85; color:inherit; transition:opacity .2s, transform .25s var(--spring); }
 .rule-eye:hover { opacity:1; transform:scale(1.12); }
 .rule-eye.c-p3 { opacity:1; }
+.rule-eye-label { font:700 1.1rem/1.2 var(--text); }
+.rule-eye:not(.c-p3) > .ico { animation: eye-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes eye-pulse { to { scale: 1.14; } }
+@media (prefers-reduced-motion: reduce) { .rule-eye > .ico { animation: none !important; } }
+:root.reduce-motion .rule-eye > .ico { animation: none !important; }
 .rule-example { margin-top:1rem; }
 .example-hand { display:grid; grid-template-columns:repeat(3,4.411rem); gap:.6rem; margin:.8rem 0; }
 .example-card { position:relative; display:block; width:4.411rem; height:6.15rem; perspective:60rem; }
@@ -9579,7 +9632,7 @@ button.deck-card:not(.selected):active {
   --fill: var(--c);
   --stroke: var(--paper);
 }
-/* (not quite: one of the best three moves, so the gray dash its row has) */
+/* (almost: one of the best three moves, so the gray dash its row has) */
 .pz-verdict.near .tile-points {
   --fill: var(--gray);
 }

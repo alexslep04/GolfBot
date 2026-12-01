@@ -164,9 +164,11 @@ FLAGS["Under Pressure"] = (
     f"Win {WATCHED_WINS} games with at least 1 spectator watching.",
     "count", lambda game, seat: game.get("winner") == seat and (game.get("spectators") or 0) >= 1,
     ("emote", "isit"), WATCHED_WINS)
-IDLE_SECONDS = 2 * 60  # Give me a min: this long without a move, with the game waiting on you
+# Give me a min: out of time on a move against another player (the move is made for you), or
+# this long without a move against Golfbot, who has no clock
+IDLE_SECONDS = 90
 FLAGS["Give me a min"] = (
-    "Go 2 minutes without making a move while a game waits on you.",
+    "Run out of time on a move against another player, or go 90 seconds without making a move against Golfbot.",
     "any", lambda game, seat: bool(((game.get("long_waits") or [])[seat:seat + 1] or [False])[0]),
     ("emote", "brb"))
 COUNTED = ("count", "pvp count", "match count")  # the scopes counted up to a number of games

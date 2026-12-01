@@ -322,7 +322,8 @@ class Room:
     # one emote three times in a row inside two seconds (a flag, saved with the game)
     emote_log: list = field(default_factory=list)
     emote_spam: list = field(default_factory=list)
-    # each seat: whether the game waited flags.IDLE_SECONDS for a move of theirs (Give me a min)
+    # each seat: whether they ran out of time on a move, or (where moves are not timed) the
+    # game waited flags.IDLE_SECONDS for one of theirs (Give me a min)
     long_waits: list = field(default_factory=list)
     participants: list = field(default_factory=lambda: [None, None])
     house_rules: bool = False
@@ -350,6 +351,10 @@ class Room:
     move_seconds: list = field(default_factory=list)
     move_counts: list = field(default_factory=list)
     turn_clock: dict | None = None
+    # people playing each other: the move the table is waiting for and when its time is up
+    # (see clock), and the last move that had to be made for someone (see force_move)
+    move_clock: dict | None = None
+    forced: dict | None = None
     # a Practice game changed from the debug menu: its result is never recorded
     debug_edited: bool = False
     # spectators' sockets by session token, and the seat each is watching from
@@ -471,6 +476,75 @@ class Room:
         if self.turn_clock and seat in (None, self.turn_clock["player"]):
             self.turn_clock["counts"] = False
 
+    @property
+    def timed(self):
+        """People playing each other, each at a device of their own: moves are on the clock.
+
+        Not Golfbot's tables, a puzzle, pass & play (one device goes round the table) or
+        the tables the server plays by itself.
+        """
+        return not (self.solo or self.local or self.demo or self.ai_match or self.puzzle)
+
+    def clock(self, now=None):
+        """The move clock running now: who the game waits on, and when their time is up.
+
+        It starts when a move becomes someone's and runs MOVE_SECONDS, through every
+        step of their turn (a flip, then a draw: one clock). The opening flips are one
+        clock for everyone who has cards to turn up. It only runs while someone else is
+        at the table to be kept waiting: with nobody there nothing is forced, and it
+        starts afresh when they come back.
+        """
+        now = time.time() if now is None else now
+        game = self.game
+        seats = []
+        if self.timed and game is not None and self.status == "playing" and game.phase != "over":
+            waited = ([p for p in range(game.player_count) if game.visible_count(p) < 2]
+                      if game.phase == "setup" else [game.decision_player])
+            seats = [p for p in waited if p not in self.bot_seats and p < len(self.seats)]
+            here = [p for p, token in enumerate(self.seats)
+                    if token and p not in self.bot_seats and self.clients.get(token)]
+            if not any(seats != [p] for p in here):
+                seats = []
+        if not seats:
+            self.move_clock = None
+            return None
+        key = (self.round_started_at, "setup") if game.phase == "setup" else (self.round_started_at, game.turns, seats[0])
+        if self.move_clock is None or self.move_clock["key"] != key:
+            self.move_clock = {"key": key, "deadline": now + MOVE_SECONDS}
+        self.move_clock["seats"] = seats
+        return self.move_clock
+
+    def force_move(self):
+        """Time is up: the least there is to do is done for whoever the game waits on.
+
+        A turn not begun is a card drawn and discarded; one under way is ended the same
+        way (the drawn card discarded, a flipped one left as it is). Opening flips turn
+        up the first cards still face down. Returns the seats moved for.
+        """
+        game, clock = self.game, self.move_clock
+        if game is None or clock is None:
+            return []
+        seats = list(clock["seats"])
+        if game.phase == "setup":
+            for seat in seats:
+                for index in range(6):
+                    if game.phase != "setup" or game.visible_count(seat) >= 2:
+                        break
+                    if not game.players[seat][index].visible:
+                        game.opening_reveal(seat, index)
+        else:
+            turn, seat = game.turns, game.decision_player
+            # (a handful of steps at most: draw, discard, and whatever the discard sets off)
+            for _ in range(12):
+                if game.phase in ("over", "setup") or (game.turns, game.decision_player) != (turn, seat):
+                    break
+                action = timeout_action(game)
+                if action is None:
+                    break
+                play_action(game, action)
+        self.forced = {"seats": seats, "version": self.version + 1}
+        return seats
+
     def expire_offer(self):
         if self.void_offer and self.void_offer['expires_at'] <= time.time():
             self.void_offer = None
@@ -571,6 +645,7 @@ class Room:
         self.timeline = []
         self.move_seconds, self.move_counts = [0.0] * len(self.seats), [0] * len(self.seats)
         self.turn_clock = None
+        self.move_clock = self.forced = None
         self.emotes.clear()
         self.save_practice()
 
@@ -620,8 +695,8 @@ class Room:
         self.round_recorded = True
         self.status = "finished"
         score, bot = self.game.score(0), self.game.score(1)
-        # (the margin over PuzzleBot is what a move is judged on: its score less yours)
-        last = {"score": score, "bot": bot, "margin": bot - score, "rule": spec["rule"], **rule_puzzles.grade(spec, steps)}
+        # (the margin against PuzzleBot is what a move is judged on: your score less its, lower is better)
+        last = {"score": score, "bot": bot, "margin": score - bot, "rule": spec["rule"], **rule_puzzles.grade(spec, steps)}
         # where the play first left the best line (or, with none left, its first move): what
         # was done, what was best, the best three moves there were, and where yours came
         slip = next((made for made in steps if made["loss"] > rule_puzzles.TOLERANCE), None)
@@ -643,8 +718,8 @@ class Room:
         score, bot = self.game.score(0), self.game.score(1)
         self.round_recorded = True
         self.status = "finished"
-        # the day's score is the margin: Golfbot's points minus yours (+5: you won by 5)
-        margin = bot - score
+        # the day's score is the margin: your points minus Golfbot's (-5: you won by 5; lower is better)
+        margin = score - bot
         last = {"score": score, "bot": bot, "margin": margin, "won": score < bot, "drawn": score == bot, "new_best": False}
         try:
             last["new_best"] = self.puzzle_store.finish(self.puzzle["day"], self.puzzle["player"],
@@ -688,7 +763,7 @@ class Room:
                              "moves": ["".join(log) for log in self.move_log],
                              # who spammed an emote while it was played (see send_emote)
                              "emote_spam": [bool(spam) for spam in self.emote_spam],
-                             # who kept the table waiting two minutes for a move (Give me a min)
+                             # who ran out of time on a move, or kept Golfbot waiting as long (Give me a min)
                              "long_waits": [bool(waited) for waited in self.long_waits],
                              "activations": [sorted(keys) for keys in self.game.activated_rules],
                              "divisors": [self.game.score_divisor(p) for p in range(len(self.seats))]})
@@ -859,6 +934,7 @@ class Store:
         self.rule_puzzles = rule_puzzles.PuzzleResults(self.history)
         self.rule_puzzle_maker = RulePuzzleMaker(ahead=0 if str(history_path) == ":memory:" else RulePuzzleMaker.AHEAD)
         self.friends = Friends(self.history)
+        self.friends_changed = 0  # friends made or lost since the server started (see watch_records)
         self.invitations = {}
         self.tournaments = {}
         self.queue = {}
@@ -915,6 +991,7 @@ class Store:
 
 TABLE_IDLE_SECONDS = 15 * 60  # how long an empty, idle table is kept
 RATED_GRACE = 180  # seconds a rated player may be away before it counts as leaving
+MOVE_SECONDS = 90  # people playing each other: how long a move may take before it is made for them
 
 
 def debug_mode():
@@ -1094,7 +1171,7 @@ def message(room, viewer):
         last = room.puzzle.get("last") or {}
         return f"Puzzle done: {game.score(0)} points. " + ("Correct: that was the best move." if last.get("best") else "Incorrect: there was a better move.")
     if game.phase == "over" and room.puzzle:
-        margin = game.score(1) - game.score(0)
+        margin = game.score(0) - game.score(1)
         return f"Puzzle done: you have {game.score(0)} points, PuzzleBot {game.score(1)}: a margin of {margin:+d}."
     if game.phase == "over":
         result = room.history[-1]
@@ -1236,6 +1313,14 @@ def snapshot(room, token, watch=False):
                                                 looks=getattr(store, "looks", None))}
         # each attempt is dealt in afresh, like a new game
         state["round"] = state["puzzle"].get("attempts") or 1
+    # people playing each other: how long a move may take, the clock running now (who it is
+    # on and the seconds they have left; it stands still while a void offer waits), and the
+    # last move that had to be made for someone
+    clock = room.clock()
+    state['move_seconds'] = MOVE_SECONDS if room.timed else None
+    state['clock'] = clock and {"seats": clock["seats"], "left": round(max(0.0, clock["deadline"] - time.time()), 2),
+                                "paused": bool(room.void_offer)}
+    state['forced'] = room.forced
     state['void_offer'] = room.void_offer
     state['void_offered'] = room.void_offered
     state['resume_notice'] = room.resume_notice
@@ -1310,6 +1395,62 @@ def parse_ref(ref):
     if owner in ("draw", "discard") and index is None:
         return owner, None
     raise HTTPException(422, "Invalid card selection.")
+
+
+def timeout_action(game):
+    """The move made for a player whose time has run out (see Room.force_move)."""
+    phase, seat = game.phase, game.decision_player
+    allowed = legal_actions(game)
+    if phase == "choose" and ("draw",) in allowed:
+        return ("draw",)
+    if phase == "revealed":
+        return ("end",)
+    if phase in ("drawn", "drawn_revealed"):
+        return ("discard",)
+    if phase in ("guess", "arrange"):
+        return (phase, None)  # (no guess made; the four of a kind left where it lies)
+    if phase == "bonus":
+        # a bonus swap has to be made: two of their own cards, face down if they have two
+        # (nobody else's hand is touched, and nothing anyone can see changes)
+        own = [action for action in allowed if action[1][0] == seat and action[2][0] == seat]
+        hidden = [action for action in own if not any(game.players[seat][index].visible for _, index in action[1:])]
+        return next(iter(hidden or own or allowed), None)
+    return fallback_action(allowed)
+
+
+def enforce_clock(room, tick=1.0, now=None):
+    """Make the move for anyone whose time is up. True if the table changed.
+
+    Called once a tick (of `tick` seconds) for each table, with its lock held. While a
+    void offer waits for its answer nobody can move, so the clock stands still.
+    """
+    now = time.time() if now is None else now
+    clock = room.clock(now)
+    if clock is None:
+        return False
+    if room.void_offer:
+        clock["deadline"] += tick
+        return False
+    if now < clock["deadline"]:
+        return False
+    try:
+        seats = room.force_move()
+        if not seats:
+            return False
+    except Exception:
+        # (never again and again, once a second: the table gets its time over)
+        log.exception("Could not make a timed-out move at table %s", room.id)
+        clock["deadline"] = now + MOVE_SECONDS
+        return False
+    # (Give me a min: out of time on a move)
+    room.long_waits += [False] * (len(room.seats) - len(room.long_waits))
+    for seat in seats:
+        room.long_waits[seat] = True
+    room.track_scores()
+    room.record_result()
+    room.version += 1
+    room.clock(now)
+    return True
 
 
 def apply_move(room, token, move):
@@ -1441,8 +1582,9 @@ def apply_move(room, token, move):
             # (the move went through: it goes in the seat's log for the flags)
             if room.move_log and seat < len(room.move_log) and move.action in achievements.MOVE_CODES:
                 room.move_log[seat].append(achievements.MOVE_CODES[move.action])
-        # (Give me a min: the move the table had waited two minutes for is this seat's)
-        if move.action not in ("set_rule", "set_rules") and waited >= achievements.IDLE_SECONDS:
+        # (Give me a min: the move the table had waited that long for is this seat's. Where
+        # moves are on the clock it is running out of time that counts: see enforce_clock)
+        if move.action not in ("set_rule", "set_rules") and waited >= achievements.IDLE_SECONDS and not room.timed:
             room.long_waits += [False] * (len(room.seats) - len(room.long_waits))
             if seat < len(room.long_waits):
                 room.long_waits[seat] = True
@@ -1805,7 +1947,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         'games_today': 'Most games today', 'modifiers_in_game': 'Most rules in play on one hand',
         'yapper': 'Biggest yapper', 'bogey': 'Bogey monster', 'lowest': 'Lowest score',
         'most_time': 'Most hours played', 'luck': 'Luck of the draw', 'gospel': 'Spreading the gospel',
-        'upset': 'David vs. Goliath'}
+        'upset': 'David vs. Goliath', 'connected': 'Well connected'}
 
     def record_holders():
         """{record: (holder's id, name)} for the records one player holds, as they stand."""
@@ -1857,13 +1999,14 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         return told
 
     async def watch_records():
-        """After each saved match, see whether any record changed hands (check_records)."""
+        """After each saved match, and each friend made or lost (Well connected), see whether
+        any record changed hands (check_records)."""
         seen = None
         while True:
             await asyncio.sleep(5)
-            if store.history.saves == seen:
+            if (store.history.saves, store.friends_changed) == seen:
                 continue
-            seen = store.history.saves
+            seen = (store.history.saves, store.friends_changed)
             try:
                 await check_records()
             except Exception:
@@ -2533,6 +2676,12 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     def record_extras(player=None):
         """What the records need that saved games cannot say (with `player`, for their own bests too)."""
         extras = {'invites': store.accounts.invite_counts(), 'newest': store.accounts.newest()}
+        # (each account's friends, most first: Well connected)
+        counts = store.friends.counts()
+        names = store.accounts.by_ids([account_id for account_id, _, _ in counts])
+        extras['friends'] = [{'id': 'account:' + account_id, 'count': count, 'at': at,
+                              'label': names[account_id].get('display_name') or names[account_id].get('unique_name') or 'Player'}
+                             for account_id, count, at in counts if account_id in names]
         if player:
             extras['joined'] = store.accounts.joined(player)
         return extras
@@ -2924,6 +3073,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             outcome = store.friends.request(me, other['id'])
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
+        store.friends_changed += outcome == "accepted"
         return {"outcome": outcome, "unique_name": other['unique_name']}
 
     @app.post('/api/friends/{unique_name}/accept')
@@ -2933,6 +3083,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         other = store.accounts.by_unique_name(unique_name)
         if other is None or not store.friends.accept(me, other['id']):
             raise HTTPException(404, "That friend request is no longer there.")
+        store.friends_changed += 1
         return {"outcome": "accepted"}
 
     @app.delete('/api/friends/{unique_name}')
@@ -2941,8 +3092,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         session = session_for(request)
         me = signed_in(session)
         other = store.accounts.by_unique_name(unique_name)
-        if other is not None:
-            store.friends.remove(me, other['id'])
+        if other is not None and store.friends.remove(me, other['id']):
+            store.friends_changed += 1
         return {"removed": True}
 
     @app.post('/api/account/preferences')
@@ -3248,7 +3399,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         store.cleanup()
         if store.table_count() >= 200:
             raise HTTPException(503, "The server has too many tables.")
-        cancel_queue(session.token)
+        # (a place in the Ranked queue is kept, as at a table against Golfbot: a match found
+        # is offered here, and taking it puts the puzzle away)
         day = daily_puzzle.today()
         number = daily_puzzle.puzzle_number(day)
         spec = await store.puzzle_maker.spec(day)
@@ -3292,7 +3444,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         store.cleanup()
         if store.table_count() >= 200:
             raise HTTPException(503, "The server has too many tables.")
-        cancel_queue(session.token)
+        # (a place in the Ranked queue is kept, as it is for the Daily Puzzle)
         room = Room(secrets.token_urlsafe(9), "Puzzles", rule_puzzles.new_game(spec).rules, None, "host",
                     True, [session.token, None], [session.username, "PuzzleBot"], ready=[False, True], wins=[0, 0],
                     participants=[None, {'id': 'bot:puzzlebot', 'kind': 'bot', 'display_name': 'PuzzleBot'}],
@@ -3825,8 +3977,11 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     async def monitor_tables():
         swept = time.time()
+        ticked = {}  # when each table's move clock was last looked at
         while True:
             await asyncio.sleep(1)
+            for gone in set(ticked) - set(store.rooms):
+                del ticked[gone]
             # (idle tables are put away within a minute of their time running out, not only
             # when someone next opens a table)
             if time.time() - swept > 60:
@@ -3854,8 +4009,13 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                                 room.version += 1
                                 changed = True
                                 break
-                    if changed:
+                    # people playing each other: a move nobody made in time is made for them
+                    forced = enforce_clock(room, time.time() - ticked.get(room.id, time.time() - 1))
+                    ticked[room.id] = time.time()
+                    if changed or forced:
                         await broadcast(room)
+                    if forced:
+                        kick_bot(room)
             try:
                 await advance_tournaments()
             except Exception:
