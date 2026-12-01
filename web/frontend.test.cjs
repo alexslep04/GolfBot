@@ -1542,6 +1542,10 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   h.run('rulePuzzleHelpSheet()');
   const help=h.nodes.get('sheet').innerHTML;
   assert.match(help,/Scores<\/h2>/);assert.match(help,/<b>best move score<\/b> is how often you made the best move/);assert.match(help,/<b>top 3 move score<\/b> is how often your move was one of the best three/);
+  // (kept short, and it says the rule in play need not be what the best move ends on)
+  assert.match(help,/<b>One rule<\/b> is in play\. It may or may not be active in the best move(&#39;|')s final hand\./);
+  assert.match(help,/the best is Correct, 2nd or 3rd is Almost, anything else is Incorrect/);
+  assert.ok(help.replace(/<svg[^]*?<\/svg>/g,'').replace(/<[^>]*>/g,' ').split(/\s+/).length<170);
   assert.doesNotMatch(help,/accuracy/i);
   // (moves as good as each other share a place)
   const tied=draw({...base,top:[{...top[0],yours:true},{...top[1],place:1},top[2]],place:1,moves:9,value:-12.5,played:top[0].text});
