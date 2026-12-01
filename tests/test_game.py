@@ -309,6 +309,111 @@ class GolfTests(unittest.TestCase):
         self.assertEqual(game.finisher, 1)
         self.assertEqual(game.used_pairs, set())
 
+    def final_swap_table(self):
+        """The final reveal with a bonus swap of yours pending: two 6s over a third, beside the
+        Queens the reveal paired (Golfbot's 17 points sit across the table)."""
+        game = self.start(rules=Rules(royal_pairs=True, angel_numbers=True))
+        place_cards(game, 0, {0: Card(6, 'C'), 1: Card(6, 'S'), 2: Card(12, 'H'),
+                              3: Card(3, 'D'), 4: Card(6, 'D'), 5: Card(12, 'D')})
+        place_cards(game, 1, {0: Card(1, 'D'), 1: Card(5, 'C'), 2: Card(8, 'D'),
+                              3: Card(13, 'C'), 4: Card(3, 'S'), 5: Card(13, 'S')})
+        for slot in game.players[0][:5] + game.players[1]:
+            slot.visible = True
+        game.players[0][5].visible = False
+        game.current, game.finisher, game.final_player, game.is_final_turn = 0, 1, 0, True
+        game._complete_turn()
+        self.assertEqual((game.phase, game.current, game.scoring_reveal), ('bonus', 0, True))
+        self.assertEqual(game.angels_earned, [set(), set()])
+        return game
+
+    def test_a_final_bonus_swap_that_lines_up_a_row_earns_its_angel_number(self):
+        game = self.final_swap_table()
+        self.assertEqual(game.score(1), 17)
+        # the swap is previewed as it will be played: 666, Golfbot's 17 points times 6
+        after = game.preview(refs=[(0, 2), (0, 4)])
+        self.assertEqual(after.angels_earned, [{6}, set()])
+        self.assertEqual(game.angels_earned, [set(), set()])  # (a preview plays nothing)
+        game.bonus_swap((0, 2), (0, 4))
+        self.assertEqual(game.phase, 'over')
+        self.assertEqual([slot.card.rank for slot in game.players[0]], [6, 6, 6, 3, 12, 12])
+        self.assertEqual(game.angels_earned, [{6}, set()])
+        self.assertIn('angel_numbers', game.activated_rules[0])
+        self.assertIn('angel_numbers:666', game.activated_subrules[0])
+        self.assertEqual(game.score(1), 17 * 6)
+        self.assertEqual(game.finisher, 1)  # (nobody goes out at the reveal)
+
+    def test_a_row_the_final_reveal_turned_up_earns_nothing_from_a_swap_elsewhere(self):
+        game = self.final_swap_table()
+        # Golfbot's 8s were completed by the reveal alone: a swap that leaves that row be
+        # earns it nothing, in the preview as in the play
+        place_cards(game, 1, {0: Card(8, 'H'), 1: Card(8, 'C'), 2: Card(8, 'D')})
+        after = game.preview(refs=[(0, 3), ("discard", None)])
+        self.assertEqual(after.angels_earned, [set(), set()])
+        game.bonus_swap((0, 3), ("discard", None))
+        self.assertEqual(game.phase, 'over')
+        self.assertEqual(game.angels_earned, [set(), set()])
+        # (but a card swapped into that row is a move made: its number is earned by its owner)
+        game = self.final_swap_table()
+        place_cards(game, 1, {0: Card(8, 'H'), 1: Card(8, 'C'), 2: Card(8, 'D')})
+        game.bonus_swap((1, 0), (1, 1))
+        self.assertEqual(game.angels_earned, [set(), {8}])
+
+    def test_a_previewed_move_earns_and_shows_what_the_move_played_does(self):
+        """Any swap, discard or trade, at any point of many games played at random with every
+        rule on: the preview's Angel numbers, finisher and (while no new card has turned up)
+        score tags are the ones the move leaves once played."""
+        import random
+        from dataclasses import fields
+        from bot import copy_world, legal_actions, play_action
+        from scoring import visible_effect_total
+        rules = Rules(**{field.name: True for field in fields(Rules)})
+        # (a pack rich in 6s to 9s, Jacks and Queens, so rows and pairs come up often;
+        # each card's old rank is its deck number, which keeps all 52 distinct)
+        ranks = (6, 6, 6, 8, 8, 7, 9, 12, 12, 12, 11, 11, 11)
+        rig = lambda card: Card(ranks[card.rank - 1], card.suit, card.rank)
+        tags = lambda game: [visible_effect_total(
+            game.players[p], game.rules, game.angels_earned[p], poisoned=game.finisher == p,
+            opponent_layouts=[game.players[q] for q in game.opponents(p)],
+            incoming_angels=[game.angels_earned[q] for q in game.opponents(p)]) for p in range(game.player_count)]
+        faces = lambda game: [[(slot.card, slot.visible) for slot in hand] for hand in game.players]
+        checked = finals = earned = 0
+        for seed in range(1000):
+            rng = random.Random(seed)
+            game = GolfGame(seed, rules, multiplayer=True)
+            game.draw_pile, game.discard_pile = [rig(card) for card in game.draw_pile], [rig(card) for card in game.discard_pile]
+            for hand in game.players:
+                for slot in hand:
+                    slot.card = rig(slot.card)
+            for player in (0, 1):
+                for index in rng.sample(range(6), 2):
+                    game.opening_reveal(player, index)
+            for _ in range(400):
+                if game.phase == 'choose' and rng.random() < 0.08:
+                    # (the hand called here, every card turned up: final bonus swaps on all kinds of table)
+                    game.scoring_reveal = True
+                    game._resolve_scoring_reveal()
+                actions = legal_actions(game)
+                if not actions:
+                    break
+                action = rng.choice(actions)
+                kind = action[0]
+                after = (game.preview(index=action[1]) if kind == 'swap' else game.preview() if kind == 'discard'
+                         else game.preview(refs=action[1:]) if kind in ('bonus', 'trade') else None)
+                was_final, before = game.scoring_reveal, [set(ranks) for ranks in game.angels_earned]
+                play_action(game, action)
+                if after is None:
+                    continue
+                checked += 1
+                finals += was_final
+                earned += after.angels_earned != before
+                self.assertEqual(after.angels_earned, game.angels_earned, (seed, action))
+                self.assertEqual(after.finisher, game.finisher, (seed, action))
+                if faces(after) == faces(game):
+                    self.assertEqual(tags(after), tags(game), (seed, action))
+        self.assertGreater(checked, 1000)
+        self.assertGreater(finals, 20)  # (bonus swaps at the final reveal among them)
+        self.assertGreater(earned, 10)  # (and Angel numbers earned by the moves previewed)
+
     def test_queen_and_jack_share_one_toggle(self):
         for rank, enabled in product((11, 12), (False, True)):
             rule = Rules(royal_pairs=enabled)

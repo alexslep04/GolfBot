@@ -1473,9 +1473,9 @@ function rulePuzzleHelpSheet() {
   openSheet(`<section class="sheet c-p4" role="dialog" aria-modal="true" aria-label="How puzzles work">
     <div class="sheet-head"><h2>How puzzles work</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
     <div class="stack">
-    <section class="panel c-p1"><h2>${tilted("puzzlepiece.fill", 26)} The goal</h2>${body("You get <b>one move</b>. Then every card is turned up and scored. Find the move that leaves you with the <b>lowest score</b>.")}${body("<b>PuzzleBot</b> makes no move: its hand just lies face up.")}</section>
+    <section class="panel c-p1"><h2>${tilted("puzzlepiece.fill", 26)} The goal</h2>${body("You get <b>one move</b>. Then every card is turned up and scored. Find the move that gives you the <b>biggest margin</b> over PuzzleBot: its score minus yours.")}${body("<b>PuzzleBot</b> makes no move, but its hand counts: a move that costs it points is worth as much as one that saves you the same.")}</section>
     <section class="panel c-p3"><h2>${tilted("hand.tap.fill", 26)} Your one move</h2>${body("Anything a turn allows: swap the discard with one of your cards, flip a face-down card first, or go fish and decide once you see the card.")}${body("You <b>can't preview point values</b> before confirming a move: working out the score is part of the puzzle.")}${body("Each puzzle is about <b>one rule</b>, the only one in play, and the cards are set out so that it matters.")}</section>
-    <section class="panel c-p2"><h2>${tilted("checkmark.seal.fill", 26)} Accuracy</h2>${body("A face-down card or a go-fish draw could be anything, so a move is judged on the score it gives <b>on average</b>, over every card that could have turned up. A lucky draw doesn't make a poor move good, and an unlucky one doesn't spoil the best move.")}${body("A puzzle is <b>correct</b> if you made the best move, and incorrect otherwise. Your <b>accuracy</b> is the share of puzzles you got correct, kept for all time and for the last 7 days.")}</section>
+    <section class="panel c-p2"><h2>${tilted("checkmark.seal.fill", 26)} Scores</h2>${body("A face-down card or a go-fish draw could be anything, so a move is judged on the margin it gives <b>on average</b>, over every card that could have turned up. A lucky draw doesn't make a poor move good, and an unlucky one doesn't spoil the best move.")}${body("After your move you are shown the <b>best three moves</b> there were, and whether yours was one of them.")}${body("A puzzle is <b>correct</b> if you made the best move, and incorrect otherwise.")}${body("You have two scores, kept for all time and for the last 7 days. Your <b>best move score</b> is how often you made the best move. Your <b>top 3 move score</b> is how often your move was one of the best three.")}</section>
     ${rule ? `<section class="panel c-fw"><h2>This puzzle's rule</h2>${ruleHelpCard(rule)}</section>` : ""}
     </div>
   </section>`);
@@ -1839,7 +1839,7 @@ function watchNextSeat() {
 function tableMenuLine() {
   const n = state.best_of;
   const line = state.puzzle?.kind === "move"
-    ? `Puzzle ${state.puzzle.count} · One move, lowest score`
+    ? `Puzzle ${state.puzzle.count} · One move, biggest margin`
     : state.puzzle
     ? `Try ${state.round} · Same deal every try`
     : n === null || n === undefined
@@ -2819,7 +2819,7 @@ function seriesTally(player, everyone = false) {
   if (state.puzzle?.kind === "move") {
     // (a rule puzzle: one move of yours, and the one rule it is about)
     const rule = catalog.find((item) => item.key === state.puzzle.rule);
-    const line = player === 1 ? `${e(state.names[1])} makes no move: its hand just lies face up` : "Find the move that gives the lowest score on average";
+    const line = player === 1 ? `${e(state.names[1])} makes no move, but its score counts` : "Find the move that gives the biggest margin on average";
     return `<div class="series-info"><h3>${kind}</h3><div class="meta"><span class="pill">1 move</span><span class="pill">${state.puzzle.face_up} face up</span><button type="button" class="pill pill-btn" data-rules-player="${player}">${e(rule?.name || rules)}${glyph("chevron.right", 11)}</button></div><div class="tally plain" data-series-tally><div><span>${line}</span></div></div></div>`;
   }
   if (state.puzzle) {

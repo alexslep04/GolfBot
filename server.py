@@ -619,14 +619,19 @@ class Room:
         spec, steps = self.puzzle["spec"], self.puzzle.get("steps") or []
         self.round_recorded = True
         self.status = "finished"
-        last = {"score": self.game.score(0), "rule": spec["rule"], **rule_puzzles.grade(spec, steps)}
-        # where the play first left the best line: what was done, and what was best
+        score, bot = self.game.score(0), self.game.score(1)
+        # (the margin over PuzzleBot is what a move is judged on: its score less yours)
+        last = {"score": score, "bot": bot, "margin": bot - score, "rule": spec["rule"], **rule_puzzles.grade(spec, steps)}
+        # where the play first left the best line (or, with none left, its first move): what
+        # was done, what was best, the best three moves there were, and where yours came
         slip = next((made for made in steps if made["loss"] > rule_puzzles.TOLERANCE), None)
-        first = steps[0] if steps else None
-        last["played"] = (slip or first or {}).get("chosen")
+        told = slip or (steps[0] if steps else None) or {}
+        last["played"] = told.get("chosen")
+        last["played_parts"] = told.get("parts")
         last["better"] = slip["best"] if slip else None
+        last.update({key: told.get(key) for key in ("top", "place", "moves", "value")})
         try:
-            self.puzzle_store.record(self.puzzle["player"], spec["rule"], last["accuracy"], last["best"], last["loss"])
+            self.puzzle_store.record(self.puzzle["player"], spec["rule"], last["best"], last["top3"], last["loss"])
             last["stats"] = self.puzzle_store.stats(self.puzzle["player"])
         except Exception:
             log.exception("Could not record the rule puzzle at table %s", self.id)
@@ -3265,7 +3270,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     @app.get("/api/rule-puzzle")
     async def rule_puzzle_marks(request: Request):
-        """How you have done at rule puzzles: your accuracy over all of them, and over the last seven days."""
+        """How you have done at rule puzzles: how often you made the best move, and one of the
+        best three, over all of them and over the last seven days."""
         session = session_for(request)
         return await asyncio.to_thread(store.rule_puzzles.stats, puzzle_player(session))
 

@@ -1950,48 +1950,102 @@ function renderPuzzle() {
   });
   fitSummary();
 }
+/** A tiny 2×3 hand in its owner's color, with the cards meant filled in. */
+function miniHand(owner, lit) {
+  const color = owner === state.viewer ? "c-p1" : colorFor(owner);
+  return `<span class="mini-hand ${color}" aria-hidden="true">${[0, 1, 2, 3, 4, 5].map((i) => `<i${lit.includes(i) ? ' class="on"' : ""}></i>`).join("")}</span>`;
+}
+const SUIT_OF = { "♠": "S", "♥": "H", "♦": "D", "♣": "C" };
 /**
- * A rule puzzle's result: whether your move was the best there was (correct, or not),
- * what you played (and what was better), and your accuracy: the share of puzzles you got
- * correct, over the last 7 days and over all time.
- * A move is judged on the score it gives on average, so the luck of a draw is no part of it.
+ * A card named in a move's words ("K♥"): its rank, then its suit's symbol as the sticker
+ * that heads the suit on the Your Deck page, small: its cards' colors (the suit's own as
+ * the outline, the card face's light color inside), the rough edge and the shadow.
+ */
+function cardWords(name) {
+  const suit = SUIT_OF[name.slice(-1)];
+  if (!suit) return e(name);
+  // (the Your Deck page's suit stickers, small: the same edge for its size, 3 in 26)
+  return `<span class="pz-card suit-${suit}">${e(name.slice(0, -1))}${icon(SUIT_ICON[suit], 12, { idle: false, sw: 1.4 })}</span>`;
+}
+/**
+ * A move in words. Each card on the table it means is drawn as a little hand with that
+ * card marked (where the words alone would say "top left card"), then what the card is
+ * if it shows, as the discard's is told: "(K♥)". A face-down card is just "card". (The
+ * hand and what follows it stay on one line.)
+ */
+function moveWords(parts) {
+  return parts
+    .map((part) =>
+      // ("face-down" is one word: its hyphen is no place to break the line)
+      typeof part === "string" ? e(part).replace(/-/g, "\u2011") : part.slot == null ? cardWords(part.card) : `<span class="pz-spot">${miniHand(part.owner, [part.slot])}${part.card ? ` (${cardWords(part.card)})` : " card"}</span>`,
+    )
+    .join("");
+}
+/**
+ * A rule puzzle's result: whether your move was the best there was (correct), one of the
+ * best three (not quite) or neither (incorrect),
+ * the best three moves there were with yours marked, and your two scores: how often you
+ * have made the best move, and how often a move among the best three (each over all
+ * time, with the last 7 days under it).
+ * A move is judged on the margin over PuzzleBot it gives on average (its points minus
+ * yours: higher is better), so the luck of a draw is no part of it.
  */
 function renderRulePuzzle(holder, info, last) {
   const percent = (value) => (value == null ? null : Math.round(value));
-  const points = (value) => `${Number(value).toFixed(1).replace(/\.0$/, "")} pts`;
+  const points = (value) => `${puzzleMargin(Number(Number(value).toFixed(1)))} pts`;
   const stats = last.stats || {};
   const rule = (catalog.find((item) => item.key === info.rule) || {}).name || "Puzzle";
   const mood = last.best ? "win" : "lose";
-  const word = last.best ? "Correct!" : "Not Quite";
-  const title = last.best ? "Correct: you found the best move" : "Incorrect: there was a better move";
-  const sub = `You scored ${last.score} pts`;
+  // (one of the best three, but not the best, is not quite it; any other move is wrong)
+  const near = !last.best && !!last.top3;
+  const word = last.best ? "Correct!" : near ? "Not Quite!" : "Incorrect!";
+  const title = last.best ? "Correct: you found the best move" : near ? "Not quite: your move was one of the best three" : "Incorrect: there was a better move";
+  const sub = last.bot == null ? `You scored ${last.score} pts` : `You ${last.score} pts · ${state.names[1] || "PuzzleBot"} ${last.bot} pts`;
   const signature = JSON.stringify([info.count, last, board.summaryHidden]);
   patch("summary", holder, signature, () => {
     if (board.summaryHidden)
       return `<div class="summary mini"><button type="button" class="btn small c-p4" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
     const tile = (color, value, label, note) =>
       `<div class="ready-tile ${color}"><span class="tile-points">${stickerText(value == null ? "–" : String(value), { split: true, idle: false })}${value == null ? "" : stickerText("%", { cls: "pts", idle: false })}</span><span class="who"><span class="name">${label}</span></span>${note ? `<small class="tile-tally">${note}</small>` : ""}</div>`;
-    const count = (group) => (group?.puzzles ? `${group.puzzles} ${group.puzzles === 1 ? "puzzle" : "puzzles"}` : "");
-    // this puzzle is right or it is not (accuracy is the share of puzzles got right)
-    const verdict = `<div class="ready-tile ${last.best ? "c-p4" : "c-p2"} pz-verdict"><span class="tile-points">${tilted(last.best ? "checkmark.circle.fill" : "xmark.circle.fill", 34, { key: "pz-verdict", idle: false })}</span><span class="who"><span class="name">${last.best ? "Correct" : "Incorrect"}</span></span><small class="tile-tally">This puzzle</small></div>`;
+    // (under a score: the same score over the last 7 days)
+    const week = (value) => `7 days: ${value == null ? "–" : `${percent(value)}%`}`;
+    // this puzzle is right, not quite right (a gray dash) or wrong; then the two scores, the share of your puzzles
+    // where you made the best move and the share where your move was among the best three
+    const verdict = `<div class="ready-tile ${last.best ? "c-p4" : "c-p2"} pz-verdict${near ? " near" : ""}"><span class="tile-points">${tilted(last.best ? "checkmark.circle.fill" : near ? "minus.circle.fill" : "xmark.circle.fill", 34, { key: "pz-verdict", idle: false })}</span><span class="who"><span class="name">${last.best ? "Correct" : near ? "Not quite" : "Incorrect"}</span></span><small class="tile-tally">This puzzle</small></div>`;
     const tiles =
       verdict +
-      tile("c-p1", percent(stats.week?.accuracy), "Last 7 days", count(stats.week)) +
-      tile("c-p3", percent(stats.all?.accuracy), "All time", count(stats.all));
+      tile("c-p1", percent(stats.all?.best_score), "Best move", week(stats.week?.best_score)) +
+      tile("c-p3", percent(stats.all?.top3_score), "Top 3 move", week(stats.week?.top3_score));
     const sticker = (attrs, color, symbol, label, size = 30) =>
       `<button type="button" class="close-btn ${color}" ${attrs}>${icon(symbol, size)}<span>${label}</span></button>`;
     const action = `<div class="summary-actions">${sticker("data-leave", "c-fw", "rectangle.portrait.and.arrow.right", "Quit")}<button type="button" class="btn c-p4 summary-main" data-rule-puzzle-next>${tilted("arrowshape.backward.fill", 28, { mirror: true })}<span>${padTag("y")}Next puzzle</span></button>${sticker('data-summary-toggle aria-label="View the board"', "c-fw", "binoculars.fill", "View")}</div>`;
-    // where a game's points graph would be: the move you made beside the best one, each
-    // with the score it gives on average
-    const line = (mark, label, text, value) =>
-      `<div class="pz-move ${mark}"><span class="pz-move-mark">${icon(mark === "good" ? "checkmark.circle.fill" : "xmark.circle.fill", 26, { idle: false })}</span><div class="grow"><small>${label}</small><b>${e(text || "")}</b></div><span class="pz-move-pts">${points(value)}<small>on average</small></span></div>`;
-    const review = `<figure class="eval-chart pz-review c-p4"><figcaption><span class="chart-title">${e(rule)}</span> <small>lower is better</small></figcaption>${
-      last.best ? line("good", "Your move · the best", last.played, last.best_expected) : line("bad", "Your move", last.played, last.expected) + line("good", "Best move", last.better, last.best_expected)
-    }<p class="pz-note">Judged on average score: luck doesn't count.</p></figure>`;
+    // where a game's points graph would be: the best three moves there were, best first,
+    // each with the margin over PuzzleBot it gives on average, and its place (1, 2 or 3) by
+    // it. Yours among them has a sign instead, and a line over it saying so: a tick if it
+    // was the best, a gray dash if it was the second or third (neither right nor wrong);
+    // a move outside the three has a row of its own under them, with a cross and its place
+    // among all the moves there were
+    const PLACES = { 1: "Best move", 2: "2nd best", 3: "3rd best" };
+    const placed = (place) => PLACES[place] || `#${place}`;
+    const SIGN = { good: "checkmark.circle.fill", near: "minus.circle.fill", bad: "xmark.circle.fill" };
+    const mark = (kind, place) =>
+      kind === "other"
+        ? `<span class="pz-move-mark" role="img" aria-label="${placed(place)}"><span class="pz-move-place">${place}</span></span>`
+        : `<span class="pz-move-mark">${icon(SIGN[kind], 26, { idle: false })}</span>`;
+    const line = (kind, label, text, value, place, parts) =>
+      `<div class="pz-move ${kind}">${mark(kind, place)}<div class="grow">${label ? `<small>${label}</small>` : ""}<b${parts ? ` aria-label="${e(text || "")}"` : ""}>${parts ? moveWords(parts) : e(text || "")}</b></div><span class="pz-move-pts">${points(value)}<small>on average</small></span></div>`;
+    const top = last.top || [];
+    const listed = top.some((row) => row.yours);
+    const rows =
+      top.map((row) => line(row.yours ? (row.place === 1 ? "good" : "near") : "other", row.yours ? `${placed(row.place)} · Your move` : "", row.text, row.value, row.place, row.parts)).join("") +
+      (top.length && !listed ? line("bad", `Your move · #${last.place} of ${last.moves}`, last.played, last.value, last.place, last.played_parts) : "");
+    const review = `<figure class="eval-chart pz-review c-p4"><figcaption><span class="chart-title">${e(rule)}</span> <small>margin vs PuzzleBot · higher is better</small></figcaption>${rows}</figure>`;
+    // (how a move is judged: a note over the buttons, in the panel's own green)
+    const judged = `<p class="hint pz-note">Judged on the average margin over PuzzleBot (its points minus yours): luck doesn't count.</p>`;
     const piece = (side) => `<span class="result-ico ${side}">${tilted("puzzlepiece.fill", 26, { key: `result-ico:${side}`, sw: 5, tilt: side === "left" ? -8 : 8, mirror: side === "right" })}</span>`;
     const heading = resultTitle(mood, title, sub, word).replace(/<span class="word" aria-hidden="true">([^]*?)<\/span>(<small|<\/h2>)/, (_, letters, after) => `<span class="word" aria-hidden="true">${piece("left")}${letters}${piece("right")}</span>${after}`);
     const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
-    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle ${info.count} · Your accuracy</p><div class="ready-tiles">${tiles}</div><div class="stack">${action}</div></div></section>`;
+    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle ${info.count} · Your scores</p><div class="ready-tiles">${tiles}</div>${judged}<div class="stack">${action}</div></div></section>`;
   });
   fitSummary();
 }

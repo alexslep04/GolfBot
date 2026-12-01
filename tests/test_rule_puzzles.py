@@ -1,4 +1,4 @@
-"""Rule puzzles: one move, one rule, judged on the score a move gives on average."""
+"""Rule puzzles: one move, one rule, judged on the margin over PuzzleBot a move gives on average."""
 import random
 import time
 import unittest
@@ -35,11 +35,31 @@ class ScoringTests(unittest.TestCase):
                     rng.shuffle(head)
                     deck = head + [card for card in deck if card not in head]
                 hand, opp = deck[:6], deck[6:12]
-                if not rp._quiet(opp, rule or ""):
-                    continue
                 game = rp.new_game(deal(rule or "none", hand, range(6), deck[12], opp))
                 game._update_combos()
-                self.assertEqual(rp.hand_score(hand, rule), game.score(0), (rule, hand))
+                # (each hand's score with what the other does to it: a row of 6s, a red row, a hand all red)
+                self.assertEqual(rp.hand_score(hand, rule, (), rp.attack(opp, rule)), game.score(0), (rule, hand, opp))
+                self.assertEqual(rp.hand_score(opp, rule, (), rp.attack(hand, rule)), game.score(1), (rule, hand, opp))
+                self.assertEqual(rp.margin(hand, opp, rule), game.score(0) - game.score(1), (rule, hand, opp))
+                self.assertEqual(rp._quiet(opp, rule), rp.hand_score(hand, rule) == game.score(0) or rp.attack(opp, rule) == (0, 1))
+
+    def test_what_a_hand_does_to_the_other_is_the_rules_own(self):
+        low = [(2, S), (5, C), (9, S), (4, C), (3, S), (10, C)]
+        # a row of 8s: the other's score times 8 (and a 6 earned on a flip stays when the card goes)
+        self.assertEqual(rp.attack([(8, S), (8, H), (8, C)] + low[3:], "angel_numbers"), (0, 8))
+        self.assertEqual(rp.attack(low, "angel_numbers", (6,)), (0, 6))
+        self.assertEqual(rp.attack([(7, S), (7, H), (7, C)] + low[3:], "angel_numbers"), (0, 1))
+        # a row running up: its last card's points to the other; a red suited row: its middle card's
+        self.assertEqual(rp.attack([(4, S), (5, H), (6, C)] + low[3:], "tricky_straights"), (6, 1))
+        self.assertEqual(rp.attack([(6, S), (5, H), (4, C)] + low[3:], "tricky_straights"), (0, 1))
+        self.assertEqual(rp.attack([(4, H), (9, H), (6, H)] + low[3:], "suited_rows"), (9, 1))
+        self.assertEqual(rp.attack([(4, S), (9, S), (6, S)] + low[3:], "suited_rows"), (0, 1))
+        # a hand all red: the other's score doubled
+        self.assertEqual(rp.attack([(card[0], H) for card in low], "all_in_color"), (0, 2))
+        self.assertEqual(rp.attack(low, "all_in_color"), (0, 1))
+        # (and only under its own rule)
+        self.assertEqual(rp.attack([(8, S), (8, H), (8, C)] + low[3:], "holdem"), (0, 1))
+        self.assertEqual(rp.hand_score(low, None, (), (9, 2)), (sum(rp.BP[card[0]] for card in low) + 9) * 2)
 
     def test_an_angel_number_earned_on_a_flip_stays_when_the_card_goes(self):
         hand = [(7, S), (7, H), (2, C), (13, S), (13, H), (3, D)]
@@ -86,14 +106,36 @@ class SolverTests(unittest.TestCase):
         hand = [(7, S), (7, H), (10, C), (13, S), (3, H), (2, D)]
         solver = rp.solver_for(deal("angel_numbers", hand, range(6), (7, C)))
         root = solver.root()
+        # (a move's worth is your points over PuzzleBot's: its hand only sits there, here)
+        theirs = rp.hand_score(solver.opp, "angel_numbers")
         # the third 7 makes 777: (7+0) + (7+3) + (7-2) = 22, divided by 7 and rounded up
-        self.assertEqual(root[("swap", 2)], 4)
-        self.assertEqual(root[("swap", 0)], rp.hand_score([(7, C)] + hand[1:], "angel_numbers"))
+        self.assertEqual(root[("swap", 2)], 4 - theirs)
+        self.assertEqual(root[("swap", 0)], rp.hand_score([(7, C)] + hand[1:], "angel_numbers") - theirs)
         self.assertEqual(min(root, key=root.get), ("swap", 2))
         # going fish is the average over every unseen card of the best that can be done with it
         draws = [min([rp.hand_score(hand, "angel_numbers")] + [rp.hand_score(hand[:i] + [card] + hand[i + 1:], "angel_numbers")
                                                               for i in range(6)]) for card in solver.unseen]
-        self.assertAlmostEqual(root[("draw",)], sum(draws) / len(draws))
+        self.assertAlmostEqual(root[("draw",)], sum(draws) / len(draws) - theirs)
+
+    def test_a_move_that_costs_puzzlebot_points_is_worth_them(self):
+        # two 8s face up and a third on the discard: 888 leaves your own score higher than
+        # taking the 8 over your 10 would, but PuzzleBot's is then eight times what it was
+        hand = [(8, S), (8, H), (2, C), (13, S), (13, H), (10, D)]
+        opp = [(4, S), (9, C), (3, D), (5, C), (6, H), (1, S)]
+        solver = rp.solver_for(deal("angel_numbers", hand, range(6), (8, C), opp))
+        root = solver.root()
+        theirs = rp.hand_score(opp, "angel_numbers")
+        self.assertEqual(theirs, 28)
+        self.assertEqual(root[("swap", 2)], (8 + 8 + 8 + 10) - 8 * theirs)
+        self.assertEqual(root[("swap", 5)], (8 + 8 - 2 + 8) - theirs)  # (a 2 is worth -2)
+        self.assertEqual(min(root, key=root.get), ("swap", 2))
+        # (the same table with 7s for its own sake is unchanged by PuzzleBot's hand, but for the constant)
+        self.assertEqual(rp.margin([(8, S), (8, H), (8, C)] + hand[3:], opp, "angel_numbers"), root[("swap", 2)])
+        # a 6 turned up to finish 666 is kept when the card is swapped away at once
+        solver = rp.solver_for(deal("angel_numbers", [(6, S), (6, H), (6, C), (13, S), (13, H), (10, D)], [0, 1, 3, 4, 5], (2, C), opp))
+        after = solver.after_flip(2, (6, C))
+        self.assertEqual(after[("swap", 2)], (6 + 6 - 2 + 10) - 6 * theirs)
+        self.assertEqual(after[("end",)], (6 + 6 + 6 + 10) - 6 * theirs)
 
     def test_a_hidden_card_is_any_unseen_card_never_the_one_dealt(self):
         hand = [(13, S), (13, H), (10, C), (4, S), (3, H), (2, D)]
@@ -118,15 +160,142 @@ class SolverTests(unittest.TestCase):
         hand = [(11, S), (4, H), (10, D), (8, C), (6, S), (5, H)]
         solver = rp.solver_for(deal("royal_pairs", hand, range(6), (11, C), opp))
         root = solver.root()
-        # the Jack under the Jack, then your 10 for PuzzleBot's 2: (0) + (4+6) + (-2+5)
-        self.assertEqual(root[("swap", 3)], 13)
+        # the Jack under the Jack, then your 10 for PuzzleBot's 2: (0) + (4+6) + (-2+5) for you,
+        # and for PuzzleBot (10+9) + (9+10) + (3+7) where it had 36
+        self.assertEqual(root[("swap", 3)], 13 - 48)
         self.assertEqual(min(root, key=root.get), ("swap", 3))
         game = rp.new_game(deal("royal_pairs", hand, range(6), (11, C), opp))
         game.swap(3)
         node, options = solver.options(game)
         self.assertEqual(node, "bonus")
-        self.assertEqual(options[rp.action_key("swap", refs=[(1, 0), (0, 2)])], 13)
-        self.assertEqual(rp.action_key("swap", refs=[(1, 0), (1, 2)]), ("pass",))
+        self.assertEqual(options[rp.action_key("swap", refs=[(1, 0), (0, 2)])], 13 - 48)
+        # (your 10 for the discard, your 8, leaves PuzzleBot's hand as it was: worth less)
+        self.assertEqual(options[rp.action_key("swap", refs=[("discard", None), (0, 2)])], (4 + 6 + 8 + 5) - 36)
+        # only the two piles leave both hands alone
+        self.assertEqual(rp.action_key("swap", refs=[("draw", None), ("discard", None)]), ("pass",))
+        self.assertEqual(rp.action_key("swap", refs=[(1, 2), (1, 0)]), ("bonus", ((1, 0), (1, 2))))
+        self.assertEqual(rp.action_key("swap", refs=[("draw", None), (1, 4)]), ("bonus", ((1, 4), ("draw", None))))
+
+    def test_a_swap_among_puzzlebots_own_cards_counts(self):
+        # PuzzleBot has a pair of 9s in a column: with your hand as good as it gets, the swap
+        # is best spent breaking them up (18 points to it), or putting your 10 in its hand
+        opp = [(9, H), (2, S), (3, S), (9, D), (4, S), (7, C)]
+        hand = [(11, S), (1, H), (2, D), (8, C), (1, S), (2, H)]
+        solver = rp.solver_for(deal("royal_pairs", hand, range(6), (11, C), opp))
+        game = rp.new_game(deal("royal_pairs", hand, range(6), (11, C), opp))
+        game.swap(3)
+        node, options = solver.options(game)
+        own = rp.hand_score([(11, S), (1, H), (2, D), (11, C), (1, S), (2, H)])
+        self.assertEqual(own, 0)
+        self.assertEqual(options[("pass",)], own - rp.hand_score(opp))
+        broken = options[rp.action_key("swap", refs=[(1, 0), (1, 1)])]
+        self.assertEqual(broken, own - rp.hand_score([(2, S), (9, H), (3, S), (9, D), (4, S), (7, C)]))
+        self.assertLess(broken, options[("pass",)])
+        self.assertEqual(options[rp.action_key("swap", refs=[(1, 1), ("discard", None)])], own - rp.hand_score([(9, H), (8, C), (3, S), (9, D), (4, S), (7, C)]))
+        self.assertIn(("bonus", ((1, 5), ("draw", None))), options)
+        marked = rp.step(solver, game, "swap", refs=[(1, 0), (1, 1)])
+        # (told with each card named, and in pieces: the cards it means set apart from the words)
+        self.assertEqual(marked["chosen"], "Bonus swap: PuzzleBot's top left card (9♥) with PuzzleBot's top middle card (2♠)")
+        self.assertEqual(marked["parts"], ["Bonus swap: ", "PuzzleBot's ", {"owner": 1, "slot": 0, "card": "9♥"},
+                                           " with ", "PuzzleBot's ", {"owner": 1, "slot": 1, "card": "2♠"}])
+
+    def test_a_move_names_each_card_it_means_unless_it_is_face_down(self):
+        hands = [[(13, H), (2, S), (3, S), (9, D), (4, S), (7, C)], [(5, C)] * 6]
+        tell = lambda *move, **more: rp.describe(move, more.pop("node", "choose"), (7, C), hidden=(1, 4), hands=hands, **more)
+        self.assertEqual(tell("swap", 0), "Swap discard (7♣) with top left card (K♥)")
+        # a turn that turns a face-down card up is told whole: the flip, and what is done after it.
+        # The discard put straight on a face-down card comes to flipping it and then swapping
+        self.assertEqual(tell("swap", 1), "Flip top middle card then swap with discard (7♣)")
+        self.assertEqual(tell("flip", 1, plan="swap"), tell("swap", 1))
+        self.assertEqual(tell("flip", 4, plan="keep"), "Flip bottom middle card and don't swap")
+        self.assertEqual(tell("flip", 4, plan="draw"), "Flip bottom middle card then go fish")
+        self.assertEqual(tell("flip", 4), "Flip bottom middle card, then decide")  # (it depends on the card)
+        # (where a flip would earn something before the swap, the two are not the same move)
+        self.assertEqual(tell("swap", 1, plan="blind"), "Swap discard (7♣) with face-down top middle card")
+        # (a card turned up this move shows: it is named from then on)
+        self.assertEqual(tell("swap", 4, node="revealed", flipped=4), "Flip bottom middle card (4♠) then swap with discard (7♣)")
+        self.assertEqual(tell("end", node="revealed", flipped=4), "Flip bottom middle card (4♠) and don't swap")
+        self.assertEqual(tell("draw", node="revealed", flipped=4), "Flip bottom middle card (4♠) then go fish")
+        # (the same with a draw in hand)
+        self.assertEqual(tell("swap", 0, node="drawn", held=(1, S)), "Swap draw (A♠) with top left card (K♥)")
+        self.assertEqual(tell("swap", 1, node="drawn", held=(1, S)), "Flip top middle card then swap with draw (A♠)")
+        self.assertEqual(tell("flip", 1, node="drawn", held=(1, S), plan="keep"), "Flip top middle card and discard draw (A♠)")
+        self.assertEqual(tell("flip", 1, node="drawn", held=(1, S)), "Flip top middle card, then decide")
+        self.assertEqual(tell("swap", 4, node="drawn_revealed", held=(1, S), flipped=4), "Flip bottom middle card (4♠) then swap with draw (A♠)")
+        self.assertEqual(tell("discard", node="drawn_revealed", held=(1, S), flipped=4), "Flip bottom middle card (4♠) and discard draw (A♠)")
+        self.assertEqual(tell("discard", node="drawn", held=(1, S)), "Discard draw (A♠)")
+        # (a bonus swap: your own cards go unnamed, PuzzleBot's are said to be its; the piles in short)
+        swap = lambda *refs: rp.describe(("bonus", refs), "bonus", (7, C), hands=hands)
+        self.assertEqual(swap((0, 0), (1, 2)), "Bonus swap: top left card (K♥) with PuzzleBot's top right card (5♣)")
+        self.assertEqual(swap((1, 2), ("discard", None)), "Bonus swap: PuzzleBot's top right card (5♣) with discard")
+        self.assertEqual(swap((0, 0), ("draw", None)), "Bonus swap: top left card (K♥) with top of go-fish pile")
+        # (told short: never "your" or "the")
+        for told in (tell("swap", 0), tell("swap", 1), tell("flip", 4), tell("swap", 4, node="revealed", flipped=4),
+                     tell("draw", node="revealed", flipped=4), tell("flip", 4, node="drawn", held=(1, S)), swap((0, 0), ("discard", None))):
+            self.assertNotRegex(told, r"(?i)\b(your|the)\b")
+        self.assertEqual(rp.parts(("swap", 0), "choose", (7, C), hidden=(1, 4), hands=hands),
+                         ["Swap discard (", {"card": "7♣"}, ")", " with ", {"owner": 0, "slot": 0, "card": "K♥"}])
+        self.assertEqual(rp.parts(("discard",), "drawn", (7, C), held=(1, S), hidden=(1, 4), hands=hands),
+                         ["Discard draw (", {"card": "A♠"}, ")"])
+        self.assertEqual(rp.parts(("flip", 4), "choose", (7, C), hidden=(1, 4), hands=hands, plan="swap"),
+                         ["Flip ", {"owner": 0, "slot": 4, "card": None}, " then swap with discard (", {"card": "7♣"}, ")"])
+
+    def test_a_flip_and_a_swap_unseen_that_come_to_the_same_are_told_as_one_move(self):
+        # moves as they are gathered: a flip and the swap of the same face-down card, worth the same, are one
+        options = {("swap", 0): 5.0, ("swap", 1): 3.0, ("flip", 1): 3.0, ("swap", 4): 6.0, ("flip", 4): 4.5, ("draw",): 4.0}
+        self.assertEqual(rp.gather(options, down=(1, 4)),
+                         [((("flip", 1), ("swap", 1)), 3.0), ((("draw",),), 4.0), ((("flip", 4),), 4.5), ((("swap", 0),), 5.0), ((("swap", 4),), 6.0)])
+        # (slot 0 is face up: nothing to merge it with; and with no card face down, nothing is)
+        self.assertEqual(len(rp.gather(options)), 6)
+        # at a table: a 2 on the discard, which nothing a face-down card could be is better than
+        # where the 10 over it is. So a flip there is best followed by the swap whatever it
+        # shows: flipping first and swapping unseen are the one move, told once
+        hand = [(13, S), (13, H), (5, C), (10, S), (3, H), (12, D)]
+        spec = deal("holdem", hand, (0, 1, 2, 4), (2, C))
+        solver, game = rp.solver_for(spec), rp.new_game(spec)
+        node, options = solver.options(game)
+        told = rp.gather(options, solver.hidden)
+        self.assertEqual(told[0][0], (("flip", 3), ("swap", 3)))
+        self.assertEqual(len(told), len(options) - 1)
+        for move in ("flip", "swap"):
+            marked = rp.step(solver, game, move, 3)
+            self.assertEqual((marked["chosen"], marked["place"], marked["moves"], round(marked["loss"], 6)),
+                             ("Flip bottom left card then swap with discard (2♣)", 1, len(options) - 1, 0.0))
+            self.assertEqual([row["yours"] for row in marked["top"]], [True, False, False])
+        # the other face-down card is worth a look first (it may be worth keeping): its flip and
+        # its swap are two moves, the flip the better, and the next two places are theirs
+        self.assertEqual([(row["text"], row["place"]) for row in marked["top"][1:]],
+                         [("Flip bottom right card, then decide", 2), ("Flip bottom right card then swap with discard (2♣)", 3)])
+        self.assertEqual(rp.step(solver, game, "swap", 5)["place"], 3)
+
+    def test_a_move_is_marked_with_the_best_three_and_its_place_among_them(self):
+        hand = [(7, S), (7, H), (10, C), (13, S), (3, H), (2, D)]
+        spec = deal("angel_numbers", hand, range(6), (7, C))
+        solver, game = rp.solver_for(spec), rp.new_game(spec)
+        root = solver.root()
+        ranked = sorted(root, key=root.get)
+        best = rp.step(solver, game, "swap", 2)
+        self.assertEqual((best["place"], best["loss"], best["moves"]), (1, 0.0, len(root)))
+        self.assertEqual(len(best["top"]), rp.TOP)
+        self.assertEqual([row["yours"] for row in best["top"]], [True, False, False])
+        self.assertEqual(best["top"][0]["text"], best["chosen"])
+        # told as margins over PuzzleBot (its score less yours), the best first: higher is better
+        self.assertEqual([row["value"] for row in best["top"]], [round(-root[move], 1) for move in ranked[:3]])
+        self.assertEqual(best["value"], best["top"][0]["value"])
+        self.assertGreaterEqual(best["top"][0]["value"], best["top"][1]["value"])
+        self.assertEqual(best["top"][0]["place"], 1)
+        # the third best is among them; the worst is not, and is told its place
+        third = rp.step(solver, game, *((ranked[2][0], ranked[2][1]) if len(ranked[2]) > 1 else (ranked[2][0],)))
+        self.assertEqual([row["yours"] for row in third["top"]].count(True), 1)
+        self.assertEqual(third["place"], third["top"][[row["yours"] for row in third["top"]].index(True)]["place"])
+        worst = rp.step(solver, game, "swap", ranked[-1][1])
+        self.assertFalse(any(row["yours"] for row in worst["top"]))
+        self.assertGreater(worst["place"], 3)
+        self.assertGreater(worst["loss"], 0)
+        self.assertEqual(worst["best"], best["chosen"])
+        # (moves as good as each other share a place)
+        self.assertEqual(rp.told(0.04), 0.0)
+        self.assertEqual(str(rp.told(0.0)), "0.0")
 
 
 class PuzzleTests(unittest.TestCase):
@@ -144,24 +313,61 @@ class PuzzleTests(unittest.TestCase):
 
     def test_a_puzzle_is_correct_only_with_no_points_given_up_on_average(self):
         spec = {"best_value": 4.0, "worst_value": 24.0}
-        self.assertEqual(rp.grade(spec, [{"loss": 0.0}, {"loss": 0.01}])["accuracy"], 100.0)
+        self.assertTrue(rp.grade(spec, [{"loss": 0.0}, {"loss": 0.01}])["best"])
+        self.assertNotIn("accuracy", rp.grade(spec, [{"loss": 0.0}]))
         self.assertTrue(rp.grade(spec, [{"loss": 0.0}])["best"])
         # (right or not: a move that gave points up is not correct, however few)
         off = rp.grade(spec, [{"loss": 6.0}, {"loss": 4.0}])
-        self.assertEqual((off["accuracy"], off["best"], off["loss"], off["expected"]), (0.0, False, 10.0, 14.0))
-        self.assertEqual(rp.grade(spec, [{"loss": 0.5}])["accuracy"], 0.0)
+        # (told as margins over PuzzleBot: 4 points over it at best, 14 as played)
+        self.assertEqual((off["best"], off["loss"], off["expected"], off["best_expected"]), (False, 10.0, -14.0, -4.0))
+        self.assertFalse(rp.grade(spec, [{"loss": 0.5}])["best"])
 
-    def test_accuracy_is_kept_for_all_time_and_for_the_last_seven_days(self):
+    def test_a_puzzle_is_a_top_three_one_if_the_move_that_left_the_best_line_was_among_the_best_three(self):
+        spec = {"best_value": 4.0, "worst_value": 24.0}
+        top3 = lambda *steps: rp.grade(spec, [{"loss": loss, "place": place} for loss, place in steps])["top3"]
+        self.assertTrue(top3((0.0, 1)))  # (the best move is one of the three)
+        self.assertTrue(top3((2.0, 2)))
+        self.assertTrue(top3((5.0, 3)))
+        self.assertFalse(top3((6.0, 4)))
+        # (a flip that was best, then the second best thing to do with the card it turned up)
+        self.assertTrue(top3((0.0, 1), (3.0, 2)))
+        self.assertFalse(top3((0.0, 1), (3.0, 4)))
+        self.assertFalse(top3((3.0, 5), (0.0, 1)))
+
+    def test_the_best_move_and_top_three_scores_are_kept_for_all_time_and_for_the_last_seven_days(self):
         results = rp.PuzzleResults(MatchHistory(":memory:"))
         now = time.time()
-        self.assertEqual(results.stats("me", now)["all"], {"accuracy": None, "puzzles": 0, "best": 0})
-        results.record("me", "holdem", 0.0, False, 3.0, now - 8 * 24 * 3600)
-        results.record("me", "v10", 100.0, True, 0.0, now - 3600)
-        results.record("me", "v10", 0.0, False, 1.0, now)
-        results.record("you", "v10", 0.0, False, 9.0, now)
+        none = {"puzzles": 0, "best": 0, "best_score": None, "top3": 0, "top3_of": 0, "top3_score": None}
+        self.assertEqual(results.stats("me", now), {"all": none, "week": none})
+        # (player, rule, the best move?, among the best three?, points given up)
+        results.record("me", "holdem", False, True, 3.0, now - 8 * 24 * 3600)
+        results.record("me", "v10", True, True, 0.0, now - 3600)
+        results.record("me", "v10", False, False, 1.0, now)
+        results.record("me", "v10", False, True, 1.0, now)
+        results.record("you", "v10", False, False, 9.0, now)
         stats = results.stats("me", now)
-        self.assertEqual(stats["all"], {"accuracy": 33.3, "puzzles": 3, "best": 1})
-        self.assertEqual(stats["week"], {"accuracy": 50.0, "puzzles": 2, "best": 1})
+        self.assertEqual(stats["all"], {"puzzles": 4, "best": 1, "best_score": 25.0, "top3": 3, "top3_of": 4, "top3_score": 75.0})
+        self.assertEqual(stats["week"], {"puzzles": 3, "best": 1, "best_score": 33.3, "top3": 2, "top3_of": 3, "top3_score": 66.7})
+        # (the best move is always one of the three, whatever it is recorded with)
+        results.record("them", "v10", True, False, 0.0, now)
+        self.assertEqual(results.stats("them", now)["all"]["top3_score"], 100.0)
+
+    def test_puzzles_from_before_the_top_three_score_count_toward_it_only_where_it_is_known(self):
+        history = MatchHistory(":memory:")
+        with history.lock, history.connection as db:
+            db.execute('CREATE TABLE rule_puzzle_results (id INTEGER PRIMARY KEY, player TEXT NOT NULL, at REAL NOT NULL, '
+                       'rule TEXT NOT NULL, accuracy REAL NOT NULL, best INTEGER NOT NULL, loss REAL NOT NULL)')
+            now = time.time()
+            for best in (1, 0, 0):
+                db.execute('INSERT INTO rule_puzzle_results (player, at, rule, accuracy, best, loss) VALUES (?, ?, ?, ?, ?, ?)',
+                           ("me", now, "v10", 100.0 * best, best, 0.0 if best else 2.0))
+        results = rp.PuzzleResults(history)
+        # a best move was among the best three; where the others came is not known
+        self.assertEqual(results.stats("me", now)["all"], {"puzzles": 3, "best": 1, "best_score": 33.3, "top3": 1, "top3_of": 1, "top3_score": 100.0})
+        results.record("me", "v10", False, False, 2.0, now)
+        self.assertEqual(results.stats("me", now)["all"], {"puzzles": 4, "best": 1, "best_score": 25.0, "top3": 1, "top3_of": 2, "top3_score": 50.0})
+        rp.PuzzleResults(history)  # (opened again: nothing to change)
+        self.assertEqual(results.stats("me", now)["all"]["top3_of"], 2)
 
 
 class TableTests(unittest.TestCase):
@@ -198,11 +404,17 @@ class TableTests(unittest.TestCase):
             else:
                 state = self.play(state, {"end": "end_turn"}.get(move[0], move[0]), **({"index": move[1]} if len(move) > 1 else {}))
         last = state["puzzle"]["last"]
-        self.assertEqual((state["status"], last["best"], last["accuracy"], last["loss"]), ("finished", True, 100.0, 0.0))
-        self.assertEqual(last["stats"]["all"], {"accuracy": 100.0, "puzzles": 1, "best": 1})
+        self.assertEqual((state["status"], last["best"], last["top3"], last["loss"]), ("finished", True, True, 0.0))
+        self.assertNotIn("accuracy", last)
+        self.assertEqual(last["stats"]["all"], {"puzzles": 1, "best": 1, "best_score": 100.0, "top3": 1, "top3_of": 1, "top3_score": 100.0})
         self.assertEqual(last["stats"]["week"]["puzzles"], 1)
         self.assertIsNone(last["better"])
         self.assertTrue(last["played"])
+        # the margin over PuzzleBot, and the best three moves with yours first among them
+        self.assertEqual(last["margin"], last["bot"] - last["score"])
+        self.assertEqual((last["place"], last["top"][0]["yours"], last["top"][0]["text"]), (1, True, last["played"]))
+        self.assertLessEqual(len(last["top"]), rp.TOP)
+        self.assertEqual(last["value"], last["top"][0]["value"])
         self.assertIn(best, room.puzzle["spec"]["best"])
         self.assertEqual(self.client.get('/api/rule-puzzle').json()["all"]["puzzles"], 1)
         # the next one, at the same table
@@ -222,10 +434,15 @@ class TableTests(unittest.TestCase):
             state = self.play(state, "swap", refs=[[1, 0], [1, 1]])
         last = state["puzzle"]["last"]
         self.assertFalse(last["best"])
-        self.assertEqual(last["accuracy"], 0.0)
+        self.assertEqual(last["top3"], last["place"] <= 3)
         self.assertGreater(last["loss"], rp.MIN_GAP - 0.01)
         self.assertTrue(last["better"])
         self.assertEqual(last["stats"]["all"]["best"], 0)
+        # (the best move heads the list; yours is in it only if it was among the best three)
+        self.assertEqual(last["top"][0]["text"], last["better"])
+        self.assertGreater(last["place"], 1)
+        self.assertEqual(any(row["yours"] for row in last["top"]), any(row["text"] == last["played"] for row in last["top"]))
+        self.assertLess(last["value"], last["top"][0]["value"])
 
     def test_leaving_a_puzzle_puts_it_away(self):
         state = self.client.post('/api/rule-puzzle').json()

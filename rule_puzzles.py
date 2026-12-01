@@ -1,16 +1,23 @@
-"""Rule puzzles: one move, one rule, and the lowest score you can get from it.
+"""Rule puzzles: one move, one rule, and the biggest margin over PuzzleBot you can get from it.
 
 A rule puzzle is a table dealt for the purpose (see make_deal): your six cards with
 some of them face up (two at least), a discard, and PuzzleBot's hand face up beside
 them. One rule is in play, and the cards are set out so that it matters. You make ONE
 move (any a turn allows: swap with the discard, flip a card first, go fish), PuzzleBot
-makes none, and then every card is turned up and scored. The aim is the lowest score.
+makes none, and then every card is turned up and scored. The aim is the biggest margin:
+PuzzleBot's score less yours. So PuzzleBot's hand counts: a move that costs it points
+(a row of 6s, a red suited row, a card of yours swapped for one of its own) is worth
+as much as one that saves you the same.
 
-Since a move may turn up or draw a card nobody has seen, a move is judged on the score
+Inside this module a move's worth is YOUR POINTS OVER PUZZLEBOT'S (your score less
+its own), so lower is better, as a score is; players are told it the other way round,
+as the margin (see step and grade).
+
+Since a move may turn up or draw a card nobody has seen, a move is judged on the margin
 it gives ON AVERAGE, over every card that could have come (see Solver): a lucky draw
 does not make a poor move a good one, nor an unlucky one spoil the best. A puzzle is
-got right (correct) by making the best play, every decision of the turn; a player's
-accuracy is the share of their puzzles they got right.
+got right (correct) by making the best play, every decision of the turn. A player has
+two scores: how often they made the best move, and how often a move among the best three.
 
 Each puzzle made is checked (see generate): it has one best first move, clear of the
 next, and its rule is what makes that move the best (or worth what it is).
@@ -33,6 +40,7 @@ SUIT_SIGNS = {"S": "♠", "H": "♥", "D": "♦", "C": "♣"}
 SAMPLES = 320  # the hidden cards a move is averaged over, when they cannot all be counted
 SPARES = 3
 TOLERANCE = 0.02  # moves this close (in points on average) are as good as each other
+TOP = 3  # the best moves a result lists
 MIN_GAP = 0.4  # how far the best first move must stand clear of the next
 MIN_RULE = 1.0  # how much the rule must be worth to the best move, in points on average
 WEEK = 7 * 24 * 3600
@@ -69,10 +77,44 @@ def _poker(cards):
     return {1, 10, 11, 12, 13} <= have or any(all(rank in have for rank in range(low, low + 5)) for low in range(1, 10))
 
 
-def hand_score(cards, rule=None, earned=()):
+def attack(cards, rule=None, earned=()):
+    """What a hand does to the other's score with one rule in play: (points added to it,
+    what it is then multiplied by). `earned` as for hand_score."""
+    added, times = 0, 1
+    if rule == "tricky_straights":
+        for row in ROWS:
+            if _direction([cards[i][0] for i in row]) == 1:
+                added += BP[cards[row[2]][0]]
+    elif rule == "suited_rows":
+        for a, b, c in ROWS:
+            suit = cards[a][1]
+            if suit in "HD" and cards[b][1] == suit and cards[c][1] == suit:
+                added += BP[cards[b][0]]
+    elif rule == "all_in_color":
+        if all(card[1] in "HD" for card in cards):
+            times = 2
+    elif rule == "angel_numbers":
+        for rank in (6, 8):
+            if rank in earned or any(all(cards[i][0] == rank for i in row) for row in ROWS):
+                times *= rank
+    return added, times
+
+
+ATTACKS = ("tricky_straights", "suited_rows", "all_in_color", "angel_numbers")  # the rules attack answers to
+NO_HIT = (0, 1)
+
+
+def margin(own, opp, rule=None, earned=()):
+    """Your points over PuzzleBot's once every card is counted (lower is better): each
+    hand's score with what the other does to it."""
+    return (hand_score(own, rule, earned, attack(opp, rule) if rule in ATTACKS else NO_HIT)
+            - hand_score(opp, rule, (), attack(own, rule, earned) if rule in ATTACKS else NO_HIT))
+
+
+def hand_score(cards, rule=None, earned=(), hit=NO_HIT):
     """A hand's final score with one rule in play (or none), every card counted: what
-    GolfGame.score gives a hand that no other hand's cards bear on. `earned` is the
-    Angel numbers it earned along the way (they stay, should the row break)."""
+    GolfGame.score gives it. `earned` is the Angel numbers it earned along the way (they
+    stay, should the row break); `hit` is what the other hand does to it (see attack)."""
     total = 0
     if rule == "ripped_five":
         canceled = {i for column in (0, 1, 2) if cards[column][0] == cards[column + 3][0] for i in (column, column + 3)}
@@ -118,37 +160,80 @@ def hand_score(cards, rule=None, earned=()):
         for rank in (7, 9):
             if rank in earned or any(all(cards[i][0] == rank for i in row) for row in ROWS):
                 divisor *= rank
+    total = (total + hit[0]) * hit[1]
     return (total + divisor - 1) // divisor
 
 
-def describe(action, node, discard=None, held=None, hidden=()):
-    """A move in words, as the result tells it ("Swap the discard (7♣) with your top left card")."""
+def spot(owner, index, card=None):
+    """A card on the table, as a move's words name it: whose hand, where in it, and what it is if it shows."""
+    return {"owner": owner, "slot": index, "card": card_name(card) if card else None}
+
+
+def parts(action, node, discard=None, held=None, hidden=(), hands=None, flipped=None, plan=None):
+    """A move in pieces: words, the cards it names ({"card": "7♣"}, for a result to draw
+    each with its suit's symbol) and, as spot() gives them, the cards on the table it means
+    (drawn as a little hand with that card marked). `hands` is each hand's cards as they
+    lie (a face-down card is not named), `flipped` the slot turned up this move.
+
+    A turn that turns a face-down card up is told whole, the flip and what is done after
+    it ("Flip ... then swap with discard", "Flip ... and don't swap"). So is a card put
+    straight on a face-down one, which comes to flipping it and then swapping. `plan` is
+    what a flip is best followed by, whatever card it shows ("swap", "keep" or "draw"; None
+    if that depends on the card: "Flip ..., then decide"); for a card put on a face-down one,
+    "blind" says the two are not the same here (a flip would earn something first)."""
+    def at(owner, index):
+        down = owner == 0 and index in hidden and index != flipped
+        return spot(owner, index, None if down or not hands else hands[owner][index])
+    named = lambda words, card: [f"{words} (", {"card": card_name(card)}, ")"]
+    # (told short: no "your" or "the"; the little hand's color says whose a card is)
     kind = action[0]
     if kind == "bonus":
-        names = []
-        for owner, index in action[1]:
-            names.append("the discard" if owner == "discard" else "the top of the go-fish pile" if owner == "draw"
-                         else f"{'your' if owner == 0 else 'PuzzleBot’s'} {POSITIONS[index]} card")
-        return f"Bonus swap: {names[0]} with {names[1]}" if names[0] != names[1] else "Bonus swap: nothing that changes your hand"
+        told = ["Bonus swap: "]
+        for n, (owner, index) in enumerate(action[1]):
+            told += [" with "] if n else []
+            told += (["discard"] if owner == "discard" else ["top of go-fish pile"] if owner == "draw"
+                     else [at(owner, index)] if owner == 0 else ["PuzzleBot's ", at(owner, index)])
+        return told
     if kind == "pass":
-        return "Bonus swap: nothing that changes your hand"
-    if node == "choose":
-        if kind == "swap":
-            return f"Swap the discard ({card_name(discard)}) with your {'face-down ' if action[1] in hidden else ''}{POSITIONS[action[1]]} card"
-        return f"Flip your {POSITIONS[action[1]]} card first" if kind == "flip" else "Go fish"
+        return ["Bonus swap: nothing that changes either hand"]
+    if node in ("choose", "drawn"):
+        pile, card = ("discard", discard) if node == "choose" else ("draw", held)
+        if kind in ("swap", "flip"):
+            index = action[1]
+            down = index in hidden and index != flipped
+            flip = ["Flip ", at(0, index)]
+            if kind == "swap" and not down:
+                return [*named(f"Swap {pile}", card), " with ", at(0, index)]
+            if kind == "swap" and plan == "blind":
+                return [*named(f"Swap {pile}", card), " with face-down ", at(0, index)]
+            if kind == "swap" or plan == "swap":
+                return [*flip, *named(f" then swap with {pile}", card)]
+            if plan == "keep":
+                return [*flip, " and don't swap"] if node == "choose" else [*flip, *named(" and discard draw", held)]
+            return [*flip, " then go fish"] if plan == "draw" else [*flip, ", then decide"]
+        return ["Go fish"] if kind == "draw" else named("Discard draw", held)
+    # a card was turned up this move: what is done once it shows
+    flip = ["Flip ", at(0, flipped)] if flipped is not None else ["Flip a card"]
     if node == "revealed":
-        return (f"Swap the card you flipped with the discard ({card_name(discard)})" if kind == "swap"
-                else "Keep the card you flipped" if kind == "end" else "Go fish after flipping")
-    if node == "drawn":
-        if kind == "swap":
-            return f"Swap your draw ({card_name(held)}) with your {'face-down ' if action[1] in hidden else ''}{POSITIONS[action[1]]} card"
-        return f"Flip your {POSITIONS[action[1]]} card before deciding" if kind == "flip" else f"Discard your draw ({card_name(held)})"
-    return (f"Swap the card you flipped with your draw ({card_name(held)})" if kind == "swap"
-            else f"Discard your draw ({card_name(held)}) and keep the card you flipped")
+        return ([*flip, *named(" then swap with discard", discard)] if kind == "swap"
+                else [*flip, " and don't swap"] if kind == "end" else [*flip, " then go fish"])
+    return [*flip, *named(" then swap with draw", held)] if kind == "swap" else [*flip, *named(" and discard draw", held)]
+
+
+def plain(pieces):
+    """A move's pieces in words alone ("Swap discard (7♣) with top left card (K♥)")."""
+    return "".join(piece if isinstance(piece, str) else piece["card"] if "slot" not in piece
+                   else f"{POSITIONS[piece['slot']]} card" + (f" ({piece['card']})" if piece["card"] else "")
+                   for piece in pieces)
+
+
+def describe(action, node, discard=None, held=None, hidden=(), hands=None, flipped=None, plan=None):
+    """A move in words, as the result tells it ("Swap discard (7♣) with top left card (K♥)")."""
+    return plain(parts(action, node, discard, held, hidden, hands, flipped, plan))
 
 
 class Solver:
-    """What each move is worth, in points on average, from what the table shows.
+    """What each move is worth, in your points over PuzzleBot's on average, from what the table shows.
 
     The cards nobody has seen (your face-down cards and the go-fish pile) are equally
     likely to be any of the unseen ones. A move that turns one up is worth the average,
@@ -158,6 +243,10 @@ class Solver:
 
     def __init__(self, hand, up, opp, discard, rule, seed=0, samples=SAMPLES, memo=None):
         self.rule, self.discard, self.samples = rule, discard, samples
+        # PuzzleBot's hand: what it does to your score, and its own score while yours leaves it alone
+        self.opp = tuple(opp)
+        self.opp_hit = attack(self.opp, rule) if rule in ATTACKS else NO_HIT
+        self.opp_score = hand_score(self.opp, rule)
         self.hidden = [i for i in range(6) if i not in up]
         # (only what is face up is read: the hidden cards are not the solver's to know)
         self.base = [hand[i] if i in up else None for i in range(6)]
@@ -167,9 +256,18 @@ class Solver:
         self.worlds = [rng.sample(self.unseen, len(self.hidden) + SPARES) for _ in range(samples)]
         self.memo = dict(memo or {})
 
+    def worth(self, cards, earned=()):
+        """Your points over PuzzleBot's with your hand as `cards`."""
+        rule = self.rule
+        own = hand_score(cards, rule, earned, self.opp_hit)
+        if rule not in ATTACKS:
+            return own - self.opp_score
+        hit = attack(cards, rule, earned)
+        return own - (self.opp_score if hit == NO_HIT else hand_score(self.opp, rule, (), hit))
+
     def ev(self, assign=(), earned=(), exclude=None):
-        """The average final score with the cards in `assign` ((slot, card), ...) in place,
-        every other face-up card where it is, and the rest unseen (but for `exclude`)."""
+        """Your points over PuzzleBot's on average with the cards in `assign` ((slot, card), ...)
+        in place, every other face-up card where it is, and the rest unseen (but for `exclude`)."""
         key = (assign, earned, exclude)
         if key in self.memo:
             return self.memo[key]
@@ -179,14 +277,14 @@ class Solver:
             cards[slot] = card
             taken.add(card)
         free = [i for i in self.hidden if cards[i] is None]
-        rule, total = self.rule, 0
+        worth, total = self.worth, 0
         pool = [card for card in self.unseen if card not in taken]
         ways = perm(len(pool), len(free))
         if ways <= self.samples:
             for fill in permutations(pool, len(free)):
                 for i, card in zip(free, fill):
                     cards[i] = card
-                total += hand_score(cards, rule, earned)
+                total += worth(cards, earned)
             value = total / ways
         else:
             first_spare = len(self.hidden)
@@ -201,7 +299,7 @@ class Solver:
                         card = world[spare]
                         spare += 1
                     cards[i] = card
-                total += hand_score(cards, rule, earned)
+                total += worth(cards, earned)
             value = total / len(self.worlds)
         self.memo[key] = value
         return value
@@ -210,8 +308,9 @@ class Solver:
         return self.ev(((slot, card),), earned)
 
     def flip_earned(self, slot, card):
-        """The Angel number a flipped card earns by completing its row (kept if the card is then swapped away)."""
-        if self.rule != "angel_numbers" or card[0] not in (7, 9):
+        """The Angel number a flipped card earns by completing its row (kept if the card is then swapped away):
+        a 7 or 9 for your own score, a 6 or 8 against PuzzleBot's."""
+        if self.rule != "angel_numbers" or card[0] not in (6, 7, 8, 9):
             return ()
         row = ROWS[slot // 3]
         return (card[0],) if all(i == slot or (self.base[i] and self.base[i][0] == card[0]) for i in row) else ()
@@ -257,7 +356,8 @@ class Solver:
 class RoyalSolver:
     """The Jack-Jack and Queen-Queen puzzles: every card of yours is face up, so only the
     go-fish pile is unseen. A pair made in a column earns a swap of any two table cards
-    (and a pair that swap makes, another); each is worth the best hand it can lead to."""
+    (and a pair that swap makes, another); each is worth the best table it can lead to:
+    your hand's points over PuzzleBot's, since a swap may give it a card of yours."""
 
     def __init__(self, hand, up, opp, discard, rule="royal_pairs", seed=0, samples=SAMPLES, memo=None):
         self.rule, self.discard, self.hidden = rule, discard, []
@@ -277,13 +377,18 @@ class RoyalSolver:
         return count, used
 
     def swaps(self, own, opp, top, pool):
-        """Every bonus swap that changes your hand, as (the two table cards, the outcomes it may have):
-        an outcome is (chance, your hand, PuzzleBot's, the discard, the unseen cards)."""
+        """Every bonus swap that changes a hand, yours or PuzzleBot's, as (the two table cards,
+        the outcomes it may have): an outcome is (chance, your hand, PuzzleBot's, the discard,
+        the unseen cards)."""
         found = []
         for a, b in combinations(range(6), 2):
             hand = list(own)
             hand[a], hand[b] = hand[b], hand[a]
             found.append((((0, a), (0, b)), [(1, tuple(hand), opp, top, pool)]))
+            # (two of PuzzleBot's own: a pair of its broken up, say)
+            other = list(opp)
+            other[a], other[b] = other[b], other[a]
+            found.append((((1, a), (1, b)), [(1, own, tuple(other), top, pool)]))
         for a in range(6):
             for b in range(6):
                 hand, other = list(own), list(opp)
@@ -299,6 +404,17 @@ class RoyalSolver:
                     hand[a] = card
                     outcomes.append((1 / len(pool), tuple(hand), opp, top, tuple(other for other in pool if other != card)))
                 found.append((((0, a), ("draw", None)), outcomes))
+            # (a card of PuzzleBot's for the discard, or for whatever the go-fish pile gives it)
+            other = list(opp)
+            other[a] = top
+            found.append((((1, a), ("discard", None)), [(1, own, tuple(other), opp[a], pool)]))
+            if pool:
+                outcomes = []
+                for card in pool:
+                    other = list(opp)
+                    other[a] = card
+                    outcomes.append((1 / len(pool), own, tuple(other), top, tuple(left for left in pool if left != card)))
+                found.append((((1, a), ("draw", None)), outcomes))
         return found
 
     def value(self, own, opp, top, pool, used, remaining, pick=min, depth=0):
@@ -306,13 +422,13 @@ class RoyalSolver:
         earned, used = self.new_pairs(own, used)
         remaining += earned
         if remaining <= 0 or depth >= 3:
-            return hand_score(own)
+            return hand_score(own) - hand_score(opp)
         return pick(self.bonus_options(own, opp, top, pool, used, remaining, pick, depth).values())
 
     def bonus_options(self, own, opp, top, pool, used, remaining, pick=min, depth=0):
         key = (own, opp, top, pool, frozenset(used), remaining, pick is min)
         if key not in self.memo:
-            # (a swap that leaves your hand as it is, PuzzleBot's cards among themselves, say)
+            # (a swap that leaves both hands as they are: the discard with the go-fish pile)
             options = {("pass",): self.value(own, opp, top, pool, used, remaining - 1, pick, depth + 1)}
             for refs, outcomes in self.swaps(own, opp, top, pool):
                 options[("bonus", refs)] = sum(chance * self.value(hand, other, discard, left, used, remaining - 1, pick, depth + 1)
@@ -367,7 +483,13 @@ def solver_for(spec, memo=None):
 
 def step(solver, game, action, index=None, refs=None):
     """A move about to be made at a puzzle's table, marked: what it is worth against the
-    best there is at that point ({"loss", "chosen", "best", ...}), or None if it is not one to mark."""
+    best there is at that point, or None if it is not one to mark. As players are told it:
+    "value" and "best_value" are margins over PuzzleBot on average (its score less yours:
+    higher is better), "top" the best three moves there were, best first (each
+    {"text", "parts", "value", "yours"}), and "place" where the move made came among all
+    "moves" (1 for the best; moves as good as each other share a place). A move's "parts"
+    are its words with the cards it means set apart (see parts). Moves that come to the
+    same thing, a face-down card flipped and then swapped or swapped unseen, are one (see gather)."""
     node, options = solver.options(game)
     key = action_key(action, index, refs)
     if key not in options:
@@ -375,21 +497,73 @@ def step(solver, game, action, index=None, refs=None):
             return None
         key = ("pass",)
     low = min(options.values())
-    best = min(options, key=options.get)
     held = (game.held_card.rank, game.held_card.suit) if game.held_card else None
     top = game.discard_pile[-1]
-    words = lambda move: describe(move, node, (top.rank, top.suit), held, solver.hidden)
-    return {"node": node, "loss": max(0.0, options[key] - low), "chosen": words(key), "best": words(best),
-            "value": round(options[key], 1), "best_value": round(low, 1)}
+    hands = [[(slot.card.rank, slot.card.suit) for slot in hand] for hand in game.players[:2]]
+    down = [slot for slot in solver.hidden if slot != game.flipped] if node in ("choose", "drawn") else []
+    plans = {move: flip_plan(solver, move, options, held) for move in options if move[0] in ("swap", "flip") and move[1] in down}
+    moves = gather(options, down)
+    mine = next(n for n, (keys, _) in enumerate(moves) if key in keys)
+    pieces = lambda n: parts(moves[n][0][0], node, (top.rank, top.suit), held, solver.hidden, hands, game.flipped, plans.get(moves[n][0][0]))
+    place = lambda n: 1 + sum(value < moves[n][1] - TOLERANCE for _, value in moves)
+    return {"node": node, "loss": max(0.0, options[key] - low), "chosen": plain(pieces(mine)), "best": plain(pieces(0)),
+            "value": told(options[key]), "best_value": told(low), "place": place(mine), "moves": len(moves),
+            "parts": pieces(mine),
+            "top": [{"text": plain(pieces(n)), "parts": pieces(n), "value": told(moves[n][1]), "place": place(n),
+                     "yours": n == mine} for n in range(min(TOP, len(moves)))]}
+
+
+def gather(options, down=()):
+    """A node's moves as they are told, best first: [((move, ...), value), ...]. A flip of a
+    face-down card and the pile's card put straight on it are told as one move where they
+    come to the same (the flip is best followed by the swap, whatever it shows)."""
+    taken, found = set(), []
+    for move in sorted(options, key=options.get):  # (the first of equals stays first)
+        if move in taken:
+            continue
+        twin = ({"flip": "swap", "swap": "flip"}[move[0]], move[1]) if move[0] in ("flip", "swap") and move[1] in down else None
+        same = twin in options and abs(options[twin] - options[move]) <= TOLERANCE
+        # (told as the flip: it is the one whose words say all of the move)
+        keys = (move, twin) if same and move[0] == "flip" else (twin, move) if same else (move,)
+        taken.update(keys)
+        found.append((keys, options[move]))
+    return found
+
+
+def flip_plan(solver, move, options, held=None):
+    """How a move on a face-down card is told (see parts). For a flip: what is best done once
+    the card shows, if that is the same whatever it is ("swap", "keep" or "draw"), else None.
+    For the pile's card put straight on it: "blind" if that is not worth what flipping and
+    then swapping is (a flipped card may earn something before it goes), else None."""
+    kind, slot = move
+    cards = [card for card in solver.unseen if card != held]
+    after = [solver.after_flip(slot, card, min, held) for card in cards]
+    if kind == "swap":
+        flipped = sum(found[("swap", slot)] for found in after) / len(after)
+        return "blind" if abs(flipped - options[move]) > TOLERANCE else None
+    always = {"swap", "end", "discard", "draw"}
+    for found in after:
+        low = min(found.values())
+        always &= {key[0] for key, value in found.items() if value <= low + TOLERANCE}
+    return next((name for kind, name in (("swap", "swap"), ("end", "keep"), ("discard", "keep"), ("draw", "draw")) if kind in always), None)
+
+
+def told(worth):
+    """A move's worth as players are told it: the margin over PuzzleBot (its score less yours), to a tenth."""
+    return round(-worth, 1) + 0.0  # (never "-0.0")
+
+
+REF_ORDER = {0: 0, 1: 1, "discard": 2, "draw": 3}
 
 
 def action_key(action, index=None, refs=None):
     """A table move ("swap", "flip", "draw", "discard", "end_turn") as the solver names it."""
     if refs is not None:
-        own = sorted((tuple(ref) for ref in refs), key=lambda ref: (ref[0] != 0, str(ref[0]), ref[1] or 0))
-        if own[0][0] != 0:
-            return ("pass",)
-        return ("bonus", (own[0], own[1]))
+        # (a hand's card first, yours before PuzzleBot's: as RoyalSolver.swaps names them)
+        first, second = sorted((tuple(ref) for ref in refs), key=lambda ref: (REF_ORDER[ref[0]], ref[1] or 0))
+        if first[0] not in (0, 1):
+            return ("pass",)  # (the two piles: neither hand changes)
+        return ("bonus", (first, second))
     if action in ("swap", "flip"):
         return (action, index)
     return {"draw": ("draw",), "discard": ("discard",), "end_turn": ("end",)}[action]
@@ -409,20 +583,23 @@ def _take(deck, rng, want=lambda card: True):
 def _plant(rule, rng, deck):
     """The cards that set the rule up: ({slot: card} face up in your hand, the discard or None).
     The discard is the card the rule wants most of the time; now and then it is not,
-    and the pile (or leaving well alone) is the question."""
+    and the pile (or leaving well alone) is the question. Where a rule has a side that
+    costs PuzzleBot points (a row of 6s or 8s, a row running up, a red suited row, a hand
+    all red), that side is set up some of the time, in place of the one that saves yours."""
     hand, discard, key = {}, None, rng.random() < 0.65
+    against = rng.random() < 0.4
     if rule in ("angel_numbers", "tricky_straights", "suited_rows"):
         row = rng.choice(ROWS)
         there = rng.sample(row, 2)
         if rule == "angel_numbers":
-            rank = rng.choice((7, 9))
+            rank = rng.choice((6, 8) if against else (7, 9))
             wanted = {slot: (lambda card, rank=rank: card[0] == rank) for slot in row}
         elif rule == "tricky_straights":
-            high = rng.randint(3, 14)  # (a row running down from it: an Ace may be high)
-            ranks = [1 if rank == 14 else rank for rank in (high, high - 1, high - 2)]
+            high = rng.randint(3, 14)  # (a row running down from it, or up to it: an Ace may be high)
+            ranks = [1 if rank == 14 else rank for rank in (high, high - 1, high - 2)][::-1 if against else 1]
             wanted = {slot: (lambda card, rank=rank: card[0] == rank) for slot, rank in zip(row, ranks)}
         else:
-            suit = rng.choice("SC")
+            suit = rng.choice("HD" if against else "SC")
             wanted = {slot: (lambda card, suit=suit: card[1] == suit) for slot in row}
         for slot in there:
             hand[slot] = _take(deck, rng, wanted[slot])
@@ -485,8 +662,8 @@ def _plant(rule, rng, deck):
         slots = rng.sample(range(6), rng.choice((4, 5, 5, 6)))
         odd = rng.choice(slots)
         for slot in slots:
-            hand[slot] = _take(deck, rng, lambda card, slot=slot: red(card) == (slot == odd))
-        discard = _take(deck, rng, lambda card: not red(card)) if key else None
+            hand[slot] = _take(deck, rng, lambda card, slot=slot: red(card) == ((slot == odd) != against))
+        discard = _take(deck, rng, lambda card: red(card) == against) if key else None
     elif rule == "royal_pairs":
         rank, slot = rng.choice((11, 12)), rng.randrange(6)
         hand[slot] = _take(deck, rng, lambda card: card[0] == rank)
@@ -495,14 +672,9 @@ def _plant(rule, rng, deck):
 
 
 def _quiet(opp, rule):
-    """Whether PuzzleBot's hand leaves your score alone under the rule (it only sits there)."""
-    if rule == "angel_numbers" and any(all(opp[i][0] == rank for i in row) for row in ROWS for rank in (6, 8)):
-        return False
-    if rule == "tricky_straights" and any(_direction([opp[i][0] for i in row]) == 1 for row in ROWS):
-        return False
-    if rule == "suited_rows" and any(len({opp[i][1] for i in row}) == 1 and red(opp[row[0]]) for row in ROWS):
-        return False
-    return not (rule == "all_in_color" and all(red(card) for card in opp))
+    """Whether PuzzleBot's hand leaves your score alone under the rule (it only sits there:
+    what your move does to ITS score is the puzzle's to ask, not the other way round)."""
+    return attack(opp, rule) == NO_HIT
 
 
 def make_deal(rule, rng):
@@ -580,12 +752,16 @@ def public(spec):
 
 
 def grade(spec, steps):
-    """A finished puzzle's marks from the moves made (each {"loss": points given up on average, ...}):
-    the loss in all, and whether it was the best play (correct: an accuracy of 100, or of 0)."""
+    """A finished puzzle's marks from the moves made (each {"loss": points given up on average,
+    "place": where it came among the moves there were, ...}): the loss in all, whether it was
+    the best play (correct), whether it was among the best three (where the play first left
+    the best line, the move made there was one of the three best), and the margin over
+    PuzzleBot the play gave on average beside the best there was (see told)."""
     loss = sum(made["loss"] for made in steps)
     best = loss <= TOLERANCE
-    return {"loss": round(loss, 2), "best": best, "accuracy": 100.0 if best else 0.0,
-            "expected": round(spec["best_value"] + loss, 1), "best_expected": round(spec["best_value"], 1)}
+    slip = next((made for made in steps if made["loss"] > TOLERANCE), None)
+    return {"loss": round(loss, 2), "best": best, "top3": best or slip is None or slip.get("place", TOP + 1) <= TOP,
+            "expected": told(spec["best_value"] + loss), "best_expected": told(spec["best_value"])}
 
 
 class PuzzleResults:
@@ -597,22 +773,34 @@ class PuzzleResults:
             self.db.execute('CREATE TABLE IF NOT EXISTS rule_puzzle_results (id INTEGER PRIMARY KEY, player TEXT NOT NULL, '
                             'at REAL NOT NULL, rule TEXT NOT NULL, accuracy REAL NOT NULL, best INTEGER NOT NULL, loss REAL NOT NULL)')
             self.db.execute('CREATE INDEX IF NOT EXISTS rule_puzzle_results_player ON rule_puzzle_results (player, at)')
+            # whether the move was among the best three: kept since the scores were (a puzzle
+            # from before is known to be one only if it was the best move, and is otherwise
+            # left out of that score)
+            if 'top3' not in {row[1] for row in self.db.execute('PRAGMA table_info(rule_puzzle_results)')}:
+                self.db.execute('ALTER TABLE rule_puzzle_results ADD COLUMN top3 INTEGER')
+                self.db.execute('UPDATE rule_puzzle_results SET top3=1 WHERE best=1')
 
-    def record(self, player, rule, accuracy, best, loss, now=None):
+    def record(self, player, rule, best, top3, loss, now=None):
         with self.lock, self.db:
-            self.db.execute('INSERT INTO rule_puzzle_results (player, at, rule, accuracy, best, loss) VALUES (?, ?, ?, ?, ?, ?)',
-                            (player, time.time() if now is None else now, rule, accuracy, int(bool(best)), loss))
+            # ("accuracy", from when a puzzle had one: 100 for the best move, or 0)
+            self.db.execute('INSERT INTO rule_puzzle_results (player, at, rule, accuracy, best, top3, loss) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                            (player, time.time() if now is None else now, rule, 100.0 if best else 0.0,
+                             int(bool(best)), int(bool(best or top3)), loss))
 
     def stats(self, player, now=None):
-        """A player's accuracy over every puzzle and over the last seven days (None for none played):
-        {"all": {...}, "week": {...}}, each {"accuracy", "puzzles", "best"}."""
+        """A player's scores over every puzzle and over the last seven days: {"all": {...},
+        "week": {...}}, each {"puzzles", "best", "best_score", "top3", "top3_of", "top3_score"}.
+        The best move score is the share of puzzles where the best move was made, the top 3
+        score the share where the move was among the best three (of the "top3_of" puzzles
+        that is known for); each is a percentage, None with no puzzles to go on."""
         now = time.time() if now is None else now
+        share = lambda count, of: round(100 * count / of, 1) if of else None
         found = {}
         with self.lock:
             for name, since in (("all", 0), ("week", now - WEEK)):
-                puzzles, best = self.db.execute(
-                    'SELECT COUNT(*), COALESCE(SUM(best), 0) FROM rule_puzzle_results WHERE player=? AND at>=?',
-                    (player, since)).fetchone()
-                # (accuracy: the share of puzzles got right)
-                found[name] = {"accuracy": round(100 * best / puzzles, 1) if puzzles else None, "puzzles": puzzles, "best": best}
+                puzzles, best, top3, known = self.db.execute(
+                    'SELECT COUNT(*), COALESCE(SUM(best), 0), COALESCE(SUM(top3), 0), COUNT(top3) '
+                    'FROM rule_puzzle_results WHERE player=? AND at>=?', (player, since)).fetchone()
+                found[name] = {"puzzles": puzzles, "best": best, "best_score": share(best, puzzles),
+                               "top3": top3, "top3_of": known, "top3_score": share(top3, known)}
         return found

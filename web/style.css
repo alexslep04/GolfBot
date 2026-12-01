@@ -9388,8 +9388,9 @@ button.deck-card:not(.selected):active {
   margin-top: 0.2rem;
 }
 
-/* a rule puzzle's result: the move you made beside the best one, each with the score it
-   gives on average, in the white card a game's points graph comes in */
+/* a rule puzzle's result: the best three moves there were, each with the margin over
+   PuzzleBot it gives on average, and yours marked among them (or on a line of its own
+   under them), in the white card a game's points graph comes in */
 .pz-review {
   padding-bottom: 0.8rem;
 }
@@ -9397,7 +9398,7 @@ button.deck-card:not(.selected):active {
   display: flex;
   align-items: center;
   gap: 0.9rem;
-  padding: 0.6rem 0.2rem;
+  padding: 0.5rem 0.2rem;
   text-align: left;
 }
 .pz-move + .pz-move {
@@ -9412,6 +9413,17 @@ button.deck-card:not(.selected):active {
 .pz-move.good .pz-move-mark {
   --fill: var(--bg-stroke, #6fd13f);
 }
+/* (your move, second or third best: neither right nor wrong, so a gray dash) */
+.pz-move.near .pz-move-mark {
+  --fill: var(--gray);
+}
+/* (a move that was not yours: its place where the tick or cross would be, as wide) */
+.pz-move-place {
+  width: 2.6rem;
+  text-align: center;
+  font: 700 2rem/1 var(--round);
+  color: var(--gray);
+}
 .pz-move .grow {
   min-width: 0;
 }
@@ -9422,7 +9434,8 @@ button.deck-card:not(.selected):active {
 }
 .pz-move b {
   display: block;
-  font: 700 1.5rem/1.2 var(--text);
+  font: 700 1.5rem/1.3 var(--text);
+  --edge: 0.12rem; /* the outline of the little hand, and of a suit beside it */
 }
 .pz-move-pts {
   flex: none;
@@ -9430,11 +9443,102 @@ button.deck-card:not(.selected):active {
   text-align: right;
   white-space: nowrap;
 }
-.pz-note {
-  margin-top: 0.6rem;
-  font: 500 1.2rem/1.3 var(--text);
-  opacity: 0.7;
-  text-align: left;
+/* where a move lands, in its words: a little sticker of the hand in its owner's colors,
+   a dot for each card and a solid card for the one meant. With its outline it is no
+   taller than a line of the words, so lines of them never touch. */
+.mini-hand {
+  display: inline-grid;
+  grid-template-columns: repeat(3, 0.4rem);
+  grid-auto-rows: 0.53rem;
+  gap: 0.1rem;
+  padding: 0.2rem;
+  border-radius: 0.35rem;
+  background: var(--c2);
+  box-shadow: 0 0 0 var(--edge, 0.12rem) var(--c);
+  vertical-align: middle;
+  /* (lifted with the suits: the middle of the capitals beside it, not of the small letters) */
+  margin: -0.33rem 0.3rem -0.07rem 0.1rem;
+}
+/* (a little hand and the card it marks, named after it, never part at a line's end) */
+.pz-spot {
+  white-space: nowrap;
+}
+.mini-hand i {
+  display: grid;
+  place-items: center;
+}
+.mini-hand i::before {
+  content: "";
+  width: 0.2rem;
+  height: 0.2rem;
+  border-radius: 50%;
+  background: var(--c);
+}
+.mini-hand i.on {
+  border-radius: 0.1rem;
+  background: var(--c);
+}
+.mini-hand i.on::before {
+  content: none;
+}
+/* a card named in a move's words: its suit's symbol, the sticker that heads the suit on
+   the Your Deck page (.deck-suit-head), small: its cards' colors (their edge, the suit's
+   color, as the outline; their face's own light background inside) and a sticker's shadow,
+   as short as the symbol is small */
+.pz-card {
+  white-space: nowrap;
+  --suit: var(--ink);
+  --stroke: var(--suit);
+  --fill: #e7e7e7;
+  --shx: 0.14rem;
+  --shy: 0.14rem;
+}
+.pz-card .ico {
+  vertical-align: middle;
+  margin-inline: 0.15rem 0.05rem;
+  /* (lifted to the middle of the capitals and numbers beside it, not of the small letters) */
+  position: relative;
+  top: -0.13rem;
+}
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .pz-card {
+  --fill: #1e211f;
+}
+.pz-card:is(.suit-H, .suit-D) {
+  --suit: var(--red);
+  --fill: #fce5e5;
+}
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .pz-card:is(.suit-H, .suit-D) {
+  --suit: #f08a86;
+  --fill: #2e1c1c;
+}
+:root[data-theme="focus"] .pz-card:is(.suit-H, .suit-D) {
+  --suit: #c25e59;
+}
+:root.contrast-cards .pz-card.suit-D {
+  --suit: #e8782a;
+  --fill: #fcede2;
+}
+:root.contrast-cards .pz-card.suit-C {
+  --suit: #3f7fd6;
+  --fill: #e5f0fc;
+}
+:root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .pz-card.suit-D {
+  --suit: #f2a061;
+  --fill: #2e2219;
+}
+:root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .pz-card.suit-C {
+  --suit: #7fb0f2;
+  --fill: #1c242e;
+}
+/* how a move is judged: a note over the buttons, in the panel's green */
+.rule-puzzle-result .ready-tiles {
+  margin-bottom: 0;
+}
+.summary-panel .pz-note {
+  /* (as far under the tiles' words as over the buttons) */
+  margin: 0.4rem 0 0.8rem;
+  font: 700 1.3rem/1.3 var(--text);
+  text-align: center;
 }
 /* three tiles: this puzzle, the last 7 days, all time */
 .rule-puzzle-result .ready-tiles {
@@ -9461,6 +9565,10 @@ button.deck-card:not(.selected):active {
   align-items: center;
   --fill: var(--c);
   --stroke: var(--paper);
+}
+/* (not quite: one of the best three moves, so the gray dash its row has) */
+.pz-verdict.near .tile-points {
+  --fill: var(--gray);
 }
 /* (what is different at a puzzle's table, in the sheet's accent green) */
 .puzzle-intro-text .puzzle-intro-note {

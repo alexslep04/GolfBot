@@ -7,7 +7,7 @@ PATCH_NOTES = [{
     "sections": [
         {"title": "Puzzles!", "notes": [
             "Get the best possible score (on average) in one move.",
-            "PuzzleBot will judge your moves and give you an accuracy rating after each.",
+            "PuzzleBot will judge your moves, and keep score of how often you find the best move and a top 3 move.",
             "Find puzzles in the \"Start a Game\" menu right now!",
         ]},
         {"title": "Rules", "notes": [

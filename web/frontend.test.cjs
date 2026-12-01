@@ -1321,6 +1321,98 @@ test('an offline friend is greyed in its colors, not by a filter, and a wide ava
   assert.ok(widths.every((w)=>w<5.6),String(widths));
 });
 
+test('a rule puzzle result lists the best three moves by margin over PuzzleBot, each by its place, and marks yours',()=>{
+  const h=harness();
+  h.run('fitSummary=()=>{}'); // (the sheet is fitted to a screen this harness has none of)
+  const draw=(last)=>h.run(`(()=>{board.signatures={};board.summaryHidden=false;board.resultShown={at:0};board.el=document.createElement('div');
+    state={names:['Me','PuzzleBot'],viewer:0,puzzle:{kind:'move',rule:'holdem',count:3}};const holder=document.createElement('div');
+    renderRulePuzzle(holder,state.puzzle,${JSON.stringify(last)});return holder.innerHTML;})()`);
+  const top=[{text:'Swap discard (7♣) with top left card',value:12.5,place:1,yours:false},{text:'Go fish',value:4,place:2,yours:false},{text:'Flip top right card, then decide',value:-3.2,place:3,yours:false}];
+  const mine=(n)=>top.map((row,i)=>({...row,yours:i===n}));
+  const base={score:9,bot:20,margin:11,rule:'holdem',best:false,top3:false,loss:8.5,expected:4,best_expected:12.5,stats:{}};
+  // each row: its kind, the line over it (only your own move has one), the move, and its margin
+  const labels=(html)=>[...html.matchAll(/<div class="pz-move (\w+)">[^]*?<div class="grow">(?:<small>([^<]*)<\/small>)?<b>([^<]*)<\/b>[^]*?<span class="pz-move-pts">([^<]*)</g)].map((m)=>[m[1],m[2]||'',m[3],m[4]]);
+  // what stands by a row that is not yours: its place among the moves (no trophy for the best)
+  const marks=(html)=>[...html.matchAll(/<span class="pz-move-mark" role="img" aria-label="([^"]*)"><span class="pz-move-place">(\d)</g)].map((m)=>[m[1],m[2]]);
+  // what stands by your own: a tick, a dash or a cross
+  const sign=(html)=>{const at=html.match(/<span class="pz-move-mark">(<svg[^]*?<\/svg>)/)[1];return ['checkmark.circle.fill','minus.circle.fill','xmark.circle.fill'].find((name)=>at===h.run(`icon('${name}',26,{idle:false})`));};
+  // the best move made: a tick on the first of the three
+  const best=draw({...base,best:true,top3:true,loss:0,expected:12.5,top:mine(0),place:1,moves:9,value:12.5,played:top[0].text,better:null});
+  assert.deepEqual(labels(best),[['good','Best move · Your move',top[0].text,'+12.5 pts'],['other','','Go fish','+4 pts'],['other','',top[2].text,'-3.2 pts']]);
+  assert.match(best,/You 9 pts · PuzzleBot 20 pts/);assert.match(best,/margin vs PuzzleBot · higher is better/);
+  assert.deepEqual(marks(best),[['2nd best','2'],['3rd best','3']]);assert.equal(sign(best),'checkmark.circle.fill');
+  assert.doesNotMatch(best,/Your move was/); // (no line under the moves saying where yours came: its row says)
+  // the second best: among the three, with a gray dash (not the best move, but no mistake)
+  // what the result is called: the word over it, the sentence a screen reader has, and its tile
+  const called=(html)=>[html.match(/<h2[^>]*aria-label="([^"]*)"/)?.[1],html.match(/<div class="ready-tile c-p\d pz-verdict( near)?">/)?.[1]?.trim()||'',html.match(/pz-verdict[^>]*>[^]*?<span class="name">([^<]*)</)[1]];
+  assert.deepEqual(called(best),['Correct: you found the best move','','Correct']);
+  const second=draw({...base,top3:true,top:mine(1),place:2,moves:9,value:4,played:'Go fish',better:top[0].text});
+  assert.deepEqual(labels(second).map((row)=>row.slice(0,2)),[['other',''],['near','2nd best · Your move'],['other','']]);
+  assert.deepEqual(marks(second),[['Best move','1'],['3rd best','3']]);assert.equal(sign(second),'minus.circle.fill');
+  assert.doesNotMatch(second,/trophy|pz-move-place first/);
+  assert.deepEqual(called(second),['Not quite: your move was one of the best three','near','Not quite']);
+  assert.equal(second.match(/pz-verdict near"><span class="tile-points">[^]*?(<svg[^]*?<\/svg>)/)[1].replace(/ style="[^"]*"/,''),h.run(`icon('minus.circle.fill',34,{idle:false})`).replace(/ style="[^"]*"/,''));
+  const third=draw({...base,top3:true,top:mine(2),place:3,moves:9,value:-3.2,played:top[2].text,better:top[0].text});
+  assert.deepEqual(labels(third).map((row)=>row.slice(0,2)),[['other',''],['other',''],['near','3rd best · Your move']]);assert.equal(sign(third),'minus.circle.fill');
+  // a move outside the three: its own line under them, with its place among all the moves
+  const off=draw({...base,top,place:7,moves:9,value:-10,played:'Swap discard (7♣) with bottom right card',better:top[0].text});
+  assert.deepEqual(labels(off).map((row)=>[row[0],row[1],row[3]]),[['other','','+12.5 pts'],['other','','+4 pts'],['other','','-3.2 pts'],['bad','Your move · #7 of 9','-10 pts']]);
+  assert.deepEqual(marks(off),[['Best move','1'],['2nd best','2'],['3rd best','3']]);assert.equal(sign(off),'xmark.circle.fill');
+  assert.deepEqual(called(off),['Incorrect: there was a better move','','Incorrect']);
+  // (the word over each: Correct!, Not Quite! for one of the best three, Incorrect! for the rest)
+  const word=(html)=>html.match(/<span class="word" aria-hidden="true">([^]*?)<\/span>(?:<small|<\/h2>)/)[1].replace(/<span class="result-ico[^]*?<\/svg><\/span>/g,'').replace(/<[^>]*>/g,'').replace(/\s+/g,''); // (letter by letter: the gap between two words is not a letter)
+  assert.deepEqual([best,second,third,off].map(word),['Correct!','NotQuite!','NotQuite!','Incorrect!']);
+  // a move told in pieces: each card it means is a little hand with that card marked, in its
+  // owner's color, then what the card is if it shows (the words alone stay, for a screen reader).
+  // A card named has its suit's symbol, the sticker that heads the suit on the Your Deck page:
+  // its cards' colors (the suit's own as the outline, High contrast cards' when they are on)
+  const pieces=[{...top[0],text:'Swap discard (7♣) with top left card (K♥)',parts:['Swap discard (',{card:'7♣'},')',' with ',{owner:0,slot:0,card:'K♥'}]},
+    {...top[1],text:'Bonus swap: bottom right card (J♠) with PuzzleBot’s top middle card (2♦)',parts:['Bonus swap: ',{owner:0,slot:5,card:'J♠'},' with ','PuzzleBot’s ',{owner:1,slot:1,card:'2♦'}]},
+    {...top[2],parts:['Flip ',{owner:0,slot:2,card:null},' then swap with discard (',{card:'7♣'},')']}];
+  const drawn=draw({...base,top:pieces,place:7,moves:9,value:-10,played:'Go fish',played_parts:['Go fish'],better:pieces[0].text});
+  const hand=(color,on)=>`<span class="mini-hand ${color}" aria-hidden="true">${[0,1,2,3,4,5].map((i)=>i===on?'<i class="on"></i>':'<i></i>').join('')}</span>`;
+  const suit=(rank,key)=>`<span class="pz-card suit-${key}">${rank}${h.run(`icon(SUIT_ICON.${key},12,{idle:false,sw:1.4})`)}</span>`;
+  assert.match(suit('7','C'),/<svg class="ico"/); // (a sticker: its rough edge and its shadow)
+  assert.ok(drawn.includes(`<b aria-label="Swap discard (7♣) with top left card (K♥)">Swap discard (${suit('7','C')}) with <span class="pz-spot">${hand('c-p1',0)} (${suit('K','H')})</span></b>`),drawn);
+  assert.ok(drawn.includes(`Bonus swap: <span class="pz-spot">${hand('c-p1',5)} (${suit('J','S')})</span> with PuzzleBot’s <span class="pz-spot">${hand(h.run('colorFor(1)'),1)} (${suit('2','D')})</span></b>`));
+  assert.doesNotMatch(drawn.replace(/aria-label="[^"]*"/g,''),/[♠♥♦♣]/);
+  const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  assert.match(sheet,/\.pz-card \{[^}]*--suit: var\(--ink\);\s*--stroke: var\(--suit\);\s*--fill: #e7e7e7;/);
+  // (the same colors as the Your Deck page's suit heads, suit for suit)
+  const head=(rule)=>(sheet.match(rule)||[])[1]?.replace(/\s+/g,' ');
+  assert.equal(head(/\n\.pz-card:is\(\.suit-H, \.suit-D\) \{([^}]*)\}/),head(/\.deck-suit\.suit-D \.deck-suit-head \{([^}]*)\}/));
+  assert.equal(head(/\n:root\.contrast-cards \.pz-card\.suit-C \{([^}]*)\}/),head(/\n:root\.contrast-cards \.deck-suit\.suit-C \.deck-suit-head \{([^}]*)\}/));
+  assert.match(sheet,/\.pz-card:is\(\.suit-H, \.suit-D\) \{\s*--suit: var\(--red\);/);
+  assert.match(sheet,/:root\.contrast-cards \.pz-card\.suit-D \{\s*--suit: #e8782a;/);assert.match(sheet,/:root\.contrast-cards \.pz-card\.suit-C \{\s*--suit: #3f7fd6;/);
+  // (the dash by a second or third best move of yours is gray; there is no trophy's yellow)
+  assert.match(sheet,/\.pz-move\.near \.pz-move-mark \{\s*--fill: var\(--gray\);/);assert.doesNotMatch(sheet,/\.pz-move-place\.first/);
+  assert.match(sheet,/\.pz-verdict\.near \.tile-points \{\s*--fill: var\(--gray\);/);
+  // (a face-down card is not named: the flip and what follows it are told as the one move)
+  assert.ok(drawn.includes(`>Flip <span class="pz-spot">${hand('c-p1',2)} card</span> then swap with discard (${suit('7','C')})</b>`));
+  // (a hyphen in a move's words is no place to break the line)
+  assert.match(h.run(`moveWords(['Swap discard with face-down ',{owner:0,slot:1,card:null}])`),/^Swap discard with face\u2011down <span class="pz-spot">/);assert.ok(drawn.includes('>Go fish</b>'));
+  // how a move is judged: a note in the panel, over its buttons
+  assert.match(drawn,/<div class="ready-tiles">[^]*<\/div><p class="hint pz-note">Judged on the average margin over PuzzleBot[^<]*<\/p><div class="stack">/);
+  assert.doesNotMatch(drawn,/<figure[^]*pz-note[^]*<\/figure>/);
+  // your two scores, where there was an accuracy: how often the best move, how often one of the
+  // best three, each over all time with the last 7 days under it (a dash with nothing to go on)
+  const tiles=(html)=>[...html.matchAll(/<div class="ready-tile (c-p[13])"><span class="tile-points">([^]*?)<\/span><span class="who"><span class="name">([^<]*)<\/span><\/span><small class="tile-tally">([^<]*)<\/small>/g)]
+    .map((m)=>[m[1],m[2].replace(/<[^>]*>/g,''),m[3],m[4]]);
+  assert.deepEqual(tiles(best),[['c-p1','–','Best move','7 days: –'],['c-p3','–','Top 3 move','7 days: –']]);
+  const scored=draw({...base,top,place:7,moves:9,value:-10,played:'Go fish',stats:{all:{puzzles:8,best:3,best_score:37.5,top3:6,top3_of:8,top3_score:75},week:{puzzles:2,best:1,best_score:50,top3:2,top3_of:2,top3_score:100}}});
+  assert.deepEqual(tiles(scored),[['c-p1','38%','Best move','7 days: 50%'],['c-p3','75%','Top 3 move','7 days: 100%']]);
+  assert.match(scored,/Puzzle 3 · Your scores/);assert.doesNotMatch(scored,/accuracy/i);
+  // (and How puzzles work tells of the two scores)
+  h.run('rulePuzzleHelpSheet()');
+  const help=h.nodes.get('sheet').innerHTML;
+  assert.match(help,/Scores<\/h2>/);assert.match(help,/<b>best move score<\/b> is how often you made the best move/);assert.match(help,/<b>top 3 move score<\/b> is how often your move was one of the best three/);
+  assert.doesNotMatch(help,/accuracy/i);
+  // (moves as good as each other share a place)
+  const tied=draw({...base,top:[{...top[0],yours:true},{...top[1],place:1},top[2]],place:1,moves:9,value:12.5,played:top[0].text});
+  assert.deepEqual(labels(tied).map((row)=>row[1]),['Best move · Your move','','']);
+  assert.deepEqual(marks(tied),[['Best move','1'],['3rd best','3']]);
+});
+
 test('the results leaderboard ranks each player, tied margins sharing a place, and more rows load after the first',()=>{
   const h=harness();
   const board=[{name:'Ann',score:9,id:'browser:a',attempts:3},{name:'Bo',score:5,id:'account:b',attempts:1},{name:'Cy',score:5,id:'browser:c',attempts:12},{name:'Di',score:1}];

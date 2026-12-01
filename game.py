@@ -256,10 +256,11 @@ class GolfGame:
             self.activated_rules[player].update(scoring_rule_keys(layout, self.rules))
             self.activated_subrules[player].update(scoring_subrule_keys(layout, self.rules))
 
-    def _update_combos(self):
+    def _update_combos(self, rows=None):
+        """The Angel numbers the face-up rows earn (only `rows`, as (player, 0 or 1), if given)."""
         for player, layout in enumerate(self.players):
-            for row in (layout[:3], layout[3:]):
-                if not all(slot.visible for slot in row):
+            for at, row in enumerate((layout[:3], layout[3:])):
+                if not all(slot.visible for slot in row) or (rows is not None and (player, at) not in rows):
                     continue
                 rank = row[0].card.rank
                 if self.rules.angel_numbers and rank in ANGEL_RANKS and all(slot.card.rank == rank for slot in row):
@@ -267,6 +268,20 @@ class GolfGame:
                     self.activated_rules[player].add("angel_numbers")
                     self.activated_subrules[player].add(f"angel_numbers:{str(rank) * 3}")
         self._record_scoring_effects()
+
+    def _settle(self, refs=()):
+        """What the table proves once a move has put its cards where they go: the Angel
+        numbers earned and who has gone out. A move played and a move previewed both come
+        through here, so a preview can't promise what the move then doesn't do.
+
+        At the final reveal the cards it turned up earn nothing by themselves, and nobody
+        goes out: only a row a bonus swap puts a card in (`refs`, the two cards swapped)
+        earns its Angel number. (A puzzle's reveal earns every row: see _resolve_scoring_reveal.)"""
+        if self.scoring_reveal and not getattr(self, "puzzle", False):
+            self._update_combos({(owner, index // 3) for owner, index in refs if owner not in ("draw", "discard")})
+            return
+        self._update_combos()
+        self._mark_finish()
 
     def _mark_finish(self):
         if getattr(self, "puzzle", False):
@@ -309,10 +324,9 @@ class GolfGame:
     def _reveal_now(self, index):
         slot = self.players[self.current][index]
         slot.visible = True
-        self._update_combos()
         self.flipped = index
         self.phase = "drawn_revealed" if self.held_card else "revealed"
-        self._mark_finish()
+        self._settle()
         self.message = ("Swap the revealed card with your draw, or Discard the draw."
                         if self.held_card else "Swap with the discard, Draw, or End turn.")
         self._offer_four(self.phase)
@@ -388,8 +402,7 @@ class GolfGame:
                            "count": (getattr(self, "last_guess", None) or {}).get("count", 0) + 1}
         self.flipped = pending["target"]
         self.phase = "drawn_revealed" if self.held_card else "revealed"
-        self._update_combos()
-        self._mark_finish()
+        self._settle()
         pending["resume"] = self.phase
         if correct and all(self.guess_trade_targets()):
             self.phase = "guess_trade"
@@ -421,8 +434,7 @@ class GolfGame:
         self._put_slot(first, b)
         self._put_slot(second, a)
         self.last_move = "Beggars: correct guess and highest/lowest trade."
-        self._update_combos()
-        self._mark_finish()
+        self._settle()
         self._resume_guess()
 
     def _resume_guess(self):
@@ -487,8 +499,7 @@ class GolfGame:
             self.last_move = "Four matching cards were arranged into two columns."
         self.phase = pending["resume"]
         self.arrange_pending = None
-        self._update_combos()
-        self._mark_finish()
+        self._settle()
         if self._offer_four(self.phase, pending["finish"]):
             return
         if pending["finish"]:
@@ -569,8 +580,7 @@ class GolfGame:
                 raise ValueError("Select an eligible card from your own layout.")
             incoming = self.held_card if self.held_card else self.discard_pile[-1]
             sim.players[self.current][index] = Slot(incoming, True)
-        sim._update_combos()
-        sim._mark_finish()
+        sim._settle(refs or ())
         return sim
 
     def discard(self):
@@ -611,8 +621,7 @@ class GolfGame:
         self.bonus_remaining += self._new_bonuses(self.current)
 
     def _finish_turn(self):
-        self._update_combos()
-        self._mark_finish()
+        self._settle()
         if self._offer_four(self.phase, finish=True):
             return
         self.flipped = None
@@ -661,12 +670,11 @@ class GolfGame:
         self._put_slot(second, a)
         self.bonus_remaining -= 1
         self.last_move = f"Player {self.current + 1} used a bonus swap."
+        # Visibility follows cards into layouts. Piles use their own orientation.
+        self._settle((first, second))
         if self.scoring_reveal:
             self._resolve_scoring_reveal()
             return
-        # Visibility follows cards into layouts. Piles use their own orientation.
-        self._update_combos()
-        self._mark_finish()
         if self._offer_four("bonus", finish=True):
             return
         self._collect_bonuses()
@@ -719,7 +727,8 @@ class GolfGame:
 
     def _resolve_scoring_reveal(self):
         # Reserve both players' earned swaps before either can break a pair.
-        # Only Q-Q/J-J activate here; scoring reveals do not earn Angel numbers or Poison.
+        # Only Q-Q/J-J activate here; scoring reveals do not earn Angel numbers or Poison
+        # (but a row a final bonus swap then puts a card in does earn its number: see _settle).
         # (A puzzle is the exception: its hand ends on the clock, not by someone going
         # out, so the rows its last reveal completes earn their Angel numbers too.)
         for layout in self.players:
