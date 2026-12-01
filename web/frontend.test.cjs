@@ -277,6 +277,21 @@ test('the turn tooltip points up at the opponent on show when the turn is theirs
   // your own turn is still announced beside your hand
   h.run('state.game.final_turn=false;state.game.current=state.game.decision_player=0;renderChrome()');assert.equal(callout(),JSON.stringify(["Your turn","callout c-p1 down",""]));
   assert.equal(goto(),null);
+  // at a rule puzzle's table your prompt has a hint under it, the one rule in play, on a line of
+  // its own in a light tint of the tooltip's color; PuzzleBot's turn has none, nor has any other table
+  // (this harness keeps no children: what the tooltip is given after its words is noted here)
+  h.run('board.el.querySelector(".callout").append=function(node){this.line=node;}');
+  const hint=(set='')=>h.run(`(()=>{const tip=board.el.querySelector(".callout");tip.line=null;board.signatures.callout=null;${set};renderChrome();return JSON.stringify([tip.textContent,tip.className,tip.line?tip.line.className:null,tip.line?tip.line.textContent:null]);})()`);
+  assert.equal(hint(),JSON.stringify(["Your turn","callout c-p1 down",null,null]));
+  const told=["callout c-p1 down hinted","callout-hint","Hint: only Hold 'em is in play"];
+  assert.equal(hint(`catalog=[{key:"holdem",name:"Hold 'em"}];state.puzzle={kind:"move",rule:"holdem",count:1}`),JSON.stringify(["Your turn",...told]));
+  assert.equal(hint('state.game.phase="drawn"'),JSON.stringify(["Place your card or discard it",...told]));
+  assert.equal(hint('state.game.phase="choose";state.game.current=state.game.decision_player=1'),JSON.stringify(["Bob's turn","callout c-s1 down",null,null]));
+  assert.equal(hint('state.game.current=state.game.decision_player=0;state.puzzle={kind:"daily"}'),JSON.stringify(["Your turn","callout c-p1 down",null,null]));
+  // (tips hidden: no prompt of your own, so no hint)
+  h.run('state.puzzle={kind:"move",rule:"holdem",count:1};prefs.hideTips=true;renderChrome()');assert.equal(h.run('board.el.querySelector(".callout").hidden'),true);
+  const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  assert.match(sheet,/\.callout\.hinted \{\s*flex-direction: column;/);assert.match(sheet,/\.callout-hint \{[^}]*color: color-mix\(in srgb, var\(--c\) 30%, #fff\);/);
 });
 
 test('a reaction from a player who is off screen is a tooltip by the cycle button with their avatar and name in their color',()=>{

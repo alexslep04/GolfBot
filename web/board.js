@@ -1332,6 +1332,13 @@ function promptFor() {
     "me",
   ];
 }
+// At a rule puzzle's table, under your own prompt: the one rule that is on there
+function puzzleHint(side) {
+  const info = state.puzzle;
+  if (info?.kind !== "move" || side !== "me" || state.status !== "playing" || state.spectator) return null;
+  const rule = (catalog.find((item) => item.key === info.rule) || {}).name;
+  return rule ? `Hint: only ${rule} is in play` : null;
+}
 function placeCallout() {
   const callout = board.el?.querySelector(".callout");
   if (!callout || callout.hidden) return;
@@ -1410,16 +1417,23 @@ function renderChrome() {
           ? "turn"
           : "";
     const arrow = side === "me" || (anchor === "turn" && player !== board.view.opp) ? "down" : "up";
-    callout.className = `callout ${color} ${arrow}`;
+    const hint = puzzleHint(side);
+    callout.className = `callout ${color} ${arrow}${hint ? " hinted" : ""}`;
     // "Bob's turn" pointing down at the cycle button can be tapped to go to Bob
     const away = side === "opp" && theirTurn(player) && player !== state.viewer && player !== board.view.opp && canCycle();
     if (away) callout.dataset.goto = String(player);
     else delete callout.dataset.goto;
     callout.dataset.side = side;
     callout.dataset.anchor = anchor;
-    if (board.signatures.callout !== text + side) {
-      board.signatures.callout = text + side;
+    if (board.signatures.callout !== text + side + (hint || "")) {
+      board.signatures.callout = text + side + (hint || "");
       callout.textContent = text;
+      if (hint) {
+        const line = document.createElement("small");
+        line.className = "callout-hint";
+        line.textContent = hint;
+        callout.append(line);
+      }
       callout.classList.add("pop");
     }
     placeCallout();

@@ -3067,6 +3067,18 @@ button.tag-rules:active > .tag-in {
   border-bottom-color: var(--c);
   border-top: 0;
 }
+/* (a rule puzzle's hint under your prompt, the one rule in play: a second line, in a
+   light tint of the tooltip's own color) */
+.callout.hinted {
+  flex-direction: column;
+  gap: 0;
+  text-align: center;
+}
+.callout-hint {
+  font-size: 1.2rem;
+  line-height: 1.25;
+  color: color-mix(in srgb, var(--c) 30%, #fff);
+}
 /* "Their turn" can be tapped to go to their board */
 .callout[data-goto] {
   pointer-events: auto;
