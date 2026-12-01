@@ -9401,8 +9401,9 @@ button.deck-card:not(.selected):active {
   padding: 0.5rem 0.2rem;
   text-align: left;
 }
+/* (a plain gray line between two moves, whatever the panel's color) */
 .pz-move + .pz-move {
-  border-top: 0.2rem solid color-mix(in srgb, var(--c) 30%, transparent);
+  border-top: 0.2rem solid color-mix(in srgb, var(--gray) 40%, transparent);
 }
 .pz-move-mark {
   flex: none;
