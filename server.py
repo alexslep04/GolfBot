@@ -3752,12 +3752,18 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                  "ended_at": finished_at(room),
                  "watchers": sum(bool(sockets) for sockets in room.watchers.values()),
                  "streak": solo_streak(room),
-                 # (the Watch tab's cards: how long ago it began, the series so far, everyone's MMR)
-                 "started_at": room.started_at, "wins": room.wins, "points": room.points,
+                 # (the Watch tab's cards: how long ago anything last happened at the table, the
+                 # series so far, everyone's MMR)
+                 "started_at": room.started_at, "active_at": active_at(room), "wins": room.wins, "points": room.points,
                  "mmr": spectate_mmr(room), "moved_at": room.moved_at or None,
                  # (each seat: whether it is one of your friends)
                  "friends": [bool(profile and profile.get('id') in friends) for profile in room.participants],
                  "mine": session.token in room.seats} for room in rooms]
+
+    def active_at(room):
+        """When anything last happened at a table: its last move, or the deal of the game in
+        play if nobody has moved since (None if it never began)."""
+        return max(room.moved_at or 0, room.round_started_at or 0, room.started_at or 0) or None
 
     def friend_ids(session):
         """The player ids of your friends (none when you are not signed in)."""
@@ -4151,13 +4157,26 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                          'ranked': tournament.ranked, 'entrants': len(tournament.entrants),
                          'host': host.name if host else '', 'champion': champion.name if champion else None,
                          'live': len(tournament.live()), 'settings': tournament.settings,
-                         # (the Watch tab's card: when it began, and how many are watching its matches)
-                         'started_at': tournament.started_at, 'watchers': tournament_watchers(tournament),
+                         # (the Watch tab's card: when anything last happened in it, and how many are
+                         # watching its matches)
+                         'started_at': tournament.started_at, 'active_at': tournament_active_at(tournament),
+                         'watchers': tournament_watchers(tournament),
                          'mine': tournament.by_token(session.token) is not None, 'created_at': tournament.created_at,
                          # (how many of your friends are playing in it)
                          'friends': sum(1 for entrant in tournament.entrants.values()
                                         if (entrant.profile or {}).get('id') in friends)})
         return sorted(rows, key=lambda row: (('live', 'open').index(row['status']), -row['created_at']))
+
+    def tournament_active_at(tournament):
+        """When anything last happened in a tournament: the last move at any of its tables in
+        play, or the last match to begin or end (when it began, before any has)."""
+        times = [tournament.started_at or 0]
+        for match in tournament.matches.values():
+            times += [match.started_at or 0, match.ended_at or 0]
+            room = store.rooms.get(match.room_id) if match.room_id and match.status == 'live' else None
+            if room is not None:
+                times.append(active_at(room) or 0)
+        return max(times) or None
 
     def tournament_watchers(tournament):
         """Everyone watching one of a tournament's matches now."""

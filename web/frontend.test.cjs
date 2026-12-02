@@ -924,21 +924,28 @@ test('Host a Table offers Solo, which starts a custom match against Golfbot',asy
 test('Watch shows tournaments being played as cards of their own, then PvP and Solo games (a tournament\'s matches only in its card)',async()=>{
   const h=harness();
   h.context.fetch=async(url)=>({ok:true,json:async()=>url.includes('/api/tournaments')
-    ?[{id:'t1',name:'Friday Cup',status:'live',format_name:'Single elimination',ranked:true,entrants:4,live:2,host:'Ann',champion:null,mine:false},
+    ?[{id:'t1',name:'Friday Cup',status:'live',format_name:'Single elimination',ranked:true,entrants:4,live:2,host:'Ann',champion:null,mine:false,started_at:Date.now()/1000-7200,active_at:Date.now()/1000-240},
       {id:'t2',name:'Open one',status:'open',format_name:'Round robin',ranked:false,entrants:1,live:0,host:'Bob',champion:null,mine:false}]
     :[{id:'g1',names:['Ann','Golfbot'],scores:[3,9],points:[20,30],wins:[2,1],avatars:[],solo:true,round:4,best_of:null,watchers:0,started_at:Date.now()/1000-600},
       {id:'g2',names:['Cy','Di'],scores:[1,2],points:[0,0],wins:[0,0],avatars:[],mmr:[1100,null],solo:false,round:1,best_of:5,series_mode:'points',watchers:3,rated:true,tournament:{id:'t1',name:'Friday Cup',label:'Semifinal'}},
-      {id:'g3',names:['Eve <i>','Flo'],scores:[4,4],points:[0,0],wins:[1,0],avatars:[],solo:false,round:2,best_of:3,series_mode:'wins',watchers:1},
-      {id:'g4',names:['Me','Golfbot'],scores:[0,0],solo:true,round:1,best_of:null,mine:true}]});
+      {id:'g3',names:['Eve <i>','Flo'],scores:[4,4],points:[0,0],wins:[1,0],avatars:[],solo:false,round:2,best_of:3,series_mode:'wins',watchers:1,started_at:Date.now()/1000-2*86400,active_at:Date.now()/1000-180},
+      {id:'g4',names:['Me','Golfbot'],scores:[0,0],solo:true,round:1,best_of:null,mine:true},
+      {id:'g5',names:['Gus','Hal'],scores:[2,2],points:[0,0],wins:[0,0],avatars:[],solo:false,round:1,best_of:null,watchers:0,started_at:Date.now()/1000-3600,active_at:Date.now()/1000-80},
+      {id:'g6',names:['Ian','Jo'],scores:[2,2],points:[0,0],wins:[0,0],avatars:[],solo:false,round:1,best_of:null,watchers:0,started_at:Date.now()/1000-3600,active_at:Date.now()/1000-100}]});
   await h.run('loadTab("watch")');
   const html=h.run('watchPaneHtml()');
   assert.match(html,/data-watch="g1"/);assert.doesNotMatch(html,/data-watch="g2"/);assert.match(html,/data-watch="g3"/);assert.doesNotMatch(html,/data-watch="g4"/);
   assert.match(html,/Eve &lt;i&gt;/);
   // PvP first, then Solo
   assert.ok(html.indexOf('PvP Games')<html.indexOf('data-watch="g3"')&&html.indexOf('Solo Games')<html.indexOf('data-watch="g1"'));
-  // each card says which game of the series it is, how long ago it began, and who is watching
+  // each card says which game of the series it is, how long ago anything last happened in it
+  // (when it began, if that is all that is known), and who is watching
   assert.match(html,/Game 2 of 3 · Best of/);assert.match(html,/Game 4<\/span>/);
-  assert.match(html,/10m ago/);assert.match(html,/1 spectating now/);assert.match(html,/Tap to spectate!/);
+  assert.match(html,/10m ago/);assert.match(html,/3m ago/);assert.doesNotMatch(html,/2d ago/);
+  assert.match(html,/4m ago/);assert.doesNotMatch(html,/2h ago/);
+  // a move in the last 90 seconds: "Live" (a little longer ago, and it says how long)
+  const corner=(id)=>html.slice(html.indexOf(`data-watch="${id}"`)).match(/box-label right">([^<]*)</)[1];
+  assert.equal(corner('g5'),'Live');assert.equal(corner('g6'),'1m ago');assert.equal(corner('g3'),'3m ago');assert.match(html,/1 spectating now/);assert.match(html,/Tap to spectate!/);
   // a tournament: its format and size, its matches in play
   assert.match(html,/Tournaments/);assert.match(html,/data-tournament-open="t1"/);assert.match(html,/4-players/);assert.match(html,/2 matches in play/);assert.doesNotMatch(html,/Open one/);
 });

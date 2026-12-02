@@ -313,6 +313,30 @@ class PuzzleTests(unittest.TestCase):
             self.assertGreater(puzzle["worst_value"], puzzle["best_value"])
             self.assertEqual(rp.generate(rule, seed=11, samples=60)["hand"], puzzle["hand"])  # (the same seed, the same puzzle)
 
+    def test_cards_that_set_up_a_rule_not_in_play_make_a_lookalike(self):
+        # King-Queen is in play, yet a Jack and a Queen sit in a V with the 10 on the discard
+        hand = [(5, H), (12, H), (4, D), (11, S), (13, S), (7, C)]
+        table = lambda best, up=range(6): {**deal("king_queen", hand, up, (10, C)), "best": best}
+        self.assertGreaterEqual(rp.lookalike(table([("swap", 1)])), rp.LOOKALIKE)  # (the 10 on the 7 would make a V10)
+        # the best move makes that V too: it misleads nobody
+        self.assertLess(rp.lookalike(table([("swap", 5)])), rp.LOOKALIKE)
+        # with the Jack face down nothing shows for sure
+        self.assertLess(rp.lookalike(table([("swap", 1)], [0, 1, 2, 4, 5])), rp.LOOKALIKE)
+        # a rule that costs PuzzleBot points: two 6s in a row and a third on the discard
+        sixes = {**deal("king_queen", [(6, S), (6, H), (2, D), (13, S), (12, H), (3, C)], range(6), (6, D)), "best": [("swap", 4)]}
+        self.assertGreaterEqual(rp.lookalike(sixes), rp.LOOKALIKE)
+        # nothing of another rule's on the table
+        plain = {**deal("king_queen", [(2, S), (9, H), (4, D), (13, S), (12, H), (3, C)], range(6), (8, D)), "best": [("swap", 4)]}
+        self.assertLess(rp.lookalike(plain), rp.LOOKALIKE)
+
+    def test_a_deal_that_reads_as_another_rules_setup_is_mostly_thrown_back(self):
+        kept, rp.LOOKALIKES_KEPT = rp.LOOKALIKES_KEPT, 0
+        self.addCleanup(setattr, rp, "LOOKALIKES_KEPT", kept)
+        for seed in range(6):
+            puzzle = rp.generate(seed=seed, samples=60)
+            self.assertLess(rp.lookalike(puzzle), rp.LOOKALIKE, seed)
+        self.assertLess(kept, 0.5)
+
     def test_a_puzzle_is_correct_only_with_no_points_given_up_on_average(self):
         spec = {"best_value": 4.0, "worst_value": 24.0}
         self.assertTrue(rp.grade(spec, [{"loss": 0.0}, {"loss": 0.01}])["best"])

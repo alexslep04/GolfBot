@@ -1771,14 +1771,19 @@ async function refreshWatch() {
   tabRefreshAt = performance.now(); // (the next look by itself waits its full turn from now)
   await loadTab("watch");
 }
-/** A tournament on Watch: its format and size, when it began, its matches in play and who is watching. */
+/** A Watch card's corner: "Live" while its last move is no more than 90 seconds old, then how long ago that was. */
+const WATCH_LIVE_SECONDS = 90;
+function watchWhen(at) {
+  return at && Date.now() / 1000 - at <= WATCH_LIVE_SECONDS ? "Live" : agoShort(at);
+}
+/** A tournament on Watch: its format and size, how long ago anything last happened in it, its matches in play and who is watching. */
 const CUP_FORMATS = { single: "Single Elim", double: "Double Elim", round_robin: "Round Robin" };
 function cupCardHtml(cup, i) {
   const label = `${CUP_FORMATS[cup.format] || e(cup.format_name || "")} · ${cup.entrants}-players`;
   const [kind, rulesName] = rulesIcon(cup.settings || {});
   const live = `${cup.live} match${cup.live === 1 ? "" : "es"} in play`;
   const watching = cup.watchers ? `${cup.watchers} spectating now` : "Tap to follow!";
-  return `<button type="button" class="watch-card cup-card boxed c-s4" data-tournament-open="${e(cup.id)}" style="--i:${i}" aria-label="${e(cup.name)}: ${live}"><span class="box-label">${label}</span><span class="box-label right">${e(agoShort(cup.started_at || cup.created_at))}</span><div class="cup-main"><span class="cup-trophy">${tilted("trophy.fill", 40, { key: `cup:${cup.id}`, sw: 4 })}</span><div class="cup-text"><b class="cup-name">${e(cup.name)}</b>${cup.friends ? `<span class="cup-live cup-friends">${tilted("figure.2", 24, { key: `cupf:${i}` })}<span>${cup.friends} ${cup.friends === 1 ? "friend" : "friends"} entered</span></span>` : `<span class="cup-live">${tilted("figure.golf", 24, { key: `cupg:${i}` })}<span>${live}</span></span>`}</div></div><div class="wc-foot">${tilted("binoculars.fill", 24, { key: `cupb:${i}` })}<span>${watching}</span><span class="wc-kind" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 24, { key: `cupk:${i}` })}</span></div></button>`;
+  return `<button type="button" class="watch-card cup-card boxed c-s4" data-tournament-open="${e(cup.id)}" style="--i:${i}" aria-label="${e(cup.name)}: ${live}"><span class="box-label">${label}</span><span class="box-label right">${e(watchWhen(cup.active_at || cup.started_at || cup.created_at))}</span><div class="cup-main"><span class="cup-trophy">${tilted("trophy.fill", 40, { key: `cup:${cup.id}`, sw: 4 })}</span><div class="cup-text"><b class="cup-name">${e(cup.name)}</b>${cup.friends ? `<span class="cup-live cup-friends">${tilted("figure.2", 24, { key: `cupf:${i}` })}<span>${cup.friends} ${cup.friends === 1 ? "friend" : "friends"} entered</span></span>` : `<span class="cup-live">${tilted("figure.golf", 24, { key: `cupg:${i}` })}<span>${live}</span></span>`}</div></div><div class="wc-foot">${tilted("binoculars.fill", 24, { key: `cupb:${i}` })}<span>${watching}</span><span class="wc-kind" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 24, { key: `cupk:${i}` })}</span></div></button>`;
 }
 function watchCardHtml(game, i) {
   const series = game.best_of == null ? "" : game.series_mode === "points" ? "Total pts" : "Best of";
@@ -1806,7 +1811,7 @@ function watchCardHtml(game, i) {
   }).join("");
   const [kind, rulesName] = rulesIcon(game);
   const watching = finished ? (champion == null ? "A draw!" : `${e(game.names[champion])} won!`) : game.watchers ? `${game.watchers} spectating now` : "Tap to spectate!";
-  return `<button type="button" class="watch-card boxed c-s4${finished ? " finished" : ""}" data-watch="${e(game.id)}" style="--i:${i}" aria-label="Watch ${e(game.names.join(" vs "))}"><span class="box-label">${label}</span><span class="box-label right">${finished ? "Final" : e(agoShort(game.started_at))}</span><div class="wc-players n${Math.min(game.names.length, 5)}">${players}</div><div class="wc-foot">${tilted(finished ? "trophy.fill" : "binoculars.fill", 24, { key: `wcb:${i}` })}<span>${watching}</span><span class="wc-kind" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 24, { key: `wck:${i}` })}</span></div></button>`;
+  return `<button type="button" class="watch-card boxed c-s4${finished ? " finished" : ""}" data-watch="${e(game.id)}" style="--i:${i}" aria-label="Watch ${e(game.names.join(" vs "))}"><span class="box-label">${label}</span><span class="box-label right">${finished ? "Final" : e(watchWhen(game.active_at || game.started_at))}</span><div class="wc-players n${Math.min(game.names.length, 5)}">${players}</div><div class="wc-foot">${tilted(finished ? "trophy.fill" : "binoculars.fill", 24, { key: `wcb:${i}` })}<span>${watching}</span><span class="wc-kind" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 24, { key: `wck:${i}` })}</span></div></button>`;
 }
 
 /* ---------- Watch, patched in place ----------

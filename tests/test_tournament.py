@@ -1,5 +1,6 @@
 """Tournaments: the bracket (tournament.py), and its matches played at real tables (server.py)."""
 import asyncio
+import time
 import random
 import unittest
 from unittest.mock import patch
@@ -210,6 +211,9 @@ class TournamentServerTests(unittest.TestCase):
         self.assertEqual(sorted(room.seats), sorted([self.token(self.host), self.token(guest)]))
         self.assertEqual(guest.post('/api/presence', json={'username': 'Guest'}).json()['tournament']['room_id'], room.id)
         self.assertEqual(guest.post(f'/api/tournaments/{tid}/join', json={'username': 'Guest'}).json()['you']['room_id'], room.id)
+        # its Watch card says when anything last happened in it: the last move at one of its tables
+        room.moved_at = time.time() + 30
+        self.assertEqual(guest.get('/api/tournaments').json()[0]['active_at'], room.moved_at)
         # it is not offered as a table to join, and cannot be replayed or voided
         self.assertEqual(self.host.get('/api/lobbies').json(), [])
         late = self.player()

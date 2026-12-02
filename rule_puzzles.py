@@ -19,7 +19,9 @@ got right (correct) by making the best play, every decision of the turn. A playe
 two scores: how often they made the best move, and how often a move among the best three.
 
 Each puzzle made is checked (see generate): it has one best first move, clear of the
-next, and its rule is what makes that move the best (or worth what it is).
+next, and its rule is what makes that move the best (or worth what it is). A deal whose
+cards set up some OTHER rule's move, one that is not in play (see lookalike), is mostly
+thrown back: it reads as a puzzle about the wrong rule.
 """
 import random
 import time
@@ -42,6 +44,9 @@ TOLERANCE = 0.02  # moves this close (in points on average) are as good as each 
 TOP = 3  # the best moves a result lists
 MIN_GAP = 0.4  # how far the best first move must stand clear of the next
 MIN_RULE = 1.0  # how much the rule must be worth to the best move, in points on average
+LOOKALIKE = 3.0  # how many points a rule not in play would seem to offer for the deal to read as its setup
+LOOKALIKES_KEPT = 0.15  # the share of such deals that are let through all the same
+LOOKALIKE_WORLDS = 24  # the ways the face-down cards may fall that a setup must hold in to be a sure one
 WEEK = 7 * 24 * 3600
 
 
@@ -728,12 +733,60 @@ def analyze(deal, samples=SAMPLES):
             "memo": solver.memo}
 
 
+def lookalike(puzzle):
+    """How strongly a puzzle's cards set up a rule that is NOT in play, in points: the most
+    any other rule would surely be worth to a move that is not the best one (the discard put
+    on a card of yours, or left where it is), over what it would be worth to the best move.
+
+    A King and a Queen in a column, a 10 and a Jack in a V with the Queen on the discard:
+    with V10 not in play these are nothing, but they look like the move to make. Only what
+    the cards showing make sure of counts (it holds however the face-down ones fall), and
+    only where it points away from the best move: a setup the best move makes too misleads
+    nobody. What a hand would do to PuzzleBot's score counts as it does in a margin."""
+    hand, opp, discard = puzzle["hand"], tuple(puzzle["opp"]), puzzle["discard"]
+    hidden = [slot for slot in range(6) if slot not in puzzle["up"]]
+    seen = {hand[slot] for slot in puzzle["up"]} | set(opp) | {discard}
+    unseen = [card for card in DECK if card not in seen]
+    rng = random.Random(puzzle["seed"])
+    falls = [rng.sample(unseen, len(hidden)) for _ in range(LOOKALIKE_WORLDS if hidden else 1)]
+    # (the ways the discard may lie: 0 where it is, or on your card slot + 1; a best move
+    # that flips or goes fish leaves the cards showing as they are)
+    best = {move[1] + 1 if move[0] == "swap" else 0 for move in puzzle["best"]}
+    found = 0.0
+    for rule in RULES:
+        if rule in (puzzle["rule"], "royal_pairs"):  # (a pair cancels with or without its bonus swap)
+            continue
+        alone = hand_score(opp, rule)
+        saved = [[] for _ in range(7)]
+        for fall in falls:
+            cards = list(hand)
+            for slot, card in zip(hidden, fall):
+                cards[slot] = card
+            for way in range(7):
+                laid = list(cards)
+                if way:
+                    laid[way - 1] = discard
+                worth = hand_score(laid) - hand_score(laid, rule)
+                if rule in ATTACKS:
+                    hit = attack(laid, rule)
+                    if hit != NO_HIT:
+                        worth += hand_score(opp, rule, (), hit) - alone
+                saved[way].append(worth)
+        sure = max(min(each) for each in saved)
+        found = max(found, sure - max(sum(saved[way]) / len(falls) for way in best))
+    return found
+
+
 def generate(rule=None, seed=None, samples=SAMPLES, tries=400):
-    """A checked puzzle about `rule` (any, if None): see analyze. None if `tries` deals gave none."""
+    """A checked puzzle about `rule` (any, if None): see analyze. A deal that reads as a
+    setup for a rule not in play (see lookalike) is thrown back, but for a few let
+    through. None if `tries` deals gave none."""
     rng = random.Random(seed)
     for _ in range(tries):
         deal = make_deal(rule or rng.choice(RULES), rng)
         puzzle = deal and analyze(deal, samples)
+        if puzzle and lookalike(puzzle) >= LOOKALIKE and rng.random() >= LOOKALIKES_KEPT:
+            continue
         if puzzle:
             return puzzle
     return None
