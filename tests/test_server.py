@@ -237,6 +237,12 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.guest.post(path, json={'emote': 'ranked'}).status_code, 403)
         self.assertEqual(self.guest.post(path, json={'emote': 'oops'}).status_code, 200)
         self.assertEqual(len(self.state()['emotes']), 2)
+        # "Free MMR!" is a debug server's only
+        with patch.dict('os.environ', {'GOLFBOT_DEBUG': ''}):
+            self.assertEqual(self.guest.post(path, json={'emote': 'freemmr'}).status_code, 403)
+        with patch.dict('os.environ', {'GOLFBOT_DEBUG': '1'}):
+            self.assertEqual(self.guest.post(path, json={'emote': 'freemmr'}).status_code, 200)
+            self.assertIn('freemmr', [emote['id'] for emote in self.state()['emotes']])
         self.host.post(f'/api/lobbies/{self.id}/leave')
         self.assertEqual(self.guest.post(path, json={'emote': 'shocked'}).status_code, 409)
 

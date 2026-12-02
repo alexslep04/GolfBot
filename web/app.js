@@ -82,14 +82,18 @@ const emoteNames = {
   isit: "Is it in you?",
   gg: "Good game!",
   brb: "Brb!",
+  // (a debug server's only: see DEBUG_EMOTES)
+  freemmr: "Free MMR!",
 };
+// sayings only a debug server (launch.py --debug) offers, and takes
+const DEBUG_EMOTES = ["freemmr"];
 // these are said in words, as a speech bubble, rather than shown as a face
-const TEXT_EMOTES = ["luck", "thanks", "oops", "wow", "save", "ofc", "tempo", "ranked", "rushing", "dragging", "isit", "gg", "brb"];
+const TEXT_EMOTES = ["luck", "thanks", "oops", "wow", "save", "ofc", "tempo", "ranked", "rushing", "dragging", "isit", "gg", "brb", ...(document.documentElement.dataset?.debug !== undefined ? DEBUG_EMOTES : [])];
 // faces kept out of sight for now: not offered on the bar or in Settings (one sent
 // from elsewhere still shows, by its name above)
 // (Heart, Pog cat, Croc screech and Poop are not hidden: they are flags' to unlock)
 const HIDDEN_EMOTES = ["woah", "what"];
-const FACE_EMOTES = Object.keys(emoteNames).filter((id) => !TEXT_EMOTES.includes(id) && !HIDDEN_EMOTES.includes(id));
+const FACE_EMOTES = Object.keys(emoteNames).filter((id) => !TEXT_EMOTES.includes(id) && !HIDDEN_EMOTES.includes(id) && !DEBUG_EMOTES.includes(id));
 // Which emotes are on a player's emote bar, and in what order, is theirs to
 // choose (Settings > Emotes): any of each kind, or none. Any emote can still
 // be received.

@@ -1809,9 +1809,14 @@ function watchCardHtml(game, i) {
     const sig = `${game.wins?.[p] ?? 0}/${total(p)}/${state}`;
     return `<div class="wc-player ${color} ${state}" data-seat="${p}" data-sig="${sig}"><span class="wc-who">${face}<span><b>${game.friends?.[p] ? friendMark() : ""}${e(name)}</b>${mmr != null ? `<small>${statNumber(mmr)}MMR</small>` : ""}</span></span>${scores}</div>`;
   }).join("");
+  // Two players' wins and points side by side fit only so many digits (each has half the
+  // card): with a points total in the thousands, or six digits between a player's wins and
+  // points, each player has a row to themselves instead.
+  const digits = (value) => String(Math.abs(value)).length;
+  const tall = game.best_of == null && game.names.length === 2 && game.names.some((_, p) => digits(total(p)) >= 4 || digits(game.wins?.[p] ?? 0) + digits(total(p)) >= 6);
   const [kind, rulesName] = rulesIcon(game);
   const watching = finished ? (champion == null ? "A draw!" : `${e(game.names[champion])} won!`) : game.watchers ? `${game.watchers} spectating now` : "Tap to spectate!";
-  return `<button type="button" class="watch-card boxed c-s4${finished ? " finished" : ""}" data-watch="${e(game.id)}" style="--i:${i}" aria-label="Watch ${e(game.names.join(" vs "))}"><span class="box-label">${label}</span><span class="box-label right">${finished ? "Final" : e(watchWhen(game.active_at || game.started_at))}</span><div class="wc-players n${Math.min(game.names.length, 5)}">${players}</div><div class="wc-foot">${tilted(finished ? "trophy.fill" : "binoculars.fill", 24, { key: `wcb:${i}` })}<span>${watching}</span><span class="wc-kind" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 24, { key: `wck:${i}` })}</span></div></button>`;
+  return `<button type="button" class="watch-card boxed c-s4${finished ? " finished" : ""}" data-watch="${e(game.id)}" style="--i:${i}" aria-label="Watch ${e(game.names.join(" vs "))}"><span class="box-label">${label}</span><span class="box-label right">${finished ? "Final" : e(watchWhen(game.active_at || game.started_at))}</span><div class="wc-players n${Math.min(game.names.length, 5)}${tall ? " tall" : ""}">${players}</div><div class="wc-foot">${tilted(finished ? "trophy.fill" : "binoculars.fill", 24, { key: `wcb:${i}` })}<span>${watching}</span><span class="wc-kind" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 24, { key: `wck:${i}` })}</span></div></button>`;
 }
 
 /* ---------- Watch, patched in place ----------
@@ -1910,6 +1915,9 @@ function patchWatchCard(card, fresh, moving) {
   const holder = card.querySelector(".wc-players");
   const bySeat = new Map([...players].map((player) => [player.dataset.seat, player]));
   if ([...next].some((nu) => !bySeat.has(nu.dataset.seat))) return void card.replaceWith(fresh);
+  // (side by side, or a row each once the scores are too long for that)
+  const laidOut = fresh.querySelector(".wc-players")?.className;
+  if (holder && laidOut && holder.className !== laidOut) holder.className = laidOut;
   const before = new Map([...players].map((player) => [player.dataset.seat, player.getBoundingClientRect()]));
   const placed = [...next].map((nu) => {
     const player = bySeat.get(nu.dataset.seat);

@@ -946,6 +946,12 @@ test('Watch shows tournaments being played as cards of their own, then PvP and S
   // a move in the last 90 seconds: "Live" (a little longer ago, and it says how long)
   const corner=(id)=>html.slice(html.indexOf(`data-watch="${id}"`)).match(/box-label right">([^<]*)</)[1];
   assert.equal(corner('g5'),'Live');assert.equal(corner('g6'),'1m ago');assert.equal(corner('g3'),'3m ago');assert.match(html,/1 spectating now/);assert.match(html,/Tap to spectate!/);
+  // scores too long to sit side by side (points in the thousands, or six digits between
+  // a player's wins and points): a row for each player
+  const players=(wins,points,more={})=>h.run(`watchCardHtml(${JSON.stringify({id:'w',names:['Ann','Golfbot'],scores:[0,0],points,wins,avatars:[],solo:true,round:9,best_of:null,watchers:0,...more})},0)`).match(/class="(wc-players[^"]*)"/)[1];
+  assert.equal(players([111,108],[3731,3413]),'wc-players n2 tall');assert.equal(players([9,8],[3731,213]),'wc-players n2 tall');
+  assert.equal(players([111,108],[999,98]),'wc-players n2 tall');assert.equal(players([99,98],[999,998]),'wc-players n2');
+  assert.equal(players([2,1],[20,30]),'wc-players n2');assert.equal(players([0,0],[3731,3413],{best_of:5,series_mode:'points'}),'wc-players n2');
   // a tournament: its format and size, its matches in play
   assert.match(html,/Tournaments/);assert.match(html,/data-tournament-open="t1"/);assert.match(html,/4-players/);assert.match(html,/2 matches in play/);assert.doesNotMatch(html,/Open one/);
 });
@@ -1185,6 +1191,8 @@ test('Flags: each flag is locked for now, with what it would unlock; You has the
   // the new flag, and the saying it unlocks
   assert.match(shared,/<h3>Give me a min<\/h3>[^]*?<p>Run out of time on a move against another player, or go 90 seconds without making a move against Golfbot\.<\/p>/);
   assert.equal(h.run('emoteNames.brb'),'Brb!');assert.ok(h.run('TEXT_EMOTES.includes("brb")'));
+  // "Free MMR!" is a debug server's only: named, but not among the sayings here
+  assert.equal(h.run('emoteNames.freemmr'),'Free MMR!');assert.ok(h.run('DEBUG_EMOTES.includes("freemmr")'));assert.equal(h.run('TEXT_EMOTES.includes("freemmr")||FACE_EMOTES.includes("freemmr")'),false);
   assert.equal(h.run('flagUnlocked("word","brb")'),false);h.run('myFlags.emotes=["brb"]');assert.equal(h.run('flagUnlocked("word","brb")'),true);
   h.run('myFlags={earned:[],emotes:[],themes:[],cards:[],progress:{},share:{}}');
   const edit=h.run('emoteEditHtml()');

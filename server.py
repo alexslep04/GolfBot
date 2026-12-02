@@ -133,7 +133,10 @@ class Emote(BaseModel):
     emote: Literal["unamused", "shocked", "laughing", "cackling", "nervous",
                    "pogcat", "woah", "what", "giveheart", "crocscreech", "poop",
                    "thanks", "oops", "wow", "save", "ofc", "luck", "tempo", "ranked", "rushing", "dragging",
-                   "isit", "gg", "brb"]
+                   "isit", "gg", "brb", "freemmr"]
+
+
+DEBUG_EMOTES = {"freemmr"}  # ("Free MMR!") a debug server's only: any other turns them away
 
 
 class Settings(BaseModel):
@@ -3687,6 +3690,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             lobby = room.status == "waiting" and not watching
             if not lobby and (room.game is None or room.status not in ("playing", "round_over", "finished")):
                 raise HTTPException(409, "Emotes are available in the lobby and at the game table.")
+            if body.emote in DEBUG_EMOTES and not debug_mode():
+                raise HTTPException(403, "That emote is a debug server's only.")
             flag = achievements.FLAG_EMOTES.get(body.emote)
             if flag and flag not in await asyncio.to_thread(flags_for, puzzle_player(session)):
                 raise HTTPException(403, f"Earn the flag “{flag}” to use this emote.")
@@ -4238,6 +4243,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             raise HTTPException(403, "Only the tournament's players can emote here.")
         if tournament.status not in ('open', 'finished'):
             raise HTTPException(409, "Emotes are for the lobby and for once the tournament is over.")
+        if body.emote in DEBUG_EMOTES and not debug_mode():
+            raise HTTPException(403, "That emote is a debug server's only.")
         flag = achievements.FLAG_EMOTES.get(body.emote)
         if flag and flag not in await asyncio.to_thread(flags_for, puzzle_player(session)):
             raise HTTPException(403, f"Earn the flag “{flag}” to use this emote.")

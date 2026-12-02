@@ -6883,12 +6883,19 @@ button:disabled > .haptic-switch {
   font: 700 0.8em/1 var(--text);
   color: var(--gray);
 }
+/* the margin: the accent itself for the fill, with a white edge (as a friend's points are) */
 .pb-score {
   font: 700 1.7rem/1 var(--round);
   white-space: nowrap;
+  --fill: var(--c);
+  --stroke: var(--paper);
   --sw: 0.5rem;
   --shx: 0.2rem;
   --shy: 0.2rem;
+}
+/* (the leader's in gold) */
+.pb-row.first .pb-score {
+  --fill: var(--p3);
 }
 .pb-empty {
   margin: 0;
@@ -7729,6 +7736,15 @@ button.pb-row {
 }
 .wc-pair .wc-score {
   font-size: 3.2rem;
+}
+/* scores too long to sit side by side (see watchCardHtml): a row for each player */
+.wc-players.n2.tall {
+  flex-direction: column;
+  align-items: center;
+  row-gap: 1.2rem;
+}
+.wc-players.n2.tall .wc-player {
+  flex: none;
 }
 
 /* Reduced motion on the home screen (the device's setting, or Settings > Reduce
