@@ -306,8 +306,8 @@ class ProgressionPatchAndLegacyTests(unittest.TestCase):
         self.assertEqual((new['best_streak'], new['best_at']), (0, None))
         board = self.service.leaderboard('1.3.0')
         self.assertEqual((board['patch'], board['pvp']), ('1.3.0', []))
-        # the Solo board is all time: the 1.2.0 best is still shown, with the streak still running
-        self.assertEqual([(r['id'], r['best_streak'], r['current_streak']) for r in board['solo']], [(A['id'], 1, 1)])
+        # the Solo board is all time: the 1.2.0 best is still shown, with the streak still running (on notice after its draw)
+        self.assertEqual([(r['id'], r['best_streak'], r['current_streak'], r['draws_in_row']) for r in board['solo']], [(A['id'], 1, 1, 1)])
         self.assertEqual(self.service.practice_result('second-draw', A, None, '1.3.0'), {'current': 0, 'best': 0, 'draws': 2})
         # Re-reading the profile must not re-seed it from the old patch.
         self.assertEqual(self.service.profile(A, '1.3.0')['current_streak'], 0)

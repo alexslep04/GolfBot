@@ -5963,6 +5963,21 @@ button:disabled > .haptic-switch {
   margin-left: 0.35rem;
   -webkit-text-stroke-width: 0.25rem;
 }
+/* out, as at the table (.streak): a gray flame and number, faded, at zero and after a draw */
+.board-row .rate .streak-now:not(.hot),
+.leader-hero .stat-rate .hero-now:not(.hot) {
+  opacity: 0.5;
+}
+.board-row .rate .streak-now:not(.hot) .ico,
+.leader-hero .stat-rate .hero-now:not(.hot) .ico {
+  --fill: var(--gray);
+  --stroke: var(--paper);
+}
+.board-row .rate .streak-now:not(.hot) .streak-num,
+.leader-hero .stat-rate .hero-now:not(.hot) .streak-num {
+  color: var(--gray);
+  -webkit-text-stroke-color: var(--paper);
+}
 /* the leader's: after their big best, on its baseline */
 .leader-hero .stat-rate .hero-now {
   display: inline-flex;

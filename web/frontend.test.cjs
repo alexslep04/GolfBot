@@ -734,7 +734,7 @@ test('match eye toggles remain open across live updates and are isolated by play
 
 test('Solo shows best streak with W-L-D (no win rate) instead of current streak',()=>{
   const h=harness();
-  h.run(`homeData.boards=${JSON.stringify({patch:'1.2.0',solo:[{label:'Alice',best_streak:8,current_streak:3,wins:6,draws:2,losses:2,win_rate:.6},{id:'account:2',label:'Bob',best_streak:5,current_streak:2,wins:4,draws:0,losses:3,win_rate:.57}]})};acesView="solo"`);
+  h.run(`homeData.boards=${JSON.stringify({patch:'1.2.0',solo:[{label:'Alice',best_streak:8,current_streak:3,draws_in_row:0,wins:6,draws:2,losses:2,win_rate:.6},{id:'account:2',label:'Bob',best_streak:5,current_streak:2,draws_in_row:0,wins:4,draws:0,losses:3,win_rate:.57},{id:'account:3',label:'Dee',best_streak:4,current_streak:4,draws_in_row:1,wins:5,draws:1,losses:1,win_rate:.71},{id:'account:4',label:'Cy',best_streak:2,current_streak:0,draws_in_row:0,wins:2,draws:0,losses:4,win_rate:.33}]})};acesView="solo"`);
   const html=h.run('acesPaneHtml()');
   assert.match(html,/Solo Streaks/);
   assert.match(html,/Alice<\/strong> · best streak/);assert.match(html,/aria-label="2\. Bob, best streak 5, 4–3–0"/);
@@ -743,8 +743,12 @@ test('Solo shows best streak with W-L-D (no win rate) instead of current streak'
   assert.doesNotMatch(html,/Current streak|Best reached|currently/);
   // each row's best streak, then the run on now, small, in parentheses, its number in the
   // flame's orange like the best: 🔥5 (🔥2); the leader's card has theirs after the big best
-  assert.match(html,/<span class="streak-num">5<\/span><small class="streak-now">\(<svg[\s\S]*?<\/svg><span class="streak-num">2<\/span>\)<\/small>/);
-  assert.match(html,/<span class="streak-now hero-now">\(<svg[\s\S]*?<\/svg><span class="streak-num">3<\/span>\)<\/span>/);
+  assert.match(html,/<span class="streak-num">5<\/span><small class="streak-now hot">\(<svg[\s\S]*?<\/svg><span class="streak-num">2<\/span>\)<\/small>/);
+  assert.match(html,/<span class="streak-now hero-now hot">\(<svg[\s\S]*?<\/svg><span class="streak-num">3<\/span>\)<\/span>/);
+  // the run on now is lit only while it is running, as at the table: out at zero, and on
+  // notice after a draw (a second draw in a row ends it), so Dee's 4 and Cy's 0 are not hot
+  assert.match(html,/<span class="streak-num">4<\/span><small class="streak-now">\(<svg[\s\S]*?<\/svg><span class="streak-num">4<\/span>\)<\/small>/);
+  assert.match(html,/<span class="streak-num">2<\/span><small class="streak-now">\(<svg[\s\S]*?<\/svg><span class="streak-num">0<\/span>\)<\/small>/);
 });
 
 test('the modifiers bar counts points against the face value of the cards, and previews a staged move',()=>{

@@ -214,7 +214,7 @@ class GuestBoardTests(unittest.TestCase):
         self.service.practice_result('o1', self.account, 0)
         solo = self.service.leaderboard()['solo']
         guest = next(row for row in solo if row['id'] == BOARD_GUESTS)
-        self.assertEqual((guest['best_streak'], guest['current_streak'], guest['wins'], guest['losses']), (2, 1, 3, 1))
+        self.assertEqual((guest['best_streak'], guest['current_streak'], guest['draws_in_row'], guest['wins'], guest['losses']), (2, 1, 0, 3, 1))
         self.assertEqual([row['id'] for row in solo], [BOARD_GUESTS, 'account:one'])
         only_accounts = [row for row in self.service.leaderboard(combine_guests=False)['solo'] if row['id'].startswith('account:')]
         self.assertEqual(Progression._combine_guests(only_accounts, True), only_accounts)

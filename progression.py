@@ -345,8 +345,9 @@ class Progression:
                     'win_rate': games['wins'] / total if total else None}
         if solo:
             best = min(guests, key=lambda row: (-row['best_streak'], row['best_at'] is None, row['best_at'] or 0))
+            running = max(guests, key=lambda row: row['current_streak'])
             combined.update(best_streak=best['best_streak'], best_at=best['best_at'],
-                            current_streak=max(row['current_streak'] for row in guests))
+                            current_streak=running['current_streak'], draws_in_row=running['draws_in_row'])
             order = lambda row: (-row['best_streak'], row['best_at'] is None, row['best_at'] or 0, row['id'])
         else:
             for key in ('mmr', 'game_rating'):
@@ -357,12 +358,13 @@ class Progression:
         return sorted([row for row in rows if row['id'].startswith('account:')] + [combined], key=order)
 
     def _all_time_solo(self, rows):
-        """Each player's solo record over every patch: their best streak ever, and the one they are on."""
+        """Each player's solo record over every patch: their best streak ever, and the one they are on
+        (with its draws in a row: after one draw the run is on notice, a second ends it)."""
         players = {}
-        for patch, player, label, best, current, best_at, games, wins, draws, losses in rows:
+        for patch, player, label, best, current, best_at, games, wins, draws, losses, draws_in_row in rows:
             version = self._patch_version(patch) or ()
             entry = players.setdefault(player, {'id': player, 'label': label, 'best_streak': 0, 'current_streak': 0,
-                                                'best_at': None, 'wins': 0, 'draws': 0, 'losses': 0,
+                                                'draws_in_row': 0, 'best_at': None, 'wins': 0, 'draws': 0, 'losses': 0,
                                                 'games': 0, 'latest': None})
             for key, value in (('games', games), ('wins', wins), ('draws', draws), ('losses', losses)):
                 entry[key] += value
@@ -371,7 +373,7 @@ class Progression:
                 entry['best_streak'], entry['best_at'] = best, best_at
             # a new patch carries the ongoing streak over, so the newest row has it
             if entry['latest'] is None or version >= entry['latest']:
-                entry['latest'], entry['label'], entry['current_streak'] = version, label, current
+                entry['latest'], entry['label'], entry['current_streak'], entry['draws_in_row'] = version, label, current, draws_in_row
         board = []
         for entry in players.values():
             played = entry['wins'] + entry['draws'] + entry['losses']
@@ -388,8 +390,8 @@ class Progression:
             split = self._turn_split(now)
             rated = [row[0] for row in self.db.execute("SELECT id FROM ratings WHERE kind='series' AND wins+draws+losses>0 AND split=?", (split,))]
             entries = {player: {kind: self._rating(player, kind, patch, now) for kind in RATING_KINDS} for player in rated}
-            solo = self.db.execute('''SELECT patch,id,label,best_streak,current_streak,best_at,solo_games,solo_wins,solo_draws,solo_losses
-                FROM progression_players''').fetchall()
+            solo = self.db.execute('''SELECT patch,id,label,best_streak,current_streak,best_at,solo_games,solo_wins,solo_draws,solo_losses,
+                draws_in_row FROM progression_players''').fetchall()
         pvp = []
         for player, entry in entries.items():
             series, game = entry['series'], entry['game']
