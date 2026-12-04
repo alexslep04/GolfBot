@@ -3799,7 +3799,7 @@ function leaderboardBody(tab, result) {
   const heroTag = opens(leader) ? "button" : "section";
   const hero = `<${heroTag}${opens(leader) ? ` type="button" data-stats-player="${e(leader.id)}" aria-label="${says(leader, 1)}"` : ""} class="panel c-p3 stat-hero leader-hero${leader.id === mine ? " mine" : ""}">
       <span class="leader-trophy">${tilted("trophy.fill", 48, { key: "leader-trophy" })}</span>
-      <div class="stat-rate${solo ? " streak-rate" : ""}">${solo ? icon("flame.fill", 44, { key: "leader-flame" }) : ""}${stickerText(String(value(leader)), { split: true, key: "leader-value" })}${solo ? "" : stickerText("MMR", { cls: "pts", key: "leader-elo" })}</div>
+      <div class="stat-rate${solo ? " streak-rate" : ""}">${solo ? icon("flame.fill", 44, { key: "leader-flame" }) : ""}${stickerText(String(value(leader)), { split: true, key: "leader-value" })}${solo ? `<span class="streak-now hero-now">(${icon("flame.fill", 22, { idle: false })}<span class="streak-num">${statNumber(leader.current_streak ?? 0)}</span>)</span>` : stickerText("MMR", { cls: "pts", key: "leader-elo" })}</div>
       <p><span class="lb-hero-ava">${icon(leader.avatar ? avatarIcon(leader.avatar) : "person.fill", 22, { idle: false })}</span><strong class="lb-who">${who(leader)}</strong> ${solo ? "· best streak" : "is on top"}</p>
       <div class="stat-tiles">${tile(record(leader), solo ? "W–L–D" : "series W–L–D")}${solo ? tile(statNumber(leader.wins + leader.draws + leader.losses), "games") : tile(gameRecord(leader), "games W–L–D")}</div>${opens(leader) ? `<span class="leader-open">${glyph("chevron.right", 16)}</span>` : ""}
     </${heroTag}>`;
@@ -3811,11 +3811,11 @@ function leaderboardBody(tab, result) {
       const attrs = opens(row) ? ` type="button" data-stats-player="${e(row.id)}"` : "";
       // Solo: the best streak, then the run on now, small, in parentheses
       const rate = solo
-        ? `${icon("flame.fill", 22, { idle: false })}<span class="streak-num">${statNumber(value(row))}</span><small class="streak-now">(${icon("flame.fill", 14, { idle: false })}${statNumber(row.current_streak ?? 0)})</small>`
+        ? `${icon("flame.fill", 22, { idle: false })}<span class="streak-num">${statNumber(value(row))}</span><small class="streak-now">(${icon("flame.fill", 14, { idle: false })}<span class="streak-num">${statNumber(row.current_streak ?? 0)}</span>)</small>`
         : `${statNumber(value(row))}${settling(row)}<small>MMR</small>`;
       return `<${tag}${attrs} class="list-item board-row c-fw${row.id === mine ? " mine" : ""}" style="--i:${i}" aria-label="${says(row, rank)}">
         <span class="rank">${stickerText(String(rank), { key: `lb-rank:${rank}` })}</span>
-        <div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(row.avatar ? avatarIcon(row.avatar) : "person.fill", 16, { idle: false })}</span><span class="lb-who">${who(row)}</span></strong><small>${solo ? "" : "Series "}${record(row)}${solo ? "" : ` · Games ${gameRecord(row)}`}</small></div>
+        <div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(row.avatar ? avatarIcon(row.avatar) : "person.fill", 16, { idle: false })}</span><span class="lb-who">${who(row)}</span></strong>${solo ? `<small>${record(row)}</small>` : `<small>Series ${record(row)}</small><small>Games ${gameRecord(row)}</small>`}</div>
         <b class="rate">${rate}</b>${opens(row) ? glyph("chevron.right", 16) : ""}
       </${tag}>`;
     })

@@ -61,6 +61,8 @@ test('Aces PvP ranks by MMR, escapes names, formats fractional win rate; it load
   assert.equal((html.match(/board-row/g)||[]).length,1);
   assert.match(html,/<button type="button" data-stats-player="account:2" class="list-item board-row c-fw" style="--i:0" aria-label="2\. Bob, 990 MMR, series 1–3–0, games 5–9–0"/);
   assert.match(html,/990<small>MMR<\/small>/);assert.match(html,/Series 1–3–0/);assert.match(html,/Games 5–9–0/);
+  // (the series record on one line, the games record under it)
+  assert.match(html,/<small>Series 1–3–0<\/small><small>Games 5–9–0<\/small>/);
   assert.doesNotMatch(html,/1,210\?<small>MMR|still settling|leader-foot/);assert.doesNotMatch(html,/Elo/);
   assert.doesNotMatch(html,/50%|25%|win rate/);
   h.run('acesView="solo"');assert.match(h.run('acesPaneHtml()'),/No solo streaks yet/);
@@ -739,8 +741,10 @@ test('Solo shows best streak with W-L-D (no win rate) instead of current streak'
   assert.match(html,/W–L–D/);assert.doesNotMatch(html,/win rate|60%|57%/);
   assert.match(html,/<b>6–2–2<\/b>/);
   assert.doesNotMatch(html,/Current streak|Best reached|currently/);
-  // each row's best streak, then the run on now, small, in parentheses: 🔥5 (🔥2)
-  assert.match(html,/<span class="streak-num">5<\/span><small class="streak-now">\(<svg[\s\S]*?<\/svg>2\)<\/small>/);
+  // each row's best streak, then the run on now, small, in parentheses, its number in the
+  // flame's orange like the best: 🔥5 (🔥2); the leader's card has theirs after the big best
+  assert.match(html,/<span class="streak-num">5<\/span><small class="streak-now">\(<svg[\s\S]*?<\/svg><span class="streak-num">2<\/span>\)<\/small>/);
+  assert.match(html,/<span class="streak-now hero-now">\(<svg[\s\S]*?<\/svg><span class="streak-num">3<\/span>\)<\/span>/);
 });
 
 test('the modifiers bar counts points against the face value of the cards, and previews a staged move',()=>{
