@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from accounts import Accounts
 from match_history import MatchHistory
+import splits
 from progression import PATCH, Progression
 
 
@@ -369,6 +370,102 @@ class ProgressionPatchAndLegacyTests(unittest.TestCase):
             self.history.connection.execute("UPDATE ratings SET rating=1000, rd=30 WHERE id=? AND kind='series'", (B['id'],))
         self.assertEqual(self.service.forfeit_loss([A, B], 1), 0)
         self.assertEqual(self.service.rate_series('zero', [A, B], 0)[1]['delta'], 0)
+
+
+class SplitTests(unittest.TestCase):
+    """Ranked splits: both ratings start over every fortnight, at midnight Eastern between a
+    Sunday and a Monday, and how everyone finished each split is kept."""
+
+    def setUp(self):
+        self.history = MatchHistory()
+        self.addCleanup(self.history.close)
+        self.service = Progression(self.history)
+        self.turn = splits._midnight(splits.FIRST_RESET)  # Monday, December 14th 2026, 00:00 Eastern
+
+    def test_the_calendar_of_splits(self):
+        self.assertEqual(splits.number(self.turn - 1), 1)
+        self.assertEqual(splits.number(self.turn), 2)
+        self.assertEqual(splits.number(self.turn + 13 * 86400 + 3600), 2)
+        self.assertEqual(splits.number(self.turn + 14 * 86400), 3)
+        self.assertEqual(splits.number(self.turn + 100 * 14 * 86400), 102)
+        # the first split is everything before: it has no start, and ends when the second begins
+        self.assertEqual(splits.current(self.turn - 1), {'number': 1, 'starts_at': None, 'ends_at': self.turn})
+        second = splits.current(self.turn + 5 * 86400)
+        self.assertEqual((second['number'], second['starts_at']), (2, self.turn))
+        self.assertEqual(splits.number(second['ends_at'] - 1), 2)
+        self.assertEqual(splits.number(second['ends_at']), 3)
+        self.assertEqual(splits.label(2), 'Split 2')
+        # (a reset is at local midnight however the clocks stand: the split the clocks go
+        # forward in, March 8th to 22nd 2027, is an hour short where the zone data is known)
+        march = splits.current(self.turn + 85 * 86400)
+        self.assertEqual(march['number'], 8)
+        self.assertIn(march['ends_at'] - march['starts_at'], (14 * 86400, 14 * 86400 - 3600))
+        self.assertEqual(splits.number(march['ends_at'] - 1), 8)
+        self.assertEqual(splits.number(march['ends_at']), 9)
+
+    def test_ratings_start_over_at_the_turn_and_the_last_split_is_kept(self):
+        with patch('progression.time.time', return_value=self.turn - 3600):
+            self.service.rate_series('s1', [A, B], 0)
+            self.service.rate_game('g1', [A, B], 0)
+            before = self.service.ratings(A['id'])
+            self.assertEqual((before['series']['rating'], before['series']['wins']), (1162, 1))
+            self.assertEqual(self.service.last_split(A['id']), None)  # no split has ended yet
+            board = self.service.leaderboard(PATCH, combine_guests=False)
+            self.assertEqual([row['id'] for row in board['pvp']], [A['id'], B['id']])
+            self.assertEqual(board['split'], {'number': 1, 'starts_at': None, 'ends_at': self.turn})
+        # the second split: everyone is unrated again, and the board is empty
+        with patch('progression.time.time', return_value=self.turn + 60):
+            fresh = self.service.ratings(A['id'])
+            self.assertEqual(fresh['series'], {'rating': 1000, 'rd': 350, 'provisional': True, 'wins': 0, 'draws': 0, 'losses': 0})
+            self.assertEqual(fresh['game']['rating'], 1000)
+            board = self.service.leaderboard(PATCH, combine_guests=False)
+            self.assertEqual(board['pvp'], [])
+            self.assertEqual(board['split']['number'], 2)
+            self.assertEqual(self.service.mmr(B), 1000)
+            # but how the first split ended is kept: A came first of two on 1162
+            self.assertEqual(self.service.last_split(A['id']), {'number': 1, 'mmr': 1162, 'rank': 1, 'provisional': True})
+            self.assertEqual(self.service.last_split(B['id']), {'number': 1, 'mmr': 838, 'rank': 2, 'provisional': True})
+            self.assertEqual(self.service.last_split('account:nobody'), None)
+            # a first series of the new split moves from level, and the new ratings are the split's
+            moved = self.service.rate_series('s2', [A, B], 1)
+            self.assertEqual([(entry['before'], entry['after']) for entry in moved], [(1000, 838), (1000, 1162)])
+            self.assertGreater(self.service.forfeit_loss([A, B], 1), 0)  # (a forfeit is priced on the new ratings)
+            rows = self.service.leaderboard(PATCH, combine_guests=False)['pvp']
+            self.assertEqual([(row['id'], row['mmr'], row['wins'], row['losses']) for row in rows], [(B['id'], 1162, 1, 0), (A['id'], 838, 0, 1)])
+            self.assertEqual(self.service.last_split(A['id'])['number'], 1)  # (still the last one finished)
+        # the third: the second's final numbers are the last split's now, and someone who sat
+        # it out is still shown as they finished the first
+        C = {'id': 'account:three', 'kind': 'account', 'unique_name': 'three', 'display_name': 'Three'}
+        with patch('progression.time.time', return_value=self.turn + 14 * 86400 + 60):
+            self.service.rate_series('s3', [A, C], 0)
+            self.assertEqual(self.service.last_split(A['id']), {'number': 2, 'mmr': 838, 'rank': 2, 'provisional': True})
+            self.assertEqual(self.service.last_split(B['id'])['number'], 2)
+            self.assertEqual(self.service.last_split(C['id']), None)
+            kept = self.history.connection.execute('SELECT id, kind, split FROM ratings_history ORDER BY split, id, kind').fetchall()
+            self.assertEqual(kept, [(A['id'], 'game', 1), (A['id'], 'series', 1), (B['id'], 'game', 1), (B['id'], 'series', 1),
+                                    (A['id'], 'series', 2), (B['id'], 'series', 2)])
+
+    def test_ratings_from_before_splits_belong_to_the_first(self):
+        # a live database from before: a ratings table with no split column, with ratings in it
+        history = MatchHistory()
+        self.addCleanup(history.close)
+        with history.connection:
+            history.connection.execute("""CREATE TABLE ratings (id TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL,
+                rating REAL NOT NULL, rd REAL NOT NULL, volatility REAL NOT NULL, wins INTEGER NOT NULL DEFAULT 0,
+                draws INTEGER NOT NULL DEFAULT 0, losses INTEGER NOT NULL DEFAULT 0, played_at REAL, patch TEXT NOT NULL,
+                PRIMARY KEY(id, kind))""")
+            history.connection.execute("INSERT INTO ratings VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                       (A['id'], 'series', 'One', 1240.0, 60.0, 0.06, 9, 0, 3, self.turn - 86400, PATCH))
+        service = Progression(history)
+        with patch('progression.time.time', return_value=self.turn - 3600):
+            self.assertEqual(service.ratings(A['id'])['series']['rating'], 1240)
+            self.assertEqual(service.leaderboard(PATCH, combine_guests=False)['pvp'][0]['mmr'], 1240)
+        with patch('progression.time.time', return_value=self.turn + 60):
+            self.assertEqual(service.ratings(A['id'])['series']['rating'], 1000)
+            self.assertEqual(service.last_split(A['id']), {'number': 1, 'mmr': 1240, 'rank': 1, 'provisional': False})
+        # (opening the same database again adds nothing twice)
+        Progression(history)
+        self.assertEqual(history.connection.execute("SELECT COUNT(*) FROM ratings_history").fetchone()[0], 1)
 
 
 if __name__ == '__main__':

@@ -205,21 +205,27 @@ class Patch140Tests(unittest.TestCase):
         self.assertIn('up_in', state['game'])
 
     # ---------- invite links, accounts ----------
-    def test_joining_by_invite_link_counts_once_for_the_host(self):
+    def test_joining_a_table_by_its_link_no_longer_counts_for_spreading_the_gospel(self):
+        # (the record counts people who signed up for Golf through a player's invite link:
+        # see test_friends. A table's link still says how its guests came, nothing more.)
         table = self.client.post('/api/lobbies', json={'username': 'Host', 'game_type': 'many'}).json()
-        friends = [self.player() for _ in range(3)]
+        friends = [self.player() for _ in range(2)]
         url = f"/api/lobbies/{table['id']}/join"
         friends[0].post(url, json={'username': 'Ann', 'via': 'link'}).raise_for_status()
-        friends[1].post(url, json={'username': 'Bob', 'via': 'link'}).raise_for_status()
-        friends[2].post(url, json={'username': 'Cy'}).raise_for_status()  # from the list of open tables: no link
-        self.assertEqual([(row['label'], row['count']) for row in self.store.accounts.invite_counts()], [('Host', 2)])
-        # the same friend coming back through another link of the host's is still one person
-        friends[0].post(f"/api/lobbies/{table['id']}/leave").raise_for_status()
-        friends[0].post(url, json={'username': 'Ann', 'via': 'link'}).raise_for_status()
-        self.assertEqual(self.store.accounts.invite_counts()[0]['count'], 2)
-        gospel = self.client.get('/api/leaderboards').json()['records']['gospel']
-        self.assertEqual((gospel['label'], gospel['count']), ('Host', 2))
+        friends[1].post(url, json={'username': 'Bob'}).raise_for_status()
+        self.assertEqual(self.store.accounts.invite_counts(), [])
+        self.assertIsNone(self.client.get('/api/leaderboards').json()['records']['gospel'])
         self.assertEqual(friends[1].post(url, json={'username': 'Bob', 'via': 'email'}).status_code, 422)
+        # sign-ups are counted once a pair, and ranked most first
+        self.store.accounts.record_signup('account:host', 'account:ann', 'Host', now=1)
+        self.store.accounts.record_signup('account:host', 'account:ann', 'Host', now=2)
+        self.store.accounts.record_signup('account:host', 'account:bob', 'Hosty', now=3)
+        self.store.accounts.record_signup('account:ann', 'account:cy', 'Ann', now=4)
+        self.store.accounts.record_signup('account:ann', 'account:ann', 'Ann', now=5)  # (nobody signs themselves up)
+        self.assertEqual([(row['id'], row['label'], row['count'], row['at']) for row in self.store.accounts.invite_counts()],
+                         [('account:host', 'Hosty', 2, 3), ('account:ann', 'Ann', 1, 4)])
+        gospel = self.client.get('/api/leaderboards').json()['records']['gospel']
+        self.assertEqual((gospel['label'], gospel['count']), ('Hosty', 2))
 
     def test_the_newest_account_is_the_newest_recruit(self):
         self.assertIsNone(self.store.accounts.newest())

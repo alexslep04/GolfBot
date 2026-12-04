@@ -28,7 +28,7 @@ function harness({debug=false}={}) {
     location:{pathname:'/golf/',search:'',origin:'https://example.test'},
     history:{replaceState(){},pushState(){}},localStorage:{getItem(){return null;},setItem(){}},
     setTimeout(){return 1;},clearTimeout(){},setInterval(){},clearInterval(){},confirm:()=>true,
-    fetch:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>({pvp:[{label:'Alice <admin>',mmr:1210,provisional:true,wins:3,draws:1,losses:2,win_rate:.5,games:{wins:11,draws:2,losses:9}}],solo:[],patch:'1.2.0'})};}
+    fetch:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>({pvp:[{label:'Alice <admin>',mmr:1210,provisional:true,wins:3,draws:1,losses:2,win_rate:.5,games:{wins:11,draws:2,losses:9}},{id:'account:2',label:'Bob',mmr:990,provisional:false,wins:1,draws:0,losses:3,win_rate:.25,games:{wins:5,draws:0,losses:9}}],solo:[],patch:'1.2.0',split:{number:1,starts_at:null,ends_at:Date.now()/1000+9.5*86400}})};}
   });
   for(const file of ['icons.js','ui.js','board.js','gamepad.js','tournament.js','tabs.js','app.js']) {
     // debug: a debug server's page, as far as ui.js's theme list goes (app.js's
@@ -52,11 +52,17 @@ test('Aces PvP ranks by MMR, escapes names, formats fractional win rate; it load
   h.run('acesView="pvp"');
   const html=h.run('acesPaneHtml()');
   assert.match(html,/PvP Rankings/);
-  // the leader's card and a ranked row for each player, with MMR (still settling: "?") and the series W–L–D (no win rate)
-  assert.match(html,/class="panel c-p3 stat-hero leader-hero"/);assert.match(html,/class="list-item board-row c-p3"/);
-  assert.match(html,/1,210\?<small>MMR<\/small>/);assert.match(html,/Series 3–2–1/);assert.match(html,/series W–L–D/);
-  assert.match(html,/Games 11–9–2/);assert.doesNotMatch(html,/still settling|leader-foot/);assert.doesNotMatch(html,/Elo/);
-  assert.match(html,/Alice &lt;admin&gt;/);assert.doesNotMatch(html,/50%|win rate/);
+  // the split under way and how long it has left, under the title
+  assert.match(html,/Split 1 · ends in 10 days/);
+  // the leader's card stands in for their row (a guest's opens nothing), then a row for everyone
+  // from #2, with MMR (still settling: "?") and the series W–L–D (no win rate)
+  assert.match(html,/<section class="panel c-p3 stat-hero leader-hero"/);assert.doesNotMatch(html,/board-row c-p3/);
+  assert.match(html,/Alice &lt;admin&gt;<\/strong> is on top/);assert.match(html,/<b>3–2–1<\/b><span>series W–L–D<\/span>/);assert.match(html,/<b>11–9–2<\/b><span>games W–L–D<\/span>/);
+  assert.equal((html.match(/board-row/g)||[]).length,1);
+  assert.match(html,/<button type="button" data-stats-player="account:2" class="list-item board-row c-fw" style="--i:0" aria-label="2\. Bob, 990 MMR, series 1–3–0, games 5–9–0"/);
+  assert.match(html,/990<small>MMR<\/small>/);assert.match(html,/Series 1–3–0/);assert.match(html,/Games 5–9–0/);
+  assert.doesNotMatch(html,/1,210\?<small>MMR|still settling|leader-foot/);assert.doesNotMatch(html,/Elo/);
+  assert.doesNotMatch(html,/50%|25%|win rate/);
   h.run('acesView="solo"');assert.match(h.run('acesPaneHtml()'),/No solo streaks yet/);
   // the views sit above the tab bar, the one showing marked
   assert.match(h.run('acesTabsHtml()'),/data-aces-view="solo" aria-pressed="true"/);
@@ -81,8 +87,11 @@ test('Your stats (once Advanced stats) are yours against everyone, over every ga
 
 test('PVP ranks by MMR from series, with games counted apart; Solo is all time',()=>{
   const h=harness();
-  const pvp=h.run('leaderboardBody("pvp",{patch:"1.4.0",pvp:[{id:"account:1",label:"Ann",mmr:1040,provisional:false,wins:7,draws:1,losses:4,win_rate:.58,game_rating:1090,games:{wins:30,draws:2,losses:21}}]})');
-  assert.match(pvp,/Series 7–4–1/);assert.match(pvp,/Games 30–21–2/);assert.match(pvp,/1,040<small>MMR<\/small>/);
+  const pvp=h.run('leaderboardBody("pvp",{patch:"1.4.0",pvp:[{id:"account:1",label:"Ann",mmr:1040,provisional:false,wins:7,draws:1,losses:4,win_rate:.58,game_rating:1090,games:{wins:30,draws:2,losses:21}},{id:"account:2",label:"Bob",mmr:1012,provisional:true,wins:2,draws:0,losses:5,games:{wins:8,draws:1,losses:19}}]})');
+  // (the leader's card is a button to their profile, read out as their row would be)
+  assert.match(pvp,/<button type="button" data-stats-player="account:1" aria-label="1\. Ann, 1040 MMR, series 7–4–1, games 30–21–2" class="panel c-p3 stat-hero leader-hero">/);
+  assert.match(pvp,/<span class="leader-open">/);assert.match(pvp,/<b>7–4–1<\/b>/);assert.match(pvp,/<b>30–21–2<\/b>/);
+  assert.match(pvp,/Series 2–5–0/);assert.match(pvp,/Games 8–19–1/);assert.match(pvp,/1,012\?<small>MMR<\/small>/);assert.doesNotMatch(pvp,/1,040<small>MMR/);
   // the game rating is not on the board (it is in Advanced stats), and MMR is not tied to a patch
   assert.doesNotMatch(pvp,/1,090/);assert.doesNotMatch(pvp,/Patch 1\.4\.0/);assert.doesNotMatch(pvp,/still settling/);
   assert.match(h.run('leaderboardBody("pvp",{pvp:[]})'),/Finish a Ranked series to get on the board/);
@@ -508,12 +517,15 @@ test('a profile shows who the player is, their numbers, how they compare with yo
   const h=harness();
   h.run('session.account={id:"me",unique_name:"spence"};session.avatar="dog"');
   const profile={id:'account:42',label:'Nathan',unique_name:'nathan',avatar:'dog',status:'offline',last_seen:Date.now()/1000-180,friend:'none',self:false,mmr:1320,provisional:false,pvp_streak:5,solo_streak:8,seconds_played:187200,
-    personal:{highest_mmr:{mmr:1320,at:1},pvp_streak:{streak:5,at:2}},mine:{highest_mmr:{mmr:1210,at:3}}};
+    last_split:{number:1,mmr:1240,rank:2,provisional:false},personal:{highest_mmr:{mmr:1320,at:1},pvp_streak:{streak:5,at:2}},mine:{highest_mmr:{mmr:1210,at:3}}};
   const side=(label,unique,rounds)=>({profile:{id:label,label,unique_name:unique},overall:{rounds,round_win_rate:0.563,average_turns:11.3},ratings:{series:{rating:1146,rd:132,provisional:true}}});
   const html=h.run(`profileHtml(${JSON.stringify(profile)},${JSON.stringify({player:side('Nathan','nathan',668),comparison:side('You','spence',398)})})`);
   assert.match(html,/class="profile-name">Nathan<small>1,?320<\/small>/);assert.match(html,/@nathan · active 3m ago/);
   assert.match(html,/data-profile-friend="nathan"[^]*?Add friend/);
-  for(const text of ['Current MMR','Solo Win Streak','PvP Win Streak','Time Played','Compare Players','Other Player','@nathan','@spence','Games played','Avg turns per game']) assert.match(html,new RegExp(text));
+  for(const text of ['Current MMR','Last Split','Solo Win Streak','PvP Win Streak','Time Played','Compare Players','Other Player','@nathan','@spence','Games played','Avg turns per game']) assert.match(html,new RegExp(text));
+  // (how they finished the last Ranked split; a profile without one has no such row)
+  assert.match(html,/Last Split<\/strong><\/div><b class="rate">1,240<small>MMR<\/small>/);
+  assert.doesNotMatch(h.run('profileNumbersHtml({mmr:1000})'),/Last Split/);
   assert.match(html,/aria-label="Their Records"/);assert.match(html,/Your best/);
   assert.match(html,/aria-label="Their Flags"/);
   // only the flags they have completed are shown, in their own color (none yet: a line says so)
@@ -720,15 +732,15 @@ test('match eye toggles remain open across live updates and are isolated by play
 
 test('Solo shows best streak with W-L-D (no win rate) instead of current streak',()=>{
   const h=harness();
-  h.run(`homeData.boards=${JSON.stringify({patch:'1.2.0',solo:[{label:'Alice',best_streak:8,current_streak:3,wins:6,draws:2,losses:2,win_rate:.6}]})};acesView="solo"`);
+  h.run(`homeData.boards=${JSON.stringify({patch:'1.2.0',solo:[{label:'Alice',best_streak:8,current_streak:3,wins:6,draws:2,losses:2,win_rate:.6},{id:'account:2',label:'Bob',best_streak:5,current_streak:2,wins:4,draws:0,losses:3,win_rate:.57}]})};acesView="solo"`);
   const html=h.run('acesPaneHtml()');
   assert.match(html,/Solo Streaks/);
-  assert.match(html,/best streak/);assert.match(html,/best streak 8/);
-  assert.match(html,/W–L–D/);assert.doesNotMatch(html,/win rate|60%/);
-  assert.match(html,/6–2–2/);
-  assert.doesNotMatch(html,/Current streak|Best reached/);
-  // each row's current streak sits beside its best, small
-  assert.match(html,/class="streak-now">currently 3</);
+  assert.match(html,/Alice<\/strong> · best streak/);assert.match(html,/aria-label="2\. Bob, best streak 5, 4–3–0"/);
+  assert.match(html,/W–L–D/);assert.doesNotMatch(html,/win rate|60%|57%/);
+  assert.match(html,/<b>6–2–2<\/b>/);
+  assert.doesNotMatch(html,/Current streak|Best reached|currently/);
+  // each row's best streak, then the run on now, small, in parentheses: 🔥5 (🔥2)
+  assert.match(html,/<span class="streak-num">5<\/span><small class="streak-now">\(<svg[\s\S]*?<\/svg>2\)<\/small>/);
 });
 
 test('the modifiers bar counts points against the face value of the cards, and previews a staged move',()=>{
@@ -1215,35 +1227,35 @@ test('dates within the last 24 hours read as how long ago',()=>{
 test('the emote bar shows the emotes chosen in Settings > Emotes, in their order, with the sayings in two rows',()=>{
   const h=harness();const bar=kind=>h.run(`emoteBar("${kind}").join()`);
   // (What a save! is a secret flag's to unlock: off the bar until it is earned)
-  assert.equal(bar('words'),'luck,thanks,oops,wow,ofc,tempo');assert.ok(h.run('!flagUnlocked("word","save") && !flagUnlocked("word","ranked")'));
+  assert.equal(bar('words'),'luck,thanks,oops,wow,ofc,tempo,wellplayed');assert.ok(h.run('!flagUnlocked("word","save") && !flagUnlocked("word","ranked")'));
   h.run('myFlags.emotes=["save","ranked"]');
   assert.equal(h.run('emoteNames.ranked'),'Join Ranked!');assert.ok(h.run('TEXT_EMOTES.includes("ranked")'));
   // every face there is to pick starts on the bar (the newer faces are hidden for now, and
   // Heart is the Cupid's porcelain throne flag's: held back until it is earned)
-  assert.equal(h.run('FACE_EMOTES.join()'),'unamused,shocked,laughing,cackling,nervous,pogcat,giveheart,crocscreech,poop');
+  assert.equal(h.run('FACE_EMOTES.join()'),'unamused,shocked,laughing,cackling,nervous,pogcat,giveheart,crocscreech,poop,doyouknow');
   assert.equal(bar('faces'),'unamused,shocked,laughing,cackling,nervous');assert.ok(h.run('!flagUnlocked("word","giveheart")'));
   assert.doesNotMatch(h.run('emoteEditHtml()'),/giveheart/);
   // (every one, that is, but those a flag holds back: Rushing. and Dragging. until earned)
-  assert.equal(bar('words'),'luck,thanks,oops,wow,save,ofc,tempo,ranked');assert.ok(h.run('!flagUnlocked("word","rushing") && flagUnlocked("word","luck")'));
+  assert.equal(bar('words'),'luck,thanks,oops,wow,save,ofc,tempo,ranked,wellplayed');assert.ok(h.run('!flagUnlocked("word","rushing") && flagUnlocked("word","luck")'));
   h.run('state={status:"playing"}');
   let html=h.run('emoteButtons()');
-  assert.equal(html.match(/data-emote="/g).length,13);
+  assert.equal(html.match(/data-emote="/g).length,14);
   // the sayings in two rows: the first half over the rest
   const rows=html=>[...html.matchAll(/<div class="emote-words-row">(.*?)<\/div>/g)].map(row=>[...row[1].matchAll(/data-emote="(\w+)"/g)].map(m=>m[1]).join());
-  assert.deepEqual(rows(html),['luck,thanks,oops,wow','save,ofc,tempo,ranked']);
+  assert.deepEqual(rows(html),['luck,thanks,oops,wow,save','ofc,tempo,ranked,wellplayed']);
   assert.doesNotMatch(h.run('emoteEditHtml()'),/aria-label="Add /); // none left off
   // on the bar: a tap chooses (and shows the x that takes it off), a tap on another trades places
-  h.run('pickEmote("words","ranked")');assert.equal(bar('words'),'luck,thanks,oops,wow,save,ofc,tempo,ranked');
+  h.run('pickEmote("words","ranked")');assert.equal(bar('words'),'luck,thanks,oops,wow,save,ofc,tempo,ranked,wellplayed');
   html=h.run('emoteEditHtml()');
   assert.match(html,/data-emote-pick="words:ranked" aria-pressed="true"/);assert.match(html,/data-emote-drop="words:ranked" aria-label="Take Join Ranked! off your bar"/);
   assert.equal(html.match(/data-emote-drop=/g).length,1);
-  h.run('pickEmote("words","luck")');assert.equal(bar('words'),'ranked,thanks,oops,wow,save,ofc,tempo,luck');
+  h.run('pickEmote("words","luck")');assert.equal(bar('words'),'ranked,thanks,oops,wow,save,ofc,tempo,luck,wellplayed');
   assert.doesNotMatch(h.run('emoteEditHtml()'),/data-emote-drop=|aria-pressed="true"/);
   // a second tap on the chosen one lets it go; one chosen of the other kind trades nothing
   h.run('pickEmote("faces","shocked");pickEmote("faces","shocked");pickEmote("faces","unamused");pickEmote("words","oops");pickEmote("words","wow")');
-  assert.equal(bar('faces'),'unamused,shocked,laughing,cackling,nervous');assert.equal(bar('words'),'ranked,thanks,wow,oops,save,ofc,tempo,luck');
+  assert.equal(bar('faces'),'unamused,shocked,laughing,cackling,nervous');assert.equal(bar('words'),'ranked,thanks,wow,oops,save,ofc,tempo,luck,wellplayed');
   // taken off, an emote leaves the bar (an odd number puts the extra saying in the top row); one left off joins the end with a tap
-  h.run('dropEmote("faces","cackling");dropEmote("words","save");dropEmote("words","ofc");dropEmote("words","tempo")');
+  h.run('dropEmote("faces","cackling");dropEmote("words","save");dropEmote("words","ofc");dropEmote("words","tempo");dropEmote("words","wellplayed")');
   assert.equal(bar('faces'),'unamused,shocked,laughing,nervous');assert.equal(bar('words'),'ranked,thanks,wow,oops,luck');
   html=h.run('emoteButtons()');assert.doesNotMatch(html,/cackling/);assert.deepEqual(rows(html),['ranked,thanks,wow','oops,luck']);
   assert.match(h.run('emoteEditHtml()'),/data-emote-pick="words:tempo"  aria-label="Add Not my tempo\. to your bar"/);
@@ -1352,7 +1364,7 @@ test('a mouse wheel turned up or down scrolls an emote strip sideways',()=>{
 test('an emote added to the game later starts off the bar, for a new player and for one with a saved bar',()=>{
   const fresh=harness();fresh.run('myFlags.emotes=["save","ranked"]');
   fresh.run('TEXT_EMOTES.push("later");emoteNames.later="Later!";FACE_EMOTES.push("smug");emoteNames.smug="Smug"');
-  assert.equal(fresh.run('emoteBar("words").join()'),'luck,thanks,oops,wow,save,ofc,tempo,ranked');
+  assert.equal(fresh.run('emoteBar("words").join()'),'luck,thanks,oops,wow,save,ofc,tempo,ranked,wellplayed');
   assert.equal(fresh.run('emoteBar("faces").join()'),'unamused,shocked,laughing,cackling,nervous');
   const edit=fresh.run('emoteEditHtml()');
   assert.match(edit,/aria-label="Add Later! to your bar"/);assert.match(edit,/aria-label="Add Smug to your bar"/);
@@ -1364,7 +1376,7 @@ test('an emote added to the game later starts off the bar, for a new player and 
   assert.equal(fresh.run('unchosenEmotes({emoteWords:"luck,thanks,oops,wow"}).emoteWords'),'luck,thanks,oops,wow');
   const h=harness();
   h.run('session.account={id:1,unique_name:"me"};session.preferences={emoteWords:"luck,thanks,oops,wow,save",emoteFaces:"nervous"};syncPrefs()');
-  assert.equal(h.run('prefs.emoteWords'),'luck,thanks,oops,wow,save,ofc,tempo,ranked');assert.equal(h.run('prefs.emoteFaces'),'nervous');
+  assert.equal(h.run('prefs.emoteWords'),'luck,thanks,oops,wow,save,ofc,tempo,ranked,wellplayed');assert.equal(h.run('prefs.emoteFaces'),'nervous');
 });
 test('Settings has a Reduce motion switch, off unless chosen',()=>{
   const h=harness();

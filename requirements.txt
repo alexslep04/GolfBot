@@ -3,3 +3,4 @@ uvicorn==0.54.0
 websockets==17.2
 google-auth[requests]==2.62.0
 pywebpush==2.5.0
+tzdata==2026.6  # (time zone data where the system has none, such as Windows: Ranked splits turn at Eastern midnight)

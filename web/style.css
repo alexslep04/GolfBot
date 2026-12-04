@@ -5948,13 +5948,49 @@ button:disabled > .haptic-switch {
   font-size: 1.3rem;
   opacity: 0.7;
 }
-/* Solo: the current streak, small and quiet, sitting on the bottom line to the
-   left of the best */
+/* Solo: the run on now, small and quiet, in parentheses after the best (with a
+   small flame of its own) */
 .board-row .rate .streak-now {
-  align-self: flex-end;
-  margin-right: 0.4rem;
-  font: 700 1.2rem/1.2 var(--text);
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.2rem;
+  font: 700 1.3rem/1 var(--round);
+  opacity: 0.75;
   white-space: nowrap;
+}
+.board-row .rate .streak-now .ico {
+  margin: 0 0.05rem;
+}
+/* the leader's card stands in for their row: it opens them as a row does (a chevron
+   in its corner says so), and the rows under it start at #2 */
+.leader-hero {
+  width: 100%;
+}
+.leader-hero .leader-open {
+  position: absolute;
+  top: 1.2rem;
+  right: 1.2rem;
+  opacity: 0.7;
+}
+/* a long name is cut short with an ellipsis, never run on to a second line */
+.board-row .grow,
+.board-row .lb-name {
+  min-width: 0;
+}
+.board-row .lb-who {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.leader-hero p .lb-who {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }
 /* Records: one card per all-time best, two to a row where there is room */
 .records {
@@ -7479,6 +7515,39 @@ button:disabled > .haptic-switch {
 .flag-grid .record-card > .record-ico {
   top: -2.2rem;
   left: -1.4rem;
+}
+/* Flag Complete!: the sheet a newly earned flag is claimed from (see claimSheet): purple,
+   its title beside a pair of flags, each flag's card in one column, and Claim below */
+.claim-sheet .claim-head {
+  align-items: center;
+  justify-content: center;
+  gap: 1.2rem;
+  margin-bottom: 0.6rem;
+}
+.claim-sheet .claim-head h2 {
+  flex: none;
+  font-size: 2.8rem;
+}
+.claim-sheet .claim-ico {
+  display: grid;
+  place-items: center;
+}
+.claim-sheet .claim-sub {
+  margin: 0 0 0.4rem;
+  text-align: center;
+  font-size: 1.5rem;
+  opacity: 0.8;
+}
+.claim-sheet .flag-grid {
+  grid-template-columns: 1fr;
+  margin-top: 2.6rem;
+}
+.claim-sheet .flag-col:empty {
+  display: none;
+}
+.claim-sheet .claim-btn {
+  width: 100%;
+  margin-top: 2.6rem;
 }
 /* how far along a flag not yet earned is: a sticker percent to the right of the hourglass,
    in its colors */

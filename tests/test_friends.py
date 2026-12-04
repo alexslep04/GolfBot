@@ -45,6 +45,20 @@ class FriendsTests(unittest.TestCase):
         friends.remove("a", "b")
         self.assertEqual(friends.counts(), [("c", 2, 6), ("a", 1, 4), ("b", 1, 6)])
 
+    def test_befriending_outright_makes_or_accepts_a_friendship(self):
+        friends = Friends(MatchHistory())
+        self.assertTrue(friends.befriend("a", "b", now=1))
+        self.assertTrue(friends.are_friends("a", "b"))
+        self.assertEqual(friends.list("a"), [{"id": "b", "status": "friend", "since": 1}])
+        self.assertFalse(friends.befriend("b", "a", now=2))  # already friends: nothing changes
+        self.assertEqual(friends.list("a"), [{"id": "b", "status": "friend", "since": 1}])
+        # a request between the two, either way, is simply accepted
+        friends.request("c", "a", now=3)
+        self.assertTrue(friends.befriend("a", "c", now=4))
+        self.assertEqual(friends.list("c"), [{"id": "a", "status": "friend", "since": 4}])
+        with self.assertRaises(ValueError):
+            friends.befriend("a", "a")
+
     def test_last_seen_keeps_the_latest_time_and_avatar(self):
         friends = Friends(MatchHistory())
         friends.seen("a", "dog", now=10)
@@ -55,7 +69,7 @@ class FriendsTests(unittest.TestCase):
 class FriendsServerTests(unittest.TestCase):
     def setUp(self):
         self.store = Store()
-        self.app = create_app(self.store)
+        self.app = create_app(self.store, 'test.apps.googleusercontent.com')
         self.context = ExitStack()
         self.addCleanup(self.context.close)
 
@@ -176,3 +190,43 @@ class FriendsServerTests(unittest.TestCase):
         guest.get('/api/session')
         self.assertFalse(guest.get('/api/friends').json()['signed_in'])
         self.assertEqual(guest.post('/api/friends', json={'unique_name': 'ann'}).status_code, 403)
+
+    def test_signing_up_through_an_invite_link_makes_friends_and_counts_for_the_inviter(self):
+        from unittest import mock
+        ann = self.signed_in('ann-sub', 'ann', 'Ann')
+        ann.post('/api/presence', json={'username': 'Ann', 'avatar': 'dog', 'visible': True})
+        self.assertEqual(ann.get('/api/invite/Ann').json(), {'unique_name': 'ann', 'display_name': 'Ann', 'avatar': 'dog'})
+        self.assertEqual(ann.get('/api/invite/nobody').status_code, 404)
+        # a newcomer opens Ann's link, signs in with Google and chooses a unique name
+        newcomer = self.context.enter_context(TestClient(self.app))
+        session = newcomer.get('/api/session').json()
+        with mock.patch('server.verify_google_token', return_value='new-sub'):
+            newcomer.post('/api/auth/google', json={'credential': 'token', 'csrf_token': session['csrf_token']}).raise_for_status()
+        named = newcomer.post('/api/account/name', json={'unique_name': 'Newbie', 'invited_by': '@Ann', 'csrf_token': session['csrf_token']}).json()
+        self.assertEqual(named['invited_by'], {'unique_name': 'ann', 'display_name': 'Ann'})
+        self.assertEqual(named['username'], 'newbie')  # (a display name starts as the unique name)
+        self.assertEqual([friend['unique_name'] for friend in ann.get('/api/friends').json()['friends']], ['newbie'])
+        self.assertEqual([friend['unique_name'] for friend in newcomer.get('/api/friends').json()['friends']], ['ann'])
+        self.assertEqual([(row['label'], row['count']) for row in self.store.accounts.invite_counts()], [('Ann', 1)])
+        gospel = ann.get('/api/leaderboards').json()['records']['gospel']
+        self.assertEqual((gospel['label'], gospel['count']), ('Ann', 1))
+        # someone with an account already, signing in through the link: friends, but no sign-up
+        bo = self.signed_in('bo-sub', 'bobo', 'Bo')
+        csrf = bo.get('/api/session').json()['csrf_token']
+        self.assertEqual(bo.post('/api/invite/accept', json={'unique_name': 'ann', 'csrf_token': csrf}).json()['invited_by']['unique_name'], 'ann')
+        self.assertEqual(sorted(friend['unique_name'] for friend in ann.get('/api/friends').json()['friends']), ['bobo', 'newbie'])
+        self.assertEqual(self.store.accounts.invite_counts()[0]['count'], 1)
+        # your own link, or nobody's, makes no friend; a guest has no account to befriend with
+        self.assertEqual(bo.post('/api/invite/accept', json={'unique_name': 'bobo', 'csrf_token': csrf}).status_code, 404)
+        self.assertEqual(bo.post('/api/invite/accept', json={'unique_name': 'nobody', 'csrf_token': csrf}).status_code, 404)
+        guest = self.context.enter_context(TestClient(self.app))
+        guest_csrf = guest.get('/api/session').json()['csrf_token']
+        self.assertEqual(guest.post('/api/invite/accept', json={'unique_name': 'ann', 'csrf_token': guest_csrf}).status_code, 403)
+        # a sign-up with nobody's link, or your own, is simply a sign-up
+        other = self.context.enter_context(TestClient(self.app))
+        session = other.get('/api/session').json()
+        with mock.patch('server.verify_google_token', return_value='other-sub'):
+            other.post('/api/auth/google', json={'credential': 'token', 'csrf_token': session['csrf_token']}).raise_for_status()
+        named = other.post('/api/account/name', json={'unique_name': 'other', 'invited_by': 'nobody', 'csrf_token': session['csrf_token']}).json()
+        self.assertIsNone(named['invited_by'])
+        self.assertEqual(self.store.accounts.invite_counts()[0]['count'], 1)

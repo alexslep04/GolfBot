@@ -8,12 +8,16 @@ import json
 import time
 
 import glicko
+import splits
 from patches import PATCH_VERSION as PATCH  # one release label for the whole server
 
 GUESTS_ID = 'guests'  # the single row every guest shares on a leaderboard
 # Everyone has two Glicko-2 ratings: one moved by each Ranked series (their MMR,
-# which the PVP leaderboard ranks) and one moved by each Ranked game.
+# which the PVP leaderboard ranks) and one moved by each Ranked game. Both start
+# over with each Ranked split (splits.py): the ratings table holds the split under
+# way, and ratings_history every finished split's final numbers.
 RATING_KINDS = ('series', 'game')
+RATING_FIELDS = ('label', 'rating', 'rd', 'volatility', 'wins', 'draws', 'losses', 'played_at', 'patch')
 
 
 class Progression:
@@ -44,6 +48,16 @@ class Progression:
                 wins INTEGER NOT NULL DEFAULT 0, draws INTEGER NOT NULL DEFAULT 0,
                 losses INTEGER NOT NULL DEFAULT 0, played_at REAL, patch TEXT NOT NULL,
                 PRIMARY KEY(id, kind))""")
+            # the Ranked split each rating belongs to (ratings from before splits are the first's)
+            if 'split' not in {row[1] for row in self.db.execute('PRAGMA table_info(ratings)')}:
+                self.db.execute("ALTER TABLE ratings ADD COLUMN split INTEGER NOT NULL DEFAULT 1")
+            # every finished split's final ratings, as they stood when it ended
+            self.db.execute("""CREATE TABLE IF NOT EXISTS ratings_history (
+                id TEXT NOT NULL, kind TEXT NOT NULL, split INTEGER NOT NULL, label TEXT NOT NULL,
+                rating REAL NOT NULL, rd REAL NOT NULL, volatility REAL NOT NULL,
+                wins INTEGER NOT NULL DEFAULT 0, draws INTEGER NOT NULL DEFAULT 0,
+                losses INTEGER NOT NULL DEFAULT 0, played_at REAL, patch TEXT NOT NULL,
+                PRIMARY KEY(id, kind, split))""")
             columns = {row[1] for row in self.db.execute('PRAGMA table_info(progression_players)')}
             if 'solo_wins' not in columns:
                 for column in ('solo_wins', 'solo_draws', 'solo_losses'):
@@ -129,15 +143,29 @@ class Progression:
         if winner is not None and (type(winner) is not int or winner not in (0, 1)):
             raise ValueError('Winner must be seat 0, seat 1, or None.')
 
+    def _turn_split(self, now):
+        """The Ranked split under way at `now`. When a new one has begun since the ratings
+        were last looked at, every rating of the split before is put away in
+        ratings_history (as it stood when the split ended) and taken out of play: everyone
+        starts the new split level. Called inside the lock and a transaction."""
+        split = splits.number(now)
+        if split != getattr(self, '_split_seen', None):
+            self.db.execute("""INSERT OR IGNORE INTO ratings_history(id,kind,split,label,rating,rd,volatility,
+                wins,draws,losses,played_at,patch) SELECT id,kind,split,label,rating,rd,volatility,
+                wins,draws,losses,played_at,patch FROM ratings WHERE split != ? AND wins+draws+losses > 0""", (split,))
+            self.db.execute("DELETE FROM ratings WHERE split != ?", (split,))
+            self._split_seen = split
+        return split
+
     def _rating(self, player_id, kind, patch, now):
         """One rating as it stands right now: less certain after a new patch (once) and
         after time away. Someone never rated starts level, and as unsure as can be."""
-        row = self.db.execute("""SELECT label,rating,rd,volatility,wins,draws,losses,played_at,patch
-            FROM ratings WHERE id=? AND kind=?""", (player_id, kind)).fetchone()
+        row = self.db.execute(f"""SELECT {','.join(RATING_FIELDS)} FROM ratings WHERE id=? AND kind=?""",
+                              (player_id, kind)).fetchone()
         if row is None:
             return {'label': None, 'rating': glicko.START, 'rd': glicko.START_RD, 'volatility': glicko.START_VOL,
                     'wins': 0, 'draws': 0, 'losses': 0, 'played_at': None, 'patch': patch}
-        entry = dict(zip(('label', 'rating', 'rd', 'volatility', 'wins', 'draws', 'losses', 'played_at', 'patch'), row))
+        entry = dict(zip(RATING_FIELDS, row))
         if entry['patch'] != patch:
             entry['rd'] = glicko.widen(entry['rd'])
         if entry['played_at'] is not None:
@@ -152,6 +180,7 @@ class Progression:
             previous = self._event(event_id, mode, patch)
             if previous is not None:
                 return previous
+            split = self._turn_split(now)
             before = [self._rating(identity['id'], kind, patch, now) for identity in participants]
             result = []
             for seat, identity in enumerate(participants):
@@ -160,13 +189,13 @@ class Progression:
                 rating, rd, volatility = glicko.update((mine['rating'], mine['rd'], mine['volatility']),
                                                        [((theirs['rating'], theirs['rd']), score)])
                 label = self._label(identity)
-                self.db.execute("""INSERT INTO ratings(id,kind,label,rating,rd,volatility,wins,draws,losses,played_at,patch)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id,kind) DO UPDATE SET label=excluded.label,
+                self.db.execute("""INSERT INTO ratings(id,kind,label,rating,rd,volatility,wins,draws,losses,played_at,patch,split)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id,kind) DO UPDATE SET label=excluded.label,
                     rating=excluded.rating, rd=excluded.rd, volatility=excluded.volatility,
                     wins=wins+excluded.wins, draws=draws+excluded.draws, losses=losses+excluded.losses,
-                    played_at=excluded.played_at, patch=excluded.patch""",
+                    played_at=excluded.played_at, patch=excluded.patch, split=excluded.split""",
                     (identity['id'], kind, label, rating, rd, volatility, int(winner == seat), int(winner is None),
-                     int(winner is not None and winner != seat), now, patch))
+                     int(winner is not None and winner != seat), now, patch, split))
                 shown = round(mine['rating']), round(rating)
                 result.append({'id': identity['id'], 'label': label, 'before': shown[0], 'after': shown[1],
                                'delta': shown[1] - shown[0], 'rd': round(rd)})
@@ -194,16 +223,18 @@ class Progression:
         if type(seat) is not int or seat not in (0, 1):
             raise ValueError('Seat must be 0 or 1.')
         now = time.time()
-        with self.lock:
+        with self.lock, self.db:
+            self._turn_split(now)
             mine, theirs = (self._rating(participants[p]['id'], 'series', patch, now) for p in (seat, 1 - seat))
         after = glicko.update((mine['rating'], mine['rd'], mine['volatility']), [((theirs['rating'], theirs['rd']), 0.0)])[0]
         return max(0, round(mine['rating']) - round(after))
 
     def ratings(self, player_id, patch=PATCH):
         """Someone's two ratings as shown: {'series': {...}, 'game': {...}}, each with its
-        rating, rd, whether it is still settling, and its W-D-L."""
+        rating, rd, whether it is still settling, and its W-D-L (this split's)."""
         now = time.time()
-        with self.lock:
+        with self.lock, self.db:
+            self._turn_split(now)
             entries = {kind: self._rating(player_id, kind, patch, now) for kind in RATING_KINDS}
         return {kind: {'rating': round(entry['rating']), 'rd': round(entry['rd']),
                        'provisional': entry['rd'] > glicko.PROVISIONAL_RD,
@@ -213,6 +244,25 @@ class Progression:
     def mmr(self, identity, patch=PATCH):
         """Someone's MMR: their series rating, as a whole number."""
         return self.ratings(identity['id'], patch)['series']['rating']
+
+    def split(self, now=None):
+        """The Ranked split under way: its number and when it began and ends (see splits.current)."""
+        return splits.current(time.time() if now is None else now)
+
+    def last_split(self, player_id):
+        """How someone finished the last split they played a Ranked series in: {'number', 'mmr',
+        'rank' (among that split's rated players), 'provisional'}, or None for one who has not."""
+        now = time.time()
+        with self.lock, self.db:
+            self._turn_split(now)
+            row = self.db.execute("""SELECT split, rating, rd FROM ratings_history WHERE id=? AND kind='series'
+                AND wins+draws+losses > 0 ORDER BY split DESC LIMIT 1""", (player_id,)).fetchone()
+            if row is None:
+                return None
+            split, rating, rd = row
+            ahead = self.db.execute("""SELECT COUNT(*) FROM ratings_history WHERE kind='series' AND split=?
+                AND wins+draws+losses > 0 AND (rating > ? OR (rating = ? AND id < ?))""", (split, rating, rating, player_id)).fetchone()[0]
+        return {'number': split, 'mmr': round(rating), 'rank': ahead + 1, 'provisional': rd > glicko.PROVISIONAL_RD}
 
     def practice_result(self, event_id, identity, winner, patch=PATCH):
         """Record a human/bot game; consecutive draw two and later reset current."""
@@ -331,11 +381,12 @@ class Progression:
         return sorted(board, key=lambda row: (-row['best_streak'], row['best_at'] is None, row['best_at'] or 0, row['id']))
 
     def leaderboard(self, patch=PATCH, combine_guests=True):
-        """PVP ranks everyone who has finished a Ranked series by MMR (their series rating),
-        with their series W-D-L; Solo is all time (a streak is not reset by an update)."""
+        """PVP ranks everyone who has finished a Ranked series this split by MMR (their series
+        rating), with their series W-D-L; Solo is all time (a streak is not reset by an update)."""
         now = time.time()
-        with self.lock:
-            rated = [row[0] for row in self.db.execute("SELECT id FROM ratings WHERE kind='series' AND wins+draws+losses>0")]
+        with self.lock, self.db:
+            split = self._turn_split(now)
+            rated = [row[0] for row in self.db.execute("SELECT id FROM ratings WHERE kind='series' AND wins+draws+losses>0 AND split=?", (split,))]
             entries = {player: {kind: self._rating(player, kind, patch, now) for kind in RATING_KINDS} for player in rated}
             solo = self.db.execute('''SELECT patch,id,label,best_streak,current_streak,best_at,solo_games,solo_wins,solo_draws,solo_losses
                 FROM progression_players''').fetchall()
@@ -353,7 +404,7 @@ class Progression:
         if combine_guests:
             boards = {'pvp': self._combine_guests(boards['pvp'], False),
                       'solo': self._combine_guests(boards['solo'], True)}
-        return {**boards, 'patch': patch}
+        return {**boards, 'patch': patch, 'split': splits.current(now)}
 
     def save_practice(self, account_id, payload):
         if not isinstance(payload, dict):

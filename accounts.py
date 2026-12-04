@@ -42,8 +42,10 @@ class Accounts:
             # when each account was made (unknown for those made before this was kept)
             if 'created_at' not in {row[1] for row in self.db.execute('PRAGMA table_info(accounts)')}:
                 self.db.execute('ALTER TABLE accounts ADD COLUMN created_at REAL')
-            # who has joined whose table by opening its invite link: one row per pair
-            self.db.execute('CREATE TABLE IF NOT EXISTS invite_joins (host TEXT NOT NULL, guest TEXT NOT NULL, host_label TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(host, guest))')
+            # who signed up for Golf by opening whose invite link (Spreading the gospel): one
+            # row per pair. (Before, invite_joins counted joins of a table by its link; the
+            # record now counts sign-ups only, from nothing, and that table is left as it was.)
+            self.db.execute('CREATE TABLE IF NOT EXISTS invite_signups (host TEXT NOT NULL, guest TEXT NOT NULL, host_label TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(host, guest))')
 
     @staticmethod
     def public(row):
@@ -151,19 +153,20 @@ class Accounts:
             row = self.db.execute('SELECT created_at FROM accounts WHERE id=?', (player[len('account:'):],)).fetchone()
         return row[0] if row else None
 
-    def record_invite(self, host, guest, host_label):
-        """Note that `guest` joined a table of `host`'s through its invite link (player ids).
-        Each pair counts once, however often they come back."""
+    def record_signup(self, host, guest, host_label, now=None):
+        """Note that `guest` signed up for Golf through `host`'s invite link (player ids).
+        Each pair counts once."""
         if not host or not guest or host == guest:
             return
         with self.lock, self.db:
-            self.db.execute('INSERT OR IGNORE INTO invite_joins VALUES (?, ?, ?, ?)', (host, guest, host_label, time.time()))
-            self.db.execute('UPDATE invite_joins SET host_label=? WHERE host=?', (host_label, host))
+            self.db.execute('INSERT OR IGNORE INTO invite_signups VALUES (?, ?, ?, ?)',
+                            (host, guest, host_label, time.time() if now is None else now))
+            self.db.execute('UPDATE invite_signups SET host_label=? WHERE host=?', (host_label, host))
 
     def invite_counts(self):
-        """How many different people each host has brought in by invite link, most first."""
+        """How many people each host has brought to Golf by invite link (sign-ups), most first."""
         with self.lock:
-            rows = self.db.execute("""SELECT host, MAX(host_label), COUNT(*), MAX(at) FROM invite_joins
+            rows = self.db.execute("""SELECT host, MAX(host_label), COUNT(*), MAX(at) FROM invite_signups
                 GROUP BY host ORDER BY COUNT(*) DESC, MIN(at)""").fetchall()
         return [{'id': host, 'label': label, 'count': count, 'at': at} for host, label, count, at in rows]
 

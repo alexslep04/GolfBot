@@ -414,7 +414,7 @@ def biggest_upset(results, player=None):
 
 
 def top_inviter(invites):
-    """Who has brought the most different people in through their invite links."""
+    """Who has brought the most people to Golf through their invite link (sign-ups)."""
     best = max(invites, key=lambda entry: entry['count'], default=None)
     return dict(best) if best and best['count'] > 0 else None
 
@@ -442,7 +442,7 @@ def newest_recruit(newest, results):
 
 
 def invited(invites, player):
-    """How many different people one player has brought in through their invite links."""
+    """How many people one player has brought to Golf through their invite link (sign-ups)."""
     entry = next((entry for entry in invites if entry['id'] == player), None)
     return dict(entry) if entry and entry['count'] > 0 else None
 

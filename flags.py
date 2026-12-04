@@ -96,13 +96,73 @@ def seat_moves(game, seat):
     return moves[seat] if seat < len(moves) else ""
 
 
+ROYAL_PAIRS = 50  # Good swap: JJ and QQ pairs set off (each part once a game at most)
+
+
+def royal_pairs(game, seat):
+    """How many of the Royal Pairs' two parts (a pair of jacks, a pair of queens) this seat
+    set off in the game: 0, 1 or 2. (A game remembers each part once, however many times.)"""
+    return len({"royal_pairs:jacks", "royal_pairs:queens"} & seat_rules(game, seat))
+
+
+def _version(text):
+    """A patch label ("1.4.0") as a tuple, for comparing; () for one not known."""
+    try:
+        return tuple(int(part) for part in str(text or "").split("."))
+    except ValueError:
+        return ()
+
+
+EMOTES_COUNTED_FROM = (1, 4, 0)  # the patch since which each game has kept who sent emotes
+
+
+def series_winner(match):
+    """Who won a saved match's series, or None: not decided, or given up (a forfeit)."""
+    rounds = match.get("rounds") or []
+    last = rounds[-1] if rounds else {}
+    if not isinstance(last, dict) or last.get("series_forfeit") is not None or last.get("forfeit"):
+        return None
+    winner = match.get("winner")
+    return last.get("series_winner") if winner is None else winner
+
+
+def quiet_series(match, seat):
+    """I'm locked: a Ranked series played to its end without this seat sending one emote,
+    from the first deal to the final results. (Only series played since emotes were
+    counted with each game can say so.)"""
+    rounds = match.get("rounds") or []
+    if not match.get("rated") or not rounds or series_winner(match) is None:
+        return False
+    if any(_version((game.get("patch") or match.get("patch"))) < EMOTES_COUNTED_FROM for game in rounds):
+        return False
+    return not any((game.get("emotes") or [])[seat:seat + 1] and game["emotes"][seat] for game in rounds)
+
+
+COMEBACK_SERIES = 10  # Do you know?: series won from behind
+
+
+def series_comeback(match, seat):
+    """A series against people won from behind: going into its last game this seat had
+    more points (the worse of it) than an opponent, and still took the series."""
+    rounds = match.get("rounds") or []
+    if len(rounds) < 2 or not against_people(match) or series_winner(match) != seat:
+        return False
+    before = rounds[:-1]
+    totals = [sum((game.get("scores") or [])[p] if p < len(game.get("scores") or []) else 0 for game in before)
+              for p in range(len(match.get("participants") or []))]
+    if seat >= len(totals):
+        return False
+    return totals[seat] > min((points for p, points in enumerate(totals) if p != seat), default=totals[seat])
+
+
 # name: (how it is earned, which games count ("pvp": against people; "any": any
 # but pass & play; "count": any, until `need` of them pass; "pvp count": against
 # people, until `need` of them pass; "match count": whole matches (a series, its
 # test given the match and the seat), until `need` of them pass; "career": every game,
 # in order), the test of one game (the saved game and the player's seat in it:
-# passed, or how far along, 0 to 1) or of a career, what it unlocks: (kind,
-# which), and for a counted flag, how many games it needs)
+# passed, or how far along, 0 to 1; a counted flag's test may say how many times
+# the game counts) or of a career, what it unlocks: (kind, which), and for a
+# counted flag, how many games it needs)
 FLAGS = {
     "Wait for my cue...": (
         "Win a PvP game where your only moves are flips of your own cards. No swaps. No Go Fish draws.",
@@ -171,6 +231,15 @@ FLAGS["Give me a min"] = (
     "Run out of time on a move against another player, or go 90 seconds without making a move against Golfbot.",
     "any", lambda game, seat: bool(((game.get("long_waits") or [])[seat:seat + 1] or [False])[0]),
     ("emote", "brb"))
+FLAGS["Good swap"] = (
+    f"Activate JJ or QQ {ROYAL_PAIRS} times.",
+    "count", royal_pairs, ("emote", "goodswap"), ROYAL_PAIRS)
+FLAGS["I'm locked"] = (
+    "Play a full Ranked series without sending a single emote.",
+    "match count", quiet_series, ("emote", "locked"), 1)
+FLAGS["Do you know?"] = (
+    f"Win {COMEBACK_SERIES} PvP series after being down in overall points going into the last game.",
+    "match count", series_comeback, ("emote", "doyouknow"), COMEBACK_SERIES)
 COUNTED = ("count", "pvp count", "match count")  # the scopes counted up to a number of games
 # a flag's emote, or theme, is for those who have earned it
 FLAG_EMOTES = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "emote"}
@@ -213,8 +282,9 @@ def standing(results, player):
             career.append((at, bool(match.get("solo")), took))
             for name, (_, scope, test, *_) in FLAGS.items():
                 if scope in ("count", "pvp count"):
-                    if (scope == "count" or people) and test(game, seat):
-                        counted[name].append(at)
+                    # (a test may count more than once in a game: JJ and QQ both set off)
+                    if scope == "count" or people:
+                        counted[name].extend([at] * int(test(game, seat)))
                 elif scope == "any" or (scope == "pvp" and people):
                     passed = float(test(game, seat))
                     mark = found[name]
@@ -257,6 +327,21 @@ def completion(results):
 def earned(results, player):
     """The flags this player has earned: {name: when (the end of the first game that earned it)}."""
     return {name: at for name, (at, _) in standing(results, player).items() if at is not None}
+
+
+def everyone_earned(results):
+    """Each player's earned flags, {player: {name: when}}, for every player (as completion
+    counts them) who has earned any."""
+    played = {}
+    for match in results:
+        if match.get("local") or not match.get("rounds"):
+            continue
+        for seat in match.get("participants") or []:
+            who = seat.get("id") if isinstance(seat, dict) else None
+            if who and seat.get("kind") != "bot" and not str(who).startswith("bot:"):
+                played.setdefault(who, []).append(match)
+    found = {player: earned(matches, player) for player, matches in played.items()}
+    return {player: names for player, names in found.items() if names}
 
 
 def unlocked(names, kind):

@@ -359,7 +359,7 @@ const prefs = {
   // Every emote there is today starts on the bar. An emote added to the game
   // later is NOT added here: it starts off the bar, for new players and old.
   emoteFaces: "unamused,shocked,laughing,cackling,nervous",
-  emoteWords: "luck,thanks,oops,wow,save,ofc,tempo,ranked",
+  emoteWords: "luck,thanks,oops,wow,save,ofc,tempo,ranked,wellplayed",
 };
 // Each theme is a set of color tokens in style.css, under :root[data-theme].
 // "golf" is the original sticker look and needs no attribute.
@@ -376,15 +376,10 @@ const THEMES = [
 // has earned which, the server's flags.py). What this device last heard it has
 // unlocked is kept, so a theme earned shows from the first page on.
 // ("word" is any emote a flag holds back, a saying or a face)
-const FLAG_LOCKED = { word: ["rushing", "dragging", "isit", "gg", "brb", "save", "ranked", "giveheart", "pogcat", "poop", "crocscreech"], theme: ["poker", "pool", "focus", "night"], card: ["ripped-5d"] };
-let myFlags = { earned: [], emotes: [], themes: [], cards: [], progress: {}, share: {} };
-// (whether this device has heard which flags you have before: only then is one newly
-// earned announced)
-let flagsHeard = false;
+const FLAG_LOCKED = { word: ["rushing", "dragging", "isit", "gg", "brb", "save", "ranked", "giveheart", "pogcat", "poop", "crocscreech", "goodswap", "locked", "doyouknow"], theme: ["poker", "pool", "focus", "night"], card: ["ripped-5d"] };
+let myFlags = { earned: [], emotes: [], themes: [], cards: [], progress: {}, share: {}, unclaimed: [] };
 try {
-  const heard = localStorage.getItem("golf-flags");
-  myFlags = { ...myFlags, ...JSON.parse(heard || "{}") };
-  flagsHeard = !!heard;
+  myFlags = { ...myFlags, ...JSON.parse(localStorage.getItem("golf-flags") || "{}") };
 } catch {}
 /** Whether an emote ("word"), theme or custom card is yours to use: none holds it back, or you have earned the flag that does. */
 const flagUnlocked = (kind, id) =>

@@ -76,22 +76,26 @@ const emoteNames = {
   luck: "Good luck!",
   tempo: "Not my tempo.",
   ranked: "Join Ranked!",
+  wellplayed: "Well played",
   // (each unlocked by its flag: see FLAGS)
   rushing: "Rushing.",
   dragging: "Dragging.",
   isit: "Is it in you?",
   gg: "Good game!",
   brb: "Brb!",
+  goodswap: "Good swap",
+  locked: "I'm locked",
+  doyouknow: "Do you know?",
   // (a debug server's only: see DEBUG_EMOTES)
   freemmr: "Free MMR!",
 };
 // sayings only a debug server (launch.py --debug) offers, and takes
 const DEBUG_EMOTES = ["freemmr"];
 // these are said in words, as a speech bubble, rather than shown as a face
-const TEXT_EMOTES = ["luck", "thanks", "oops", "wow", "save", "ofc", "tempo", "ranked", "rushing", "dragging", "isit", "gg", "brb", ...(document.documentElement.dataset?.debug !== undefined ? DEBUG_EMOTES : [])];
+const TEXT_EMOTES = ["luck", "thanks", "oops", "wow", "save", "ofc", "tempo", "ranked", "wellplayed", "rushing", "dragging", "isit", "gg", "brb", "goodswap", "locked", ...(document.documentElement.dataset?.debug !== undefined ? DEBUG_EMOTES : [])];
 // faces kept out of sight for now: not offered on the bar or in Settings (one sent
 // from elsewhere still shows, by its name above)
-// (Heart, Pog cat, Croc screech and Poop are not hidden: they are flags' to unlock)
+// (Heart, Pog cat, Croc screech, Poop and Do you know? are not hidden: they are flags' to unlock)
 const HIDDEN_EMOTES = ["woah", "what"];
 const FACE_EMOTES = Object.keys(emoteNames).filter((id) => !TEXT_EMOTES.includes(id) && !HIDDEN_EMOTES.includes(id) && !DEBUG_EMOTES.includes(id));
 // Which emotes are on a player's emote bar, and in what order, is theirs to
@@ -3163,7 +3167,12 @@ async function googleSignedIn({ credential }) {
     }
     // a new account picks its unique name before anything else
     if (!session.account.unique_name) uniqueNameSheet();
-    else if (!(await finishPracticeSignIn())) signedIn();
+    else {
+      if (!(await finishPracticeSignIn())) signedIn();
+      // (an account from before, signed in after opening a friend's invite link)
+      if (invitedBy() && invitedBy() !== session.account.unique_name) setTimeout(() => acceptInvite(invitedBy()), 1500);
+      else setInvitedBy(null);
+    }
   } catch (error) {
     toast(error.message);
   }
@@ -3198,13 +3207,18 @@ document.addEventListener("submit", async (event) => {
   if (event.target.id !== "account-name-form") return;
   event.preventDefault();
   try {
-    const keep = { username: session.username, avatar: session.avatar };
+    const keep = { avatar: session.avatar };
     const epoch = tableEpoch,
       roomId = session.room_id;
-    const next = await api("/api/account/name", "POST", { unique_name: new FormData(event.target).get("unique_name"), csrf_token: session.csrf_token });
+    // (brought here by a friend's invite link: the server makes the two friends)
+    const next = await api("/api/account/name", "POST", { unique_name: new FormData(event.target).get("unique_name"), invited_by: invitedBy() || undefined, csrf_token: session.csrf_token });
     const currentRoom = session.room_id;
     session = { ...next, ...keep };
+    setInvitedBy(null);
+    // a new account's display name starts as its unique name (changed whenever they like)
+    if (next.account?.display_name) saveName(next.account.display_name);
     closeSheet();
+    if (next.invited_by) setTimeout(() => toast(`You and @${next.invited_by.unique_name} are now friends!`), 1800);
     if (epoch !== tableEpoch || currentRoom !== roomId) {
       session.room_id = currentRoom;
       return;
@@ -3778,22 +3792,31 @@ function leaderboardBody(tab, result) {
   const who = (row) => `${nameMark(row.id, row.id === mine)}${e(row.label)}`;
   const leader = rows[0];
   const tile = (text, label) => `<div><b>${text}</b><span>${label}</span></div>`;
-  const hero = `<section class="panel c-p3 stat-hero leader-hero">
+  // (a signed-in player opens their profile; so does a debug server's demo player)
+  const opens = (row) => row.id?.startsWith("account:") || row.id?.startsWith("demo:");
+  const says = (row, rank) => `${rank}. ${e(row.label)}, ${solo ? `best streak ${value(row)}` : `${value(row)} MMR`}, ${solo ? "" : "series "}${record(row)}${solo ? "" : `, games ${gameRecord(row)}`}`;
+  // the leader's card is their row: a tap opens them as a row does, and the rows under it start at #2
+  const heroTag = opens(leader) ? "button" : "section";
+  const hero = `<${heroTag}${opens(leader) ? ` type="button" data-stats-player="${e(leader.id)}" aria-label="${says(leader, 1)}"` : ""} class="panel c-p3 stat-hero leader-hero${leader.id === mine ? " mine" : ""}">
       <span class="leader-trophy">${tilted("trophy.fill", 48, { key: "leader-trophy" })}</span>
       <div class="stat-rate${solo ? " streak-rate" : ""}">${solo ? icon("flame.fill", 44, { key: "leader-flame" }) : ""}${stickerText(String(value(leader)), { split: true, key: "leader-value" })}${solo ? "" : stickerText("MMR", { cls: "pts", key: "leader-elo" })}</div>
-      <p><span class="lb-hero-ava">${icon(leader.avatar ? avatarIcon(leader.avatar) : "person.fill", 22, { idle: false })}</span><strong>${who(leader)}</strong> ${solo ? "· best streak" : "is on top"}</p>
-      <div class="stat-tiles">${tile(record(leader), solo ? "W–L–D" : "series W–L–D")}${solo ? tile(statNumber(leader.wins + leader.draws + leader.losses), "games") : tile(gameRecord(leader), "games W–L–D")}</div>
-    </section>`;
+      <p><span class="lb-hero-ava">${icon(leader.avatar ? avatarIcon(leader.avatar) : "person.fill", 22, { idle: false })}</span><strong class="lb-who">${who(leader)}</strong> ${solo ? "· best streak" : "is on top"}</p>
+      <div class="stat-tiles">${tile(record(leader), solo ? "W–L–D" : "series W–L–D")}${solo ? tile(statNumber(leader.wins + leader.draws + leader.losses), "games") : tile(gameRecord(leader), "games W–L–D")}</div>${opens(leader) ? `<span class="leader-open">${glyph("chevron.right", 16)}</span>` : ""}
+    </${heroTag}>`;
   const list = rows
+    .slice(1)
     .map((row, i) => {
-      // (a signed-in player's row opens their profile; so does a debug server's demo player's)
-      const opens = row.id?.startsWith("account:") || row.id?.startsWith("demo:");
-      const tag = opens ? "button" : "div";
-      const attrs = opens ? ` type="button" data-stats-player="${e(row.id)}"` : "";
-      return `<${tag}${attrs} class="list-item board-row ${i === 0 ? "c-p3" : "c-fw"}${row.id === mine ? " mine" : ""}" style="--i:${i}" aria-label="${i + 1}. ${e(row.label)}, ${solo ? `best streak ${value(row)}` : `${value(row)} MMR`}, ${solo ? "" : "series "}${record(row)}${solo ? "" : `, games ${gameRecord(row)}`}">
-        <span class="rank">${i === 0 ? tilted("trophy.fill", 30, { key: "lb-first" }) : stickerText(String(i + 1), { key: `lb-rank:${i}` })}</span>
-        <div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(row.avatar ? avatarIcon(row.avatar) : "person.fill", 16, { idle: false })}</span>${who(row)}</strong><small>${solo ? "" : "Series "}${record(row)}${solo ? "" : ` · Games ${gameRecord(row)}`}</small></div>
-        <b class="rate">${solo ? `<small class="streak-now">currently ${statNumber(row.current_streak ?? 0)}</small>${icon("flame.fill", 22, { idle: false })}<span class="streak-num">${statNumber(value(row))}</span>` : `${statNumber(value(row))}${settling(row)}<small>MMR</small>`}</b>${opens ? glyph("chevron.right", 16) : ""}
+      const rank = i + 2;
+      const tag = opens(row) ? "button" : "div";
+      const attrs = opens(row) ? ` type="button" data-stats-player="${e(row.id)}"` : "";
+      // Solo: the best streak, then the run on now, small, in parentheses
+      const rate = solo
+        ? `${icon("flame.fill", 22, { idle: false })}<span class="streak-num">${statNumber(value(row))}</span><small class="streak-now">(${icon("flame.fill", 14, { idle: false })}${statNumber(row.current_streak ?? 0)})</small>`
+        : `${statNumber(value(row))}${settling(row)}<small>MMR</small>`;
+      return `<${tag}${attrs} class="list-item board-row c-fw${row.id === mine ? " mine" : ""}" style="--i:${i}" aria-label="${says(row, rank)}">
+        <span class="rank">${stickerText(String(rank), { key: `lb-rank:${rank}` })}</span>
+        <div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(row.avatar ? avatarIcon(row.avatar) : "person.fill", 16, { idle: false })}</span><span class="lb-who">${who(row)}</span></strong><small>${solo ? "" : "Series "}${record(row)}${solo ? "" : ` · Games ${gameRecord(row)}`}</small></div>
+        <b class="rate">${rate}</b>${opens(row) ? glyph("chevron.right", 16) : ""}
       </${tag}>`;
     })
     .join("");
@@ -3876,7 +3899,7 @@ function recordCards(records = {}, personal = {}, { link = true } = {}) {
   cards.push(
     card(14, "c-s6", "cpu.fill", "CPU vs. all players", ai, ai && statNumber(Math.abs(aiLead)), "pts", ai && `<strong>${who(ai)}</strong> ${aiLead > 0 ? "is ahead of" : aiLead < 0 ? "is behind" : "is level with"} everyone put together: ${statNumber(ai.bot_points)} pts to the players' ${statNumber(ai.player_points)} over ${games(ai.games)} of solo play (lowest wins)`, "No solo games against Golfbot yet.", "", pr(14, null, P.vs_cpu, P.vs_cpu && statNumber(Math.abs(myLead)), "pts", myLead > 0 ? "You're ahead of Golfbot" : myLead < 0 ? "You're behind Golfbot" : "You're level with Golfbot")),
     card(15, "c-p1", "dice.fill", "Luck of the draw", luck, luck && statPercent(luck.rate), "", luck && `<strong>${who(luck)}</strong> gets to go first ${statPercent(luck.rate)} of the time (${statNumber(luck.first)} of ${games(luck.games)})… because of course they do!`, "Nobody has played 20 games with a random first turn yet. Counting started with patch 1.4.0.", "", pr(15, luck, P.luck, P.luck && statPercent(P.luck.rate), "", "Yours")),
-    card(16, "c-s7", "link", "Spreading the gospel", gospel, gospel?.count, gospel?.count === 1 ? "player" : "players", gospel && `<strong>${who(gospel)}</strong> has brought the most people to the table through invite links`, "Nobody has joined through an invite link yet. Counting started with patch 1.4.0.", "", pr(16, gospel, P.gospel, P.gospel?.count, plural(P.gospel?.count, "player"), "Yours")),
+    card(16, "c-s7", "link", "Spreading the gospel", gospel, gospel?.count, gospel?.count === 1 ? "player" : "players", gospel && `<strong>${who(gospel)}</strong> has brought the most people to Golf through invite links`, "Nobody has signed up through an invite link yet. Share yours from the Friends sheet!", "", pr(16, gospel, P.gospel, P.gospel?.count, plural(P.gospel?.count, "player"), "Yours")),
     card(17, "c-p4", "binoculars.fill", "Quite the spectacle", spectacle, spectacle?.count, spectacle?.count === 1 ? "spectator" : "spectators", spectacle && `<strong>${e((spectacle.players || []).join(" vs "))}</strong>${spectacle.scores ? ` finished ${e(spectacle.scores.join(" to "))}` : ""} in front of the biggest crowd${spectacle.at ? ` · ${when(spectacle.at)}` : ""}`, "No game has had a spectator yet. Counting started with patch 1.4.0.", "", pr(17, spectacle, P.spectacle, P.spectacle?.count, plural(P.spectacle?.count, "spectator"), "Your biggest crowd")),
     card(18, "c-s5", "leaf.fill", "Newest recruit", recruit, recruit && (recruit.at ? (days(recruit.at) === 0 ? "Today" : days(recruit.at)) : "New"), recruit?.at && days(recruit.at) > 0 ? (days(recruit.at) === 1 ? "day ago" : "days ago") : "", recruit && `<strong>${who(recruit)}</strong> is the newest Golf account${recruit.at ? ` · joined ${when(recruit.at)}` : ""}`, "No accounts yet.", "", pr(18, recruit?.id && recruit.id === P.id ? recruit : null, P.recruit, myDays === 0 ? "Today" : statNumber(myDays), myDays === 0 ? "" : myDays === 1 ? "day ago" : "days ago", "You joined")),
     card(19, "c-p2", "arrow.up.right.circle.fill", "David vs. Goliath", upset, upset && statNumber(upset.gap), "pts apart", upset && `<strong>${who(upset)}</strong> (${statNumber(upset.ratings[0])}) won a series against ${e(upset.opponent)} (${statNumber(upset.ratings[1])})${upset.points ? `, ${e([upset.points[upset.winner], upset.points[1 - upset.winner]].join(" to "))}` : ""}: the biggest upset by rating${upset.at ? ` · ${when(upset.at)}` : ""}`, "No rated series has gone to the lower-rated player yet.", "", pr(19, upset, P.upset, P.upset && statNumber(P.upset.gap), "pts apart", "Your biggest")),
@@ -4035,6 +4058,7 @@ document.addEventListener("click", async (event) => {
     if (data.pref) return togglePref(data.pref);
     if ("settings" in data) return settingsSheet();
     if ("signin" in data) return signIn();
+    if ("inviteShare" in data) return shareInvite();
     if ("accountSheet" in data) return accountSheet();
     if ("uniqueName" in data) return uniqueNameSheet();
     if ("themeSettings" in data) return themeSheet();
@@ -4152,12 +4176,13 @@ document.addEventListener("click", async (event) => {
     if ("socialClose" in data) return closeSocial();
     if ("patchClose" in data) return closePatchPopup();
     if ("flagDismiss" in data) return dismissFlagNews();
+    if ("flagClaim" in data) return claimFlags(data.flagClaim === "demo");
     if ("puzzleHelp" in data) return puzzleHelpSheet();
-    // (debug: a flag earned, 3 seconds after the sheet closes, a different one each time)
+    // (debug: a flag earned, its Flag Complete! sheet a moment after this one closes, a different flag each time)
     if ("flagDemo" in data) {
       closeSheet();
       const flag = FLAGS[(flagDemoAt = (flagDemoAt + 1) % FLAGS.length)];
-      return void setTimeout(() => announceFlag(flag.name), 3000);
+      return void setTimeout(() => claimSheet([flag.name], true), 600);
     }
     if (data.invitePlayer || data.inviteReply) {
       button.disabled = true;
@@ -4469,6 +4494,76 @@ document.addEventListener("keydown", (event) => {
   }
 });
 window.addEventListener("resize", () => centerAvatar(false));
+/*
+ * A player's invite link (…/invite/<their unique name>, shared from the Friends sheet)
+ * brings a friend to Golf. Whoever opens it is welcomed and asked to sign in; once they
+ * have an account with a unique name the two are friends, and a new account counts as
+ * a sign-up for the inviter (Spreading the gospel). Who invited them is kept on this
+ * device until then.
+ */
+function invitedBy() {
+  try {
+    return localStorage.getItem("golf-invited-by") || null;
+  } catch {
+    return null;
+  }
+}
+function setInvitedBy(name) {
+  try {
+    if (name) localStorage.setItem("golf-invited-by", name);
+    else localStorage.removeItem("golf-invited-by");
+  } catch {}
+}
+/** Arrived by someone's invite link: home, with a welcome from them (or, signed in already, friends at once). */
+async function arriveByInvite(name) {
+  history.replaceState({}, "", appPath());
+  let inviter = null;
+  try {
+    inviter = await api(`/api/invite/${encodeURIComponent(name)}`);
+  } catch {}
+  home("play");
+  if (!inviter) return toast("That invite link isn't anyone's.");
+  if (session.account?.unique_name === inviter.unique_name) return; // (your own link)
+  if (session.account?.unique_name) return acceptInvite(inviter.unique_name);
+  setInvitedBy(inviter.unique_name);
+  openSheet(`<section class="sheet c-p1 invite-welcome" role="dialog" aria-modal="true" aria-label="Invited to Golf">
+    <div class="sheet-head"><h2>You're invited!</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
+    <div class="list-item c-p1 invite-host">${avatarBadge(inviter.avatar, "c-p1")}<div class="grow"><strong>${e(inviter.display_name)}</strong><small>@${e(inviter.unique_name)} invited you to play Golf</small></div></div>
+    <p>Sign in to make an account and you'll be friends right away: you'll see when ${e(inviter.display_name)} is playing, and can invite each other to a table.</p>
+    <div class="stack" style="margin-top:1.6rem">${canSignIn() ? signInButton("c-p1", `${tilted("person.crop.circle.fill", 26)}Sign in to play together`) : ""}<button type="button" class="btn c-fw" data-sheet-close>${tilted("figure.golf", 26)}Look around first</button></div>
+  </section>`);
+}
+/** Signed in with an account from before, after opening someone's invite link: friends with them. */
+async function acceptInvite(name) {
+  setInvitedBy(null);
+  try {
+    const result = await api("/api/invite/accept", "POST", { unique_name: name, csrf_token: session.csrf_token });
+    toast(`You and @${result.invited_by.unique_name} are now friends!`);
+    if (page === "home" && typeof refreshFriends === "function") refreshFriends().catch(() => {});
+  } catch (error) {
+    toast(error.message);
+  }
+}
+/** Invite a friend: the share sheet (or the clipboard) with your invite link, which makes whoever signs up through it your friend. */
+async function shareInvite() {
+  const name = session.account?.unique_name;
+  if (!name) return toast("Choose your unique name first.");
+  const url = `${location.origin}${appPath(`/invite/${encodeURIComponent(name)}`)}`;
+  if (navigator.share) {
+    try {
+      await navigator.share({ text: "Let's play some golf !", url });
+      return;
+    } catch (error) {
+      if (error?.name === "AbortError") return; // (the share sheet was closed)
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(`Let's play some golf !\n${url}`);
+    toast("Invite link copied. Send it to a friend!");
+  } catch {
+    toast(`Your invite link: ${url}`);
+  }
+}
 /** The table this page was opened at by its address (an invite link), if any. */
 let linkedLobby = null;
 function route() {
@@ -4488,6 +4583,8 @@ function route() {
     return home("aces");
   }
   if (path === "/puzzle") return home("play");
+  const invite = path.match(/^\/invite\/([^/]+)$/)?.[1];
+  if (invite) return arriveByInvite(decodeURIComponent(invite));
   const id = path.match(/^\/lobby\/([^/]+)$/)?.[1];
   if (id) {
     linkedLobby = id; // arrived by its address: an invite link

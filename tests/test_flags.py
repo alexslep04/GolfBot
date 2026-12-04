@@ -5,6 +5,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 import flags
+from claims import FlagClaims
 from server import Store, create_app
 
 ME, THEM = {'id': 'account:me', 'kind': 'account'}, {'id': 'account:them', 'kind': 'account'}
@@ -171,6 +172,57 @@ class FlagTests(unittest.TestCase):
         self.assertEqual(flags.earned([match([game(['', ''], long_waits=[True, True])], local=True)], 'account:me'), {})
         self.assertEqual(flags.earned([match([game(['', ''])])], 'account:me'), {})
 
+    def test_fifty_royal_pairs_earn_good_swap(self):
+        swap = "Good swap"
+        jacks = lambda at: game(['', ''], at, subrule_activations=[['royal_pairs:jacks'], []])
+        both = lambda at: game(['', ''], at, subrule_activations=[['royal_pairs:jacks', 'royal_pairs:queens'], ['royal_pairs:queens']])
+        # (a solo game counts as well as one against people; JJ and QQ in one game count twice)
+        solo = match([jacks(i) for i in range(50)], (ME, BOT), solo=True)
+        self.assertEqual(flags.earned([solo], 'account:me')[swap], 49)
+        self.assertEqual(flags.standing([match([both(i) for i in range(25)])], 'account:me')[swap], (24, 1))
+        self.assertEqual(flags.standing([match([both(i) for i in range(10)])], 'account:me')[swap], (None, 0.4))
+        self.assertEqual(flags.standing([match([both(i) for i in range(10)])], 'account:them')[swap], (None, 0.2))
+        # (pass & play is nobody's)
+        self.assertEqual(flags.earned([match([both(i) for i in range(30)], local=True)], 'account:me'), {})
+
+    def test_a_ranked_series_without_an_emote_earns_im_locked(self):
+        locked = "I'm locked"
+        quiet = lambda emotes, **extra: match([game(['', ''], i, scores=[10, 20], emotes=emotes, patch='1.5.1') for i in range(1, 6)],
+                                              rated=True, winner=0, patch='1.5.1', **extra)
+        self.assertEqual(flags.earned([quiet(None)], 'account:me'), {locked: 5})
+        self.assertEqual(flags.earned([quiet([0, 3])], 'account:me'), {locked: 5})
+        self.assertEqual(flags.earned([quiet([0, 3])], 'account:them'), {})
+        self.assertEqual(flags.earned([quiet([1, 0])], 'account:me'), {})
+        # a casual series, or one that was not finished (given up), is not a full Ranked series
+        casual = match([game(['', ''], i, scores=[10, 20], patch='1.5.1') for i in range(1, 6)], winner=0, patch='1.5.1')
+        self.assertEqual(flags.earned([casual], 'account:me'), {})
+        rounds = [game(['', ''], i, scores=[10, 20], patch='1.5.1') for i in range(1, 3)]
+        rounds[-1].update(series_winner=0, series_forfeit=1)
+        self.assertEqual(flags.earned([match(rounds, rated=True, winner=None, patch='1.5.1')], 'account:me'), {})
+        # (a series from before emotes were saved with each game cannot say)
+        self.assertEqual(flags.earned([quiet(None, old=True) | {'patch': '1.3.0', 'rounds': [game(['', ''], 1, scores=[10, 20], patch='1.3.0')]}], 'account:me'), {})
+
+    def test_ten_series_won_from_behind_earn_do_you_know(self):
+        know = "Do you know?"
+        # a 3-game series: 12 points down after two games, then a 20-point swing in the last
+        comeback = lambda at: match([game(['', ''], at, scores=[20, 10]), game(['', ''], at + 0.1, scores=[12, 10]),
+                                     game(['', ''], at + 0.2, scores=[5, 25])], winner=0)
+        self.assertEqual(flags.earned([comeback(i) for i in range(10)], 'account:me'), {know: 9.2})
+        self.assertEqual(flags.standing([comeback(i) for i in range(4)], 'account:me')[know], (None, 0.4))
+        self.assertEqual(flags.earned([comeback(i) for i in range(10)], 'account:them'), {})
+        # ahead (fewer points) going into the last game: not from behind. Level is not behind either.
+        ahead = match([game(['', ''], 1, scores=[8, 10]), game(['', ''], 2, scores=[5, 25])], winner=0)
+        level = match([game(['', ''], 1, scores=[10, 10]), game(['', ''], 2, scores=[5, 25])], winner=0)
+        self.assertEqual(flags.standing([ahead] * 10 + [level] * 10, 'account:me')[know], (None, 0))
+        # one game is no series, nor is a series lost, and Golfbot's series are not PvP
+        one = match([game(['', ''], 1, scores=[5, 25])], winner=0)
+        lost = match([game(['', ''], 1, scores=[20, 10]), game(['', ''], 2, scores=[15, 10])], winner=1)
+        solo = match([game(['', ''], 1, scores=[20, 10]), game(['', ''], 2, scores=[5, 25])], (ME, BOT), solo=True, winner=0)
+        self.assertEqual(flags.standing([one, lost, solo] * 10, 'account:me')[know], (None, 0))
+        # (a Ranked series says who won it on its last game)
+        rounds = [game(['', ''], 1, scores=[20, 10]), game(['', ''], 2, scores=[5, 25], series_winner=0)]
+        self.assertEqual(flags.standing([match(rounds, rated=True, winner=None)], 'account:me')[know], (None, 0.1))
+
     def test_how_many_of_the_players_have_each_flag(self):
         cue = game(['fefefefe', 'dxdx'], 7, winner=0)
         results = [match([cue]),  # me (earns Wait for my cue...) against them
@@ -199,7 +251,8 @@ class FlagTests(unittest.TestCase):
 
     def test_what_each_flag_unlocks(self):
         names = list(flags.FLAGS)
-        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'dragging', 'gg', 'giveheart', 'isit', 'pogcat', 'poop', 'ranked', 'rushing', 'save'])
+        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'doyouknow', 'dragging', 'gg', 'giveheart', 'goodswap', 'isit',
+                                                        'locked', 'pogcat', 'poop', 'ranked', 'rushing', 'save'])
         self.assertEqual(flags.unlocked(names, 'theme'), ['focus', 'night', 'poker', 'pool'])
         self.assertEqual(flags.FLAG_THEMES, {'poker': "Let's go gambling!", 'pool': 'Adult swim', 'focus': 'Black out!',
                                              'night': 'Just one more game'})
@@ -438,7 +491,7 @@ class FlagServerTests(unittest.TestCase):
         path = f'/api/lobbies/{self.id}/emote'
         self.assertEqual(self.host.get('/api/flags').json(), {'earned': [], 'emotes': [], 'themes': [], 'cards': [],
                                                               'progress': {name: 0 for name in flags.FLAGS},
-                                                              'share': {name: 0 for name in flags.FLAGS}})
+                                                              'share': {name: 0 for name in flags.FLAGS}, 'unclaimed': []})
         self.assertEqual(self.host.post(path, json={'emote': 'rushing'}).status_code, 403)
         self.assertEqual(self.host.post(path, json={'emote': 'luck'}).status_code, 200)
         # a finished game of nothing but flips, saved
@@ -456,6 +509,30 @@ class FlagServerTests(unittest.TestCase):
         self.assertEqual(self.guest.post(path, json={'emote': 'rushing'}).status_code, 403)
         profile = self.guest.get('/api/profile', params={'player': self.room.participants[0]['id']}).json()
         self.assertEqual(profile['flags'], ["Wait for my cue..."])
+        # the flag waits to be claimed (its popup seen), on every device, until it is; the
+        # reward was there all along. A flag not earned cannot be claimed.
+        self.assertEqual(mine['unclaimed'], ["Wait for my cue..."])
+        self.assertEqual(self.guest.get('/api/flags').json()['unclaimed'], [])
+        claimed = self.host.post('/api/flags/claim', json={'flags': ["Wait for my cue...", "Washed?"]}).json()
+        self.assertEqual(claimed, {'claimed': ["Wait for my cue..."], 'unclaimed': []})
+        self.assertEqual(self.host.get('/api/flags').json()['unclaimed'], [])
+        self.assertEqual(self.host.post(path, json={'emote': 'rushing'}).status_code, 200)
+
+    def test_flags_earned_before_claims_were_kept_are_taken_as_claimed(self):
+        # a flag earned, saved on a server from before claims
+        self.room.history = [game(['fefefefe', 'dxdxdx'], 5, scores=[10, 20], winner=0)]
+        self.store.history.save(self.room)
+        with self.store.history.lock, self.store.history.connection:
+            self.store.history.connection.execute('DROP TABLE flag_claims')
+        # the next server start makes the table, claiming everything earned so far
+        store = Store.__new__(Store)
+        store.history = self.store.history
+        claims = FlagClaims(store.history)
+        self.assertTrue(claims.fresh)
+        claims.claim_many(flags.everyone_earned(store.history.stats_results()))
+        self.assertEqual(claims.claimed(self.room.participants[0]['id']), {"Wait for my cue..."})
+        self.assertEqual(claims.claimed(self.room.participants[1]['id']), set())
+        self.assertFalse(FlagClaims(store.history).fresh)
 
 
 if __name__ == '__main__':

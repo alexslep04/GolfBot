@@ -187,8 +187,8 @@ class TournamentServerTests(unittest.TestCase):
         joined = guest.post(f'/api/tournaments/{tid}/join', json={'username': 'Guest', 'via': 'link'}).json()
         self.assertEqual([entrant['name'] for entrant in joined['entrants']], ['Host', 'Guest'])
         self.assertFalse(joined['you']['host'])
-        # joining by the tournament's link counts for the host, like a table's invite link
-        self.assertEqual([(row['label'], row['count']) for row in self.store.accounts.invite_counts()], [('Host', 1)])
+        # (joining by the tournament's link is not a sign-up: nothing for Spreading the gospel)
+        self.assertEqual(self.store.accounts.invite_counts(), [])
         # only the host removes entrants and starts
         self.assertEqual(guest.post(f'/api/tournaments/{tid}/start').status_code, 403)
         extra = self.player()

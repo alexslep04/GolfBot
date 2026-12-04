@@ -59,6 +59,28 @@ class Friends:
                             (time.time() if now is None else now, *self._pair(account_id, other_id)))
             return True
 
+    def befriend(self, account_id, other_id, now=None):
+        """Make the two friends outright (one came to Golf by the other's invite link):
+        a request between them, either way, is accepted; otherwise a friendship is made.
+        True when they were not friends before."""
+        if account_id == other_id:
+            raise ValueError("That's you!")
+        now = time.time() if now is None else now
+        with self.lock, self.db:
+            row = self._row(account_id, other_id)
+            if row is not None:
+                if row[1] is not None:
+                    return False
+                self.db.execute('UPDATE friends SET accepted_at=? WHERE a=? AND b=?', (now, *self._pair(account_id, other_id)))
+                return True
+            for who in (account_id, other_id):
+                count = self.db.execute('SELECT COUNT(*) FROM friends WHERE a=? OR b=?', (who, who)).fetchone()[0]
+                if count >= self.LIMIT:
+                    raise ValueError("Your friends list is full." if who == account_id else "Their friends list is full.")
+            self.db.execute('INSERT INTO friends (a, b, requested_by, accepted_at, at) VALUES (?, ?, ?, ?, ?)',
+                            (*self._pair(account_id, other_id), other_id, now, now))
+            return True
+
     def remove(self, account_id, other_id):
         """Unfriend, decline a request, or take back your own request."""
         with self.lock, self.db:

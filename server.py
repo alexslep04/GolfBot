@@ -49,6 +49,7 @@ from tournament import FORMAT_NAMES, MAX_ENTRANTS, Tournament
 import puzzle as daily_puzzle
 import rule_puzzles
 import flags as achievements
+from claims import FlagClaims
 from friends import Friends
 
 ROOT = Path(__file__).parent
@@ -128,12 +129,17 @@ class Clock(BaseModel):
     zone: str = Field(max_length=64)
 
 
+class ClaimFlags(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    flags: list[str] = Field(max_length=64)
+
+
 class Emote(BaseModel):
     model_config = ConfigDict(extra="forbid")
     emote: Literal["unamused", "shocked", "laughing", "cackling", "nervous",
                    "pogcat", "woah", "what", "giveheart", "crocscreech", "poop",
                    "thanks", "oops", "wow", "save", "ofc", "luck", "tempo", "ranked", "rushing", "dragging",
-                   "isit", "gg", "brb", "freemmr"]
+                   "isit", "gg", "brb", "wellplayed", "goodswap", "locked", "doyouknow", "freemmr"]
 
 
 DEBUG_EMOTES = {"freemmr"}  # ("Free MMR!") a debug server's only: any other turns them away
@@ -254,6 +260,14 @@ class GoogleCredential(BaseModel):
 
 class AccountName(BaseModel):
     unique_name: str = Field(min_length=3, max_length=12)
+    # the unique name of whoever's invite link brought this player to Golf, if one did
+    invited_by: str | None = Field(default=None, max_length=25)
+    csrf_token: str = Field(min_length=1, max_length=128)
+
+
+class InviteAccept(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    unique_name: str = Field(min_length=1, max_length=25)  # whose invite link was opened
     csrf_token: str = Field(min_length=1, max_length=128)
 
 
@@ -938,6 +952,14 @@ class Store:
         self.rule_puzzle_maker = RulePuzzleMaker(ahead=0 if str(history_path) == ":memory:" else RulePuzzleMaker.AHEAD)
         self.friends = Friends(self.history)
         self.friends_changed = 0  # friends made or lost since the server started (see watch_records)
+        # which flags each player has pressed Claim on (the first server with claims
+        # takes every flag earned so far as claimed: nobody is shown a stack of old ones)
+        self.flag_claims = FlagClaims(self.history)
+        if self.flag_claims.fresh:
+            try:
+                self.flag_claims.claim_many(achievements.everyone_earned(self.history.stats_results()))
+            except Exception:
+                log.exception("Could not take the flags earned so far as claimed")
         self.invitations = {}
         self.tournaments = {}
         self.queue = {}
@@ -2504,6 +2526,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             store.progression.merge_stay()
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+        # a new account's display name starts as its unique name (changed whenever they like)
+        set_name(session, session.account['unique_name'])
+        # (brought here by someone's invite link: friends with them, and a sign-up to their name)
+        invited = accept_invite(session, body.invited_by, signup=True)
         room = store.rooms.get(session.room_id)
         if room and room.practice and room.practice_account == session.account['id']:
             async with room.lock:
@@ -2515,7 +2541,51 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                     room.version += 1
                     room.save_practice()
                     await broadcast(room)
-        return session_view(session)
+        return {**session_view(session), 'invited_by': invited}
+
+    def accept_invite(session, inviter_name, signup=False):
+        """Someone opened `inviter_name`'s invite link and is signed in now: the two become
+        friends outright. A sign-up (their account's unique name just chosen) counts for the
+        inviter's Spreading the gospel. The inviter's public account, or None (no such
+        player, or themselves)."""
+        if not inviter_name or not session.account or not session.account.get('unique_name'):
+            return None
+        inviter = store.accounts.by_unique_name(inviter_name)
+        if inviter is None or not inviter.get('unique_name') or inviter['id'] == session.account['id']:
+            return None
+        try:
+            if store.friends.befriend(session.account['id'], inviter['id']):
+                store.friends_changed += 1
+        except ValueError as error:
+            log.info("Invite link of @%s: %s", inviter['unique_name'], error)
+        if signup:
+            store.accounts.record_signup('account:' + inviter['id'], 'account:' + session.account['id'],
+                                         inviter.get('display_name') or inviter['unique_name'])
+        return {'unique_name': inviter['unique_name'], 'display_name': inviter.get('display_name') or inviter['unique_name']}
+
+    @app.get('/api/invite/{unique_name}')
+    async def invite_info(unique_name: str, request: Request):
+        """Whose invite link was opened: their names and avatar, for the welcome."""
+        session_for(request)
+        inviter = store.accounts.by_unique_name(unique_name)
+        if inviter is None or not inviter.get('unique_name'):
+            raise HTTPException(404, "That invite link isn't anyone's.")
+        seen = store.friends.last_seen([inviter['id']]).get(inviter['id'])
+        return {'unique_name': inviter['unique_name'], 'display_name': inviter.get('display_name') or inviter['unique_name'],
+                'avatar': seen[1] if seen else None}
+
+    @app.post('/api/invite/accept')
+    async def invite_accept(body: InviteAccept, request: Request):
+        """Signed in (an account from before) after opening someone's invite link: friends
+        with them. Not a sign-up: nothing for Spreading the gospel."""
+        session = session_for(request)
+        csrf(session, body.csrf_token)
+        if not session.account or not session.account.get('unique_name'):
+            raise HTTPException(403, 'Sign in and choose your unique name first.')
+        inviter = accept_invite(session, body.unique_name)
+        if inviter is None:
+            raise HTTPException(404, "That invite link isn't anyone else's.")
+        return {'invited_by': inviter}
 
     @app.get('/api/account/display-names')
     async def previous_display_names(request: Request):
@@ -2725,6 +2795,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 'SELECT MAX(best_streak) FROM progression_players WHERE id=?', (player,)).fetchone()
         profile['current_solo_streak'] = row[0] if row else 0
         profile['solo_streak'] = profile['best_solo_streak'] = max((best[0] if best else 0) or 0, profile['current_solo_streak'])
+        # how they finished the last Ranked split they played in (None before a split has ended)
+        profile['last_split'] = await asyncio.to_thread(store.progression.last_split, player)
         profile.update(label=None, unique_name=None, avatar=None, status=None, last_seen=None, friend=None)
         if player == 'bot:golfbot':
             profile['label'], profile['avatar'] = 'Golfbot', BOT_AVATAR
@@ -3353,13 +3425,35 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         """The flags you have earned, the emotes and themes they unlock, and how far
         along you are on each (a whole percent)."""
         session = session_for(request)
-        standing = await asyncio.to_thread(flag_standing, puzzle_player(session))
+        player = puzzle_player(session)
+        standing = await asyncio.to_thread(flag_standing, player)
         earned = [name for name, (at, _) in standing.items() if at is not None]
         return {"earned": sorted(earned), "emotes": achievements.unlocked_emotes(earned),
                 "themes": achievements.unlocked(earned, "theme"), "cards": achievements.unlocked(earned, "card"),
                 "progress": {name: int(progress * 100) for name, (_, progress) in standing.items()},
                 # (how many of the players have each: a percent, to a tenth)
-                "share": await asyncio.to_thread(flag_share)}
+                "share": await asyncio.to_thread(flag_share),
+                # the flags earned (in play, not handed out by a debug server) that have not
+                # had their "Flag Complete!" popup claimed yet, oldest first
+                "unclaimed": await asyncio.to_thread(unclaimed_flags, player)}
+
+    def unclaimed_flags(player):
+        """The flags a player has earned but not yet claimed (see claims.py), oldest first."""
+        earned = achievements.earned(store.history.stats_results(), player)
+        claimed = store.flag_claims.claimed(player)
+        return [name for name, _ in sorted(earned.items(), key=lambda item: (item[1], item[0])) if name not in claimed]
+
+    @app.post("/api/flags/claim")
+    async def claim_flags(body: ClaimFlags, request: Request):
+        """Claim flags you have earned: their popup has been seen, on every device. (The
+        reward was yours the moment the flag was earned; this adds nothing.)"""
+        session = session_for(request)
+        player = puzzle_player(session)
+        earned = await asyncio.to_thread(achievements.earned, store.history.stats_results(), player)
+        names = [name for name in body.flags if name in earned]
+        if names:
+            await asyncio.to_thread(store.flag_claims.claim, player, names)
+        return {"claimed": sorted(names), "unclaimed": await asyncio.to_thread(unclaimed_flags, player)}
 
     async def keep_puzzles_made():
         """Today's puzzle and tomorrow's, made ahead (checked every half hour)."""
@@ -3569,15 +3663,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         room = find_room(room_id)
         return await take_seat(room, session, body.username, body.avatar, body.via)
 
-    def credit_invite(host, guest):
-        """A join through an invite link counts for the host (the Spreading the gospel record)."""
-        try:
-            if isinstance(host, dict) and isinstance(guest, dict):
-                store.accounts.record_invite(host.get('id'), guest.get('id'), host.get('unique_name') or host.get('display_name') or 'Player')
-        except Exception:
-            log.exception("Could not record an invite link join")
-
     async def take_seat(room, session, username, avatar=None, via=None):
+        # (`via`: how they came, "link" for the table's invite link. Joining by a link
+        # counted for the host's Spreading the gospel once; the record now counts
+        # sign-ups through a player's invite link: see accept_invite.)
         async with room.lock:
             if session.token in room.seats:
                 return snapshot(room, session.token)
@@ -3598,8 +3687,6 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             room.seats[seat], room.names[seat] = session.token, session.username
             room.avatars[seat] = seat_avatar
             room.participants[seat] = profile
-            if via == 'link':
-                credit_invite(room.participants[0], profile)
             session.room_id = room.id
             cancel_queue(session.token)
             room.ready[seat] = True
@@ -4278,10 +4365,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         set_name(session, username)
         choose_avatar(session, avatar)
         cancel_queue(session.token)
-        entrant = enter_tournament(tournament, session)
-        host = tournament.entrants.get(tournament.host)
-        if via == 'link' and host:
-            credit_invite(host.profile, entrant.profile)
+        enter_tournament(tournament, session)
         return tournament_view(tournament, session)
 
     @app.post('/api/tournaments/{tournament_id}/join')
@@ -4701,6 +4785,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     @app.get("/notifications")
     @app.get("/account")
     @app.get("/lobby/{room_id}")
+    @app.get("/invite/{unique_name}")
     async def index(request: Request):
         # A cached script from an earlier release can leave new buttons inert.
         # Content versions also work when files change without restarting Uvicorn.

@@ -54,7 +54,8 @@ class AccountTests(unittest.TestCase):
             with TestClient(create_app(restored, 'test.apps.googleusercontent.com'), base_url='https://sleptsov.dev') as client:
                 client.cookies.update(session_cookie)
                 session = client.get('/golf/api/session').json()
-                self.assertEqual(session['account'], {'id': account_id, 'unique_name': 'my_name', 'display_name': 'Player'})
+                # (a new account's display name starts as its unique name)
+                self.assertEqual(session['account'], {'id': account_id, 'unique_name': 'my_name', 'display_name': 'my_name'})
                 row = restored.history.connection.execute('SELECT token_hash FROM account_sessions').fetchone()
                 self.assertNotEqual(row[0], login_cookie)
                 self.assertNotIn('google-private-sub', json.dumps(session))
@@ -120,10 +121,13 @@ class AccountTests(unittest.TestCase):
             for client in (phone, laptop):
                 client.get('/golf/api/session').raise_for_status()
             phone.post('/golf/api/presence', json={'username': 'Pocket'}).raise_for_status()
-            self.login(phone)  # the guest name becomes the account's first saved name
+            self.login(phone)  # the guest name becomes the account's first saved name...
+            self.assertEqual(phone.get('/golf/api/session').json()['username'], 'Pocket')
+            # ...until its unique name is chosen, which the display name then starts as
             self.name(phone, 'pocket_golf').raise_for_status()
             self.login(laptop)
-            self.assertEqual(laptop.get('/golf/api/session').json()['username'], 'Pocket')
+            self.assertEqual(laptop.get('/golf/api/session').json()['username'], 'pocket_golf')
+            self.assertEqual(set(store.accounts.display_names(store.accounts.by_unique_name('pocket_golf')['id'])), {'Pocket', 'pocket_golf'})
             phone.post('/golf/api/name', json={'username': 'Spence'}).raise_for_status()
             # a device still sending the old name does not win it back
             presence = laptop.post('/golf/api/presence', json={'username': 'Pocket'}).json()

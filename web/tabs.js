@@ -98,6 +98,8 @@ function homePage(tab = homeTab) {
     prefetchTabs();
     loadTab(tab);
     warmPanes();
+    // (back from a table with a flag earned there: its Flag Complete! sheet, once the page has settled)
+    setTimeout(offerFlagClaims, 500);
     return;
   }
   if (from !== tab) {
@@ -1570,7 +1572,8 @@ function friendsSheet() {
   const friends = info.friends.map((friend, i) => row(friend, act("data-friend-remove", friend, "c-p2", "trash.fill", "Remove", `Remove ${friend.display_name}`), i)).join("");
   openSheet(`<section class="sheet c-fw friends-sheet" role="dialog" aria-modal="true" aria-label="Friends">
     <div class="sheet-head"><h2>Friends</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
-    <form id="friend-add-form" class="stack friend-add-form">${field("Add by @name", `<input id="friend-name" name="unique_name" maxlength="25" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="@name" aria-label="Their unique name" required>`, "person.fill.badge.plus")}<button type="submit" class="btn c-p1">${tilted("plus.circle.fill", 26)}<span>Send friend request</span></button></form>
+    <form id="friend-add-form" class="stack friend-add-form">${field("Add by @name", `<input id="friend-name" name="unique_name" maxlength="25" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="@name" aria-label="Their unique name" required>`, "person.fill.badge.plus")}<button type="submit" class="btn c-p1">${tilted("plus.circle.fill", 26)}<span>Send friend request</span></button>
+    <button type="button" class="btn c-p3 friend-invite" data-invite-share>${tilted("link", 26)}<span>Invite a friend<span class="sub">Share your link: whoever signs up through it is your friend</span></span></button></form>
     ${incoming ? `<h3 class="sheet-sub">Asking to be your friend</h3><div class="list">${incoming}</div>` : ""}
     ${outgoing ? `<h3 class="sheet-sub">Waiting on them</h3><div class="list">${outgoing}</div>` : ""}
     ${friends ? `<h3 class="sheet-sub">Your friends</h3><div class="list">${friends}</div>` : ""}
@@ -1965,12 +1968,17 @@ function acesPaneHtml() {
   const head = {
     records: tabTitle("All Time Records", "Check out what the Aces have achieved!", "aces-records"),
     solo: tabTitle("Solo Streaks", "The longest win streaks against Golfbot", "aces-solo"),
-    pvp: tabTitle("PvP Rankings", "Ranked by MMR from Ranked series", "aces-pvp"),
+    pvp: tabTitle("PvP Rankings", boards?.split ? splitHeadline(boards.split) : "Ranked by MMR from Ranked series", "aces-pvp"),
   }[acesView];
   // (the strip of views at the top of each, under the logo: it moves with its page)
   if (!boards) return `<div class="tab-body aces-body" data-aces="${acesView}">${acesTabsHtml()}${head}<div class="loading">Loading…</div></div>`;
   const body = acesView === "records" ? recordsBody(boards.records, boards.personal) : leaderboardBody(acesView, boards);
   return `<div class="tab-body aces-body" data-aces="${acesView}">${acesTabsHtml()}${head}<div class="leader-body">${body}</div></div>`;
+}
+/** The Ranked split under way and how long it has left: "Split 2 · ends in 9 days" (on its last day, "ends tonight"). */
+function splitHeadline(split) {
+  const days = Math.ceil((split.ends_at - Date.now() / 1000) / 86400);
+  return `Split ${split.number} · ${days <= 1 ? "ends tonight" : `ends in ${days} days`}`;
 }
 /** Aces is showing `view`: its button on the strip lights up. */
 function markAcesView(view) {
@@ -2319,47 +2327,75 @@ const FLAGS = [
   { name: "Good Sport", reward: "word", word: "gg", detail: "Play 5 minutes of Golf." },
   { name: "Under Pressure", reward: "word", word: "isit", detail: "Win 3 games with at least 1 spectator watching." },
   { name: "Give me a min", reward: "word", word: "brb", detail: "Run out of time on a move against another player, or go 90 seconds without making a move against Golfbot." },
+  { name: "Good swap", reward: "word", word: "goodswap", detail: "Activate JJ or QQ 50 times." },
+  { name: "I'm locked", reward: "word", word: "locked", detail: "Play a full Ranked series without sending a single emote." },
+  { name: "Do you know?", reward: "face", emote: "doyouknow", detail: "Win 10 PvP series after being down in overall points going into the last game." },
   // (a secret: how it is earned stays hidden until it is)
   { name: "Chat disabled for 3s.", reward: "word", word: "save", secret: true, detail: "Send the same emote 3 times in a row within 2 seconds while a game is being played." },
 ];
 /** The flags you have earned, and what they have unlocked (myFlags, in ui.js), as the server has them. */
 async function loadMyFlags() {
-  const before = new Set(myFlags.earned || []);
   try {
     myFlags = await api("/api/flags");
   } catch {
     return;
   }
-  // (a flag earned since this device last heard: announced. On a device that has never
-  // heard, what is already earned is only taken in, not announced all at once.)
-  if (flagsHeard) for (const name of myFlags.earned || []) if (!before.has(name)) announceFlag(name);
-  flagsHeard = true;
   try {
     localStorage.setItem("golf-flags", JSON.stringify(myFlags));
   } catch {}
   applyPrefs(); // (a theme earned, or no longer: shown as it should be)
   if (page === "home" && homeTab === "flags") redrawPane("flags");
+  // (a flag earned and not yet claimed: its popup, once on the home screen)
+  offerFlagClaims();
 }
 /*
- * A flag just earned drops in from the top, like the Ranked "Match found!" pill but
- * purple and with the strokes the other way round: the pill in the primary outline,
- * its button in the quieter one. What the flag is on the left (its reward's kind under
- * its name), the reward itself on the right, and Dismiss below. Several earned at
- * once come one after another.
+ * Flag Complete!: a flag you have earned is shown once, on the home screen (never at a
+ * table), as a sheet with the flag's card, what it unlocked, and Claim under it. Claiming
+ * adds nothing: the reward was yours the moment the flag was earned. It tells the server
+ * the popup has been seen, so no device of yours shows it again. Several earned at once
+ * share one sheet.
+ */
+function offerFlagClaims() {
+  const names = (myFlags.unclaimed || []).filter((name) => FLAGS.some((flag) => flag.name === name));
+  if (!names.length || page !== "home" || !sheetRoot.hidden) return;
+  claimSheet(names);
+}
+function claimSheet(names, demo = false) {
+  const earned = new Set(names);
+  const one = names.length === 1;
+  openSheet(`<section class="sheet c-p4 claim-sheet" role="dialog" aria-modal="true" aria-label="${one ? "Flag complete" : "Flags complete"}">
+    <div class="sheet-head claim-head"><span class="claim-ico">${tilted("flag.2.crossed.fill", 44, { key: "claim-flag" })}</span><h2>${one ? "Flag Complete!" : `${names.length} Flags Complete!`}</h2></div>
+    <p class="claim-sub">${one ? "You've earned a new flag. What it unlocks is already yours." : "You've earned new flags. What they unlock is already yours."}</p>
+    ${flagCardsHtml({ earned, only: true, pick: (flag) => earned.has(flag.name) })}
+    <button type="button" class="btn c-p4 claim-btn" data-flag-claim="${demo ? "demo" : "mine"}">${tilted("checkmark.seal.fill", 30)}<span>${padTag("y")}Claim</span></button>
+  </section>`);
+  haptic("win");
+}
+/** Claim pressed: the sheet goes, and the server is told these flags' popups were seen. */
+async function claimFlags(demo) {
+  const names = myFlags.unclaimed || [];
+  closeSheet();
+  if (demo) return;
+  myFlags.unclaimed = [];
+  try {
+    const result = await api("/api/flags/claim", "POST", { flags: names });
+    myFlags.unclaimed = result.unclaimed || [];
+  } catch {}
+  try {
+    localStorage.setItem("golf-flags", JSON.stringify(myFlags));
+  } catch {}
+}
+/*
+ * A record changing hands drops in from the top, like the Ranked "Match found!" pill but
+ * in the records' gold and with the strokes the other way round: the pill in the primary
+ * outline, its button in the quieter one. One you have just taken ("Record broken!"), or
+ * one someone has just taken from you ("Record lost"), and Dismiss below; several at once
+ * come one after another. (A push notification says so too: see check_records in
+ * server.py.) Which records each player held is kept on this device, from the
+ * leaderboards each time they are fetched; a device that has never looked only takes
+ * them in.
  */
 let flagNews = [];
-function announceFlag(name) {
-  if (!FLAGS.some((flag) => flag.name === name) || flagNews.includes(name)) return;
-  flagNews.push(name);
-  if (flagNews.length === 1) showFlagNews();
-}
-/*
- * A record changing hands, told the same way, in the records' gold: one you have just
- * taken ("Record broken!"), or one someone has just taken from you ("Record lost").
- * (A push notification says so too: see check_records in server.py.) Which records each
- * player held is kept on this device, from the leaderboards each time they are fetched;
- * a device that has never looked only takes them in.
- */
 const RECORD_NEWS = {
   highest_mmr: ["Highest MMR", "crown.fill"], pvp_streak: ["Best PvP win streak", "flame.fill"],
   comeback: ["Biggest comeback", "arrow.up.right"], games_today: ["Most games today", "clock.arrow.circlepath"],
@@ -2396,19 +2432,12 @@ function showFlagNews() {
   const banner = document.getElementById("flag-banner");
   const item = flagNews[0];
   if (!banner) return;
-  if (item && typeof item === "object") return showRecordNews(banner, item);
-  const flag = FLAGS.find((one) => one.name === item);
-  if (!flag) {
+  if (!item) {
     banner.hidden = true;
     banner.innerHTML = "";
     return;
   }
-  banner.innerHTML = `<div class="queue-pill offer open flag-pill" role="dialog" aria-label="Flag complete: ${e(flag.name)}"><div class="queue-offer-row"><span class="queue-text"><b>Flag Complete!</b><small><span class="queue-who">${e(flag.name)}</span><br>${FLAG_REWARDS[flag.reward]}</small></span><span class="flag-pill-art">${flagArtHtml(flag, true)}</span></div><button type="button" class="btn c-p4 queue-accept" data-flag-dismiss><span>${padTag("y")}Dismiss</span></button></div>`;
-  banner.hidden = false;
-  haptic("win");
-  if (reducedMotion.matches || !banner.animate) return;
-  banner.getAnimations().forEach((animation) => animation.cancel());
-  banner.animate([{ transform: "translateY(calc(-100% - 2rem))" }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(0.3, 0.8, 0.25, 1.1)" });
+  showRecordNews(banner, item);
 }
 function showRecordNews(banner, { key, mine, taker }) {
   const [title, symbol] = RECORD_NEWS[key];
@@ -2591,8 +2620,11 @@ function profileNumbersHtml(profile) {
   const streakRow = (color, label, best, now) =>
     `<div class="list-item board-row ${color} streak-row"><span class="rank">${tilted("flame.fill", 30, { key: `profile:${label}` })}</span><div class="grow"><strong>${label}</strong></div><b class="rate">${statNumber(best)}<small>best</small></b><b class="rate streak-now">${statNumber(now)}<small>now</small></b></div>`;
   const mmr = profile.mmr == null ? null : `${statNumber(profile.mmr)}${profile.provisional ? "?" : ""}`;
+  // (how they finished the last Ranked split they played in, once a split has ended)
+  const last = profile.last_split;
+  const lastSplit = last ? row("c-s7", "clock.arrow.circlepath", "Last Split", `${statNumber(last.mmr)}${last.provisional ? "?" : ""}`, "MMR") : "";
   const [played, playedUnit] = timeParts(profile.seconds_played || 0);
-  return `<div class="list leader-list profile-rows">${row("c-p3", "crown.fill", "Current MMR", mmr ?? "—", mmr ? "MMR" : "")}${streakRow("c-s4", "Solo Win Streak", profile.solo_streak || 0, profile.current_solo_streak || 0)}${streakRow("c-p2", "PvP Win Streak", profile.pvp_streak || 0, profile.current_pvp_streak || 0)}${row("c-p4", "hourglass", "Time Played", statNumber(played), playedUnit)}</div>`;
+  return `<div class="list leader-list profile-rows">${row("c-p3", "crown.fill", "Current MMR", mmr ?? "—", mmr ? "MMR" : "")}${lastSplit}${streakRow("c-s4", "Solo Win Streak", profile.solo_streak || 0, profile.current_solo_streak || 0)}${streakRow("c-p2", "PvP Win Streak", profile.pvp_streak || 0, profile.current_pvp_streak || 0)}${row("c-p4", "hourglass", "Time Played", statNumber(played), playedUnit)}</div>`;
 }
 function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading = tabTitle, extra = "", opponent = null, sheet = false, statsOpen = false, compareOpen = false } = {}) {
   const entry = stats?.player,
