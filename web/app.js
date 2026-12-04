@@ -84,7 +84,7 @@ const emoteNames = {
   gg: "Good game!",
   brb: "Brb!",
   goodswap: "Good swap!",
-  locked: "I'm locked!",
+  locked: "I'm locked",
   doyouknow: "Do you know?",
   // (a debug server's only: see DEBUG_EMOTES)
   freemmr: "Free MMR!",
