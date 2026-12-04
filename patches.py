@@ -1,8 +1,31 @@
 """Release labels stored with results; older unlabelled games stay unlabelled."""
-PATCH_VERSION = "1.5.1"
+PATCH_VERSION = "1.5.2"
 
 PATCH_NOTES = [{
     "version": PATCH_VERSION,
+    "rules": {"revisions": [], "additions": []},
+    "sections": [
+        {"title": "Ranked splits", "notes": [
+            "Ranked now runs in two-week splits. Split 1 ends Sunday, December 13; from then on, MMR and game ratings start over every other Monday at midnight Eastern.",
+            "The PvP leaderboard shows the split and when it ends. Your profile keeps your final MMR from the last split, and the Highest MMR record stays all time.",
+        ]},
+        {"title": "Invite links", "notes": [
+            "Invite a friend from the Friends tab: whoever signs up through your link is your friend from the start.",
+            "Spreading the gospel now counts the people who signed up through your invite links, starting from this patch.",
+        ]},
+        {"title": "Flags and emotes", "notes": [
+            "Three new flags: Good swap, I'm locked and Do you know?",
+            "A flag you have just earned waits on the home screen until you claim it.",
+            "New text emote for everyone: \"Well played\".",
+        ]},
+        {"title": "Small things", "notes": [
+            "On the leaderboards, tap the leader or any row to open that player. Solo shows your best streak with your current one beside it.",
+            "A new account's display name starts as its unique name; change it any time in Settings.",
+        ]},
+    ],
+    "changes": [],
+}, {
+    "version": "1.5.1",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "Puzzles!", "notes": [
