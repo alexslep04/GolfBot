@@ -1573,7 +1573,7 @@ function friendsSheet() {
   openSheet(`<section class="sheet c-fw friends-sheet" role="dialog" aria-modal="true" aria-label="Friends">
     <div class="sheet-head"><h2>Friends</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
     <form id="friend-add-form" class="stack friend-add-form">${field("Add by @name", `<input id="friend-name" name="unique_name" maxlength="25" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="@name" aria-label="Their unique name" required>`, "person.fill.badge.plus")}<button type="submit" class="btn c-p1">${tilted("plus.circle.fill", 26)}<span>Send friend request</span></button>
-    <button type="button" class="btn c-p3 friend-invite" data-invite-share>${tilted("link", 26)}<span>Invite a friend<span class="sub">Share your link: whoever signs up through it is your friend</span></span></button></form>
+    <button type="button" class="btn c-p3 friend-invite" data-invite-share>${tilted("link", 26)}<span>Invite a friend</span></button></form>
     ${incoming ? `<h3 class="sheet-sub">Asking to be your friend</h3><div class="list">${incoming}</div>` : ""}
     ${outgoing ? `<h3 class="sheet-sub">Waiting on them</h3><div class="list">${outgoing}</div>` : ""}
     ${friends ? `<h3 class="sheet-sub">Your friends</h3><div class="list">${friends}</div>` : ""}
