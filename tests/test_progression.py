@@ -98,7 +98,7 @@ class ProgressionTests(unittest.TestCase):
                                         'game_rating', 'games'})
         self.assertEqual(self.service.mmr(B), 1162)
 
-    def test_a_rating_settles_with_play_and_loosens_with_time_and_a_new_patch(self):
+    def test_a_rating_settles_with_play_and_loosens_with_time_but_not_with_a_new_patch(self):
         with patch('progression.time.time', return_value=1000.0):
             for game in range(12):
                 self.service.rate_series(f's{game}', [A, B], game % 2)
@@ -109,8 +109,8 @@ class ProgressionTests(unittest.TestCase):
         self.assertGreater(away['rd'], settled)  # three months away: less sure
         with patch('progression.time.time', return_value=1000.0):
             later = self.service.ratings(A['id'], 'next-patch')['series']
-            self.assertGreater(later['rd'], settled)  # a new patch: less sure, once
-            self.assertEqual(later['rating'], self.service.ratings(A['id'])['series']['rating'])  # but it carries over
+            # a new patch leaves a rating as it is, as sure as before (a split starts it over instead)
+            self.assertEqual((later['rating'], later['rd']), (self.service.ratings(A['id'])['series']['rating'], settled))
             self.service.rate_series('new', [A, B], 0, 'next-patch')
             again = self.service.ratings(A['id'], 'next-patch')['series']['rd']
             self.assertLess(again, later['rd'])

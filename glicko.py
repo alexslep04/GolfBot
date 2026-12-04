@@ -15,8 +15,6 @@ SCALE = 173.7178  # Glicko-2 works on its own scale; this converts to and from i
 TAU = 0.5  # how quickly volatility may change
 # Time away widens the deviation, one step per day not played.
 PERIOD = 86400.0
-# A new patch widens it once, so ratings re-settle quickly on changed rules.
-PATCH_RD = 150.0
 
 
 def _g(phi):
@@ -38,11 +36,6 @@ def idle(rd, volatility, seconds):
     phi = rd / SCALE
     periods = max(0.0, seconds) / PERIOD
     return min(MAX_RD, math.sqrt(phi * phi + periods * volatility * volatility) * SCALE)
-
-
-def widen(rd, by=PATCH_RD):
-    """The deviation after a one-off loss of certainty (a new patch)."""
-    return min(MAX_RD, math.hypot(rd, by))
 
 
 def update(player, results):

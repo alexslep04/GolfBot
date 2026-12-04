@@ -8,6 +8,7 @@ PATCH_NOTES = [{
         {"title": "Ranked splits", "notes": [
             "Ranked now runs in two-week splits. Split 1 ends Sunday, December 13; from then on, MMR and game ratings start over every other Monday at midnight Eastern.",
             "The PvP leaderboard shows the split and when it ends. Your profile keeps your final MMR from the last split, and the Highest MMR record stays all time.",
+            "A new patch no longer makes MMR less certain; only a split starts it over.",
         ]},
         {"title": "Invite links", "notes": [
             "Invite a friend from the Friends tab: whoever signs up through your link is your friend from the start.",

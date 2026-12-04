@@ -8,6 +8,7 @@ import json
 import time
 
 import glicko
+import rerate_152
 import splits
 from patches import PATCH_VERSION as PATCH  # one release label for the whole server
 
@@ -63,6 +64,8 @@ class Progression:
                 for column in ('solo_wins', 'solo_draws', 'solo_losses'):
                     self.db.execute(f'ALTER TABLE progression_players ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0')
                 self._restore_solo_records()
+        # a one-off repair of two ratings rated under 1.5.2's patch widening (see that module)
+        rerate_152.run(self)
 
     def _restore_solo_records(self):
         # Recover practice outcomes from pre-counter events and saved identities.
@@ -158,16 +161,15 @@ class Progression:
         return split
 
     def _rating(self, player_id, kind, patch, now):
-        """One rating as it stands right now: less certain after a new patch (once) and
-        after time away. Someone never rated starts level, and as unsure as can be."""
+        """One rating as it stands right now: less certain after time away (a new patch
+        leaves it be; a split starts it over). Someone never rated starts level, and as
+        unsure as can be."""
         row = self.db.execute(f"""SELECT {','.join(RATING_FIELDS)} FROM ratings WHERE id=? AND kind=?""",
                               (player_id, kind)).fetchone()
         if row is None:
             return {'label': None, 'rating': glicko.START, 'rd': glicko.START_RD, 'volatility': glicko.START_VOL,
                     'wins': 0, 'draws': 0, 'losses': 0, 'played_at': None, 'patch': patch}
         entry = dict(zip(RATING_FIELDS, row))
-        if entry['patch'] != patch:
-            entry['rd'] = glicko.widen(entry['rd'])
         if entry['played_at'] is not None:
             entry['rd'] = glicko.idle(entry['rd'], entry['volatility'], now - entry['played_at'])
         return entry
@@ -175,31 +177,35 @@ class Progression:
     def _rate(self, kind, event_id, participants, winner, patch):
         self._participants(participants)
         self._winner(winner)
-        mode, now = 'glicko-' + kind, time.time()
         with self.lock, self.db:
-            previous = self._event(event_id, mode, patch)
-            if previous is not None:
-                return previous
-            split = self._turn_split(now)
-            before = [self._rating(identity['id'], kind, patch, now) for identity in participants]
-            result = []
-            for seat, identity in enumerate(participants):
-                mine, theirs = before[seat], before[1 - seat]
-                score = .5 if winner is None else float(winner == seat)
-                rating, rd, volatility = glicko.update((mine['rating'], mine['rd'], mine['volatility']),
-                                                       [((theirs['rating'], theirs['rd']), score)])
-                label = self._label(identity)
-                self.db.execute("""INSERT INTO ratings(id,kind,label,rating,rd,volatility,wins,draws,losses,played_at,patch,split)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id,kind) DO UPDATE SET label=excluded.label,
-                    rating=excluded.rating, rd=excluded.rd, volatility=excluded.volatility,
-                    wins=wins+excluded.wins, draws=draws+excluded.draws, losses=losses+excluded.losses,
-                    played_at=excluded.played_at, patch=excluded.patch, split=excluded.split""",
-                    (identity['id'], kind, label, rating, rd, volatility, int(winner == seat), int(winner is None),
-                     int(winner is not None and winner != seat), now, patch, split))
-                shown = round(mine['rating']), round(rating)
-                result.append({'id': identity['id'], 'label': label, 'before': shown[0], 'after': shown[1],
-                               'delta': shown[1] - shown[0], 'rd': round(rd)})
-            return self._record(event_id, mode, patch, result)
+            return self._rate_locked(kind, event_id, participants, winner, patch, time.time())
+
+    def _rate_locked(self, kind, event_id, participants, winner, patch, now):
+        """_rate's work as of the time `now`, for a caller holding the lock inside a transaction."""
+        mode = 'glicko-' + kind
+        previous = self._event(event_id, mode, patch)
+        if previous is not None:
+            return previous
+        split = self._turn_split(now)
+        before = [self._rating(identity['id'], kind, patch, now) for identity in participants]
+        result = []
+        for seat, identity in enumerate(participants):
+            mine, theirs = before[seat], before[1 - seat]
+            score = .5 if winner is None else float(winner == seat)
+            rating, rd, volatility = glicko.update((mine['rating'], mine['rd'], mine['volatility']),
+                                                   [((theirs['rating'], theirs['rd']), score)])
+            label = self._label(identity)
+            self.db.execute("""INSERT INTO ratings(id,kind,label,rating,rd,volatility,wins,draws,losses,played_at,patch,split)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id,kind) DO UPDATE SET label=excluded.label,
+                rating=excluded.rating, rd=excluded.rd, volatility=excluded.volatility,
+                wins=wins+excluded.wins, draws=draws+excluded.draws, losses=losses+excluded.losses,
+                played_at=excluded.played_at, patch=excluded.patch, split=excluded.split""",
+                (identity['id'], kind, label, rating, rd, volatility, int(winner == seat), int(winner is None),
+                 int(winner is not None and winner != seat), now, patch, split))
+            shown = round(mine['rating']), round(rating)
+            result.append({'id': identity['id'], 'label': label, 'before': shown[0], 'after': shown[1],
+                           'delta': shown[1] - shown[0], 'rd': round(rd)})
+        return self._record(event_id, mode, patch, result)
 
     def rate_game(self, event_id, participants, winner, patch=PATCH):
         """Rate one Ranked game (the game rating); a retry returns its first result unchanged.
