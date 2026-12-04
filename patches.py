@@ -14,9 +14,9 @@ PATCH_NOTES = [{
             "Spreading the gospel now counts the people who signed up through your invite links, starting from this patch.",
         ]},
         {"title": "Flags and emotes", "notes": [
-            "Three new flags: Good swap, I'm locked and Do you know?",
+            "Three new flags: Good swap, I'm locked and Do you know? Each unlocks an emote: \"Good swap!\", \"I'm locked!\" and a face.",
             "A flag you have just earned waits on the home screen until you claim it.",
-            "New text emote for everyone: \"Well played\".",
+            "New text emote for everyone: \"Well played!\".",
         ]},
         {"title": "Small things", "notes": [
             "On the leaderboards, tap the leader or any row to open that player. Solo shows your best streak with your current one beside it.",

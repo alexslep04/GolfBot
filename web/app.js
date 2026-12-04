@@ -76,15 +76,15 @@ const emoteNames = {
   luck: "Good luck!",
   tempo: "Not my tempo.",
   ranked: "Join Ranked!",
-  wellplayed: "Well played",
+  wellplayed: "Well played!",
   // (each unlocked by its flag: see FLAGS)
   rushing: "Rushing.",
   dragging: "Dragging.",
   isit: "Is it in you?",
   gg: "Good game!",
   brb: "Brb!",
-  goodswap: "Good swap",
-  locked: "I'm locked",
+  goodswap: "Good swap!",
+  locked: "I'm locked!",
   doyouknow: "Do you know?",
   // (a debug server's only: see DEBUG_EMOTES)
   freemmr: "Free MMR!",
