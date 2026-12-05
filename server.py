@@ -139,7 +139,7 @@ class Emote(BaseModel):
     emote: Literal["unamused", "shocked", "laughing", "cackling", "nervous",
                    "pogcat", "woah", "what", "giveheart", "crocscreech", "poop",
                    "thanks", "oops", "wow", "save", "ofc", "luck", "tempo", "ranked", "rushing", "dragging",
-                   "isit", "gg", "brb", "wellplayed", "goodswap", "locked", "doyouknow", "freemmr"]
+                   "isit", "gg", "brb", "wellplayed", "goodswap", "locked", "doyouknow", "gtg", "freemmr"]
 
 
 DEBUG_EMOTES = {"freemmr"}  # ("Free MMR!") a debug server's only: any other turns them away
@@ -212,6 +212,12 @@ class Join(BaseModel):
 
 class Presence(Join):
     visible: bool = False  # the page is in front of the player, not in a background tab
+
+
+class QueueJoin(Join):
+    # which queue: Ranked (a rated series of five) or Quick Play (casual games, one after
+    # another, nothing at stake). A player waits in one of the two at a time.
+    mode: Literal["ranked", "quick"] = "ranked"
 
 
 class FriendRequest(BaseModel):
@@ -396,6 +402,13 @@ class Room:
 
     practice: bool = False
     rated: bool = False
+    # Quick Play: two people from its queue, playing casual games one after another for as
+    # long as they like (a running total, no series, nothing rated; leaving costs nothing)
+    quick: bool = False
+    # a Ranked series both players agreed to void, and when (saved with it, even one voided
+    # before a game was finished: that is what the Rain check flag is earned by)
+    voided: bool = False
+    voided_at: float | None = None
     progression: object = None
     progression_players: list = field(default_factory=list)
     practice_account: str | None = None
@@ -640,7 +653,7 @@ class Room:
                 self.rules, self.house_version = current, HOUSE_VERSION
         self.void_offer = None
         self.void_offered = [False, False]
-        if self.rated or self.tournament:
+        if self.rated or self.tournament or self.quick:
             self.disconnected = [None if self.clients.get(token) else time.time() for token in self.seats]
         round_index = len(self.history)
         first = (0 if self.first == "host" else 1 if self.first == "guest" else
@@ -756,7 +769,8 @@ class Room:
         self.game._record_scoring_effects()
         leaders = [p for p, score in enumerate(scores) if score == min(scores)]
         winner = leaders[0] if len(leaders) == 1 else None
-        kind = "tournament" if self.tournament else "ranked" if self.rated else "solo" if self.solo else self.game_type
+        kind = ("tournament" if self.tournament else "ranked" if self.rated else "quick" if self.quick
+                else "solo" if self.solo else self.game_type)
         log.info("Table %s (%s) game %d over after %d turns: %s; winner: %s", self.id, kind, len(self.history) + 1,
                  self.game.turns, ", ".join(f"{name} {score}" for name, score in zip(self.names, scores)),
                  self.names[winner] if winner is not None else "tied")
@@ -965,6 +979,8 @@ class Store:
         self.invitations = {}
         self.tournaments = {}
         self.queue = {}
+        # which queue each waiting player is in: "ranked" or "quick" (see QueueJoin)
+        self.queue_modes = {}
         self.queue_offers = {}
         self.queue_results = {}
         self.queue_notices = {}
@@ -1180,6 +1196,7 @@ def public_room(room):
             "series_mode": room.series_mode, "game_type": room.game_type, "capacity": room.capacity,
             "score_preview": room.shows_previews, "show_odds": room.shows_odds,
             "patch": room.patch, "avatars": room.avatars, "practice": room.practice, "rated": room.rated,
+            "quick": room.quick,
             "rematch_votes": sorted(room.rematch_votes),
             "tournament": room.tournament, "ai_match": room.ai_match}
 
@@ -1191,6 +1208,11 @@ def message(room, viewer):
     if room.status == "closed":
         if room.tournament:
             return "This match is over. The bracket has the result, and your next match if there is one."
+        if room.quick:
+            # (to the one who was away too long, the table closed under them; to the other, their opponent left)
+            if isinstance(viewer, int) and viewer < len(room.departed) and room.departed[viewer]:
+                return "You were away a while, so this table closed. Nothing is lost by it."
+            return "Your opponent left. Find another opponent, or head back to the menu."
         return "The other player left. Return to the menu to find a new table."
     if game is None:
         return "The host starts with at least three players." if room.game_type == 'many' else "Waiting for a second player. The game starts when they join."
@@ -1486,6 +1508,9 @@ def apply_move(room, token, move):
         raise HTTPException(409, "Respond to the pending offer before continuing play.")
     if room.tournament and move.action == "rematch":
         raise HTTPException(409, "A tournament match is played once.")
+    if room.quick and move.action == "rematch":
+        # (Quick Play has no series to start over: the next game deals once both are ready)
+        raise HTTPException(409, "Quick Play goes on game by game: the next deals when both players are ready.")
     if move.version != room.version:
         raise HTTPException(409, "The table changed. Please try your action again.")
     if token not in room.seats:
@@ -2851,8 +2876,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         return bool(room and session.token in room.seats and not room.departed[room.seats.index(session.token)])
 
     def queue_allowed(session):
+        # (at a table against Golfbot, or at one that has closed under you, you may queue: a
+        # match found puts that table away)
         room = store.rooms.get(session.room_id)
-        return not at_table(session) or bool(room and room.solo)
+        return not at_table(session) or bool(room and (room.solo or room.status == 'closed'))
 
     DECLINE_COOLDOWN = 10  # seconds before a declined pair may meet again
 
@@ -2868,10 +2895,25 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         until, joined = entry
         return now < until or all(store.queue.get(token) == joined[token] for token in (first, second))
 
+    def queue_mode(token):
+        """Which queue a waiting player is in: "ranked" (the default) or "quick"."""
+        return store.queue_modes.get(token, 'ranked')
+
+    def queue_sizes():
+        """How many are waiting in each queue: {"ranked": n, "quick": n}."""
+        sizes = {'ranked': 0, 'quick': 0}
+        for token in store.queue:
+            sizes[queue_mode(token)] += 1
+        return sizes
+
+    def drop_from_queue(token):
+        store.queue.pop(token, None)
+        store.queue_modes.pop(token, None)
+
     def cancel_queue(token, notice=None):
         """Take a player out of the queue. Their opponent in an open offer keeps
         waiting for someone else (the pair is not offered to each other again)."""
-        store.queue.pop(token, None)
+        drop_from_queue(token)
         for key, offer in list(store.queue_offers.items()):
             if token in offer['seats']:
                 del store.queue_offers[key]
@@ -2891,7 +2933,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 # nobody answered in time: both leave the queue
                 for token in offer['seats']:
                     store.queue_notices[token] = 'The queue offer expired. Join again when you are ready.'
-                    store.queue.pop(token, None)
+                    drop_from_queue(token)
                 cancel_queue(offer['seats'][0])
         for pair, (until, joined) in list(store.queue_declined.items()):
             # forgotten once the cooldown is over and either player has joined anew
@@ -2902,15 +2944,22 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         while len(waiting) >= 2:
             first = waiting.pop(0)
             one = store.sessions[first]
-            second = next((token for token in waiting if not (
+            # (the first two waiting in the same queue: Ranked players meet Ranked players,
+            # Quick Play players each other)
+            second = next((token for token in waiting if queue_mode(token) == queue_mode(first) and not (
                 one.account and store.sessions[token].account and one.account['id'] == store.sessions[token].account['id'])
                 and not declined_pair(first, token, now)), None)
             if second is None:
                 continue
             waiting.remove(second)
             store.queue_offers[secrets.token_urlsafe(12)] = {
-                'seats': [first, second], 'accepted': set(), 'expires': now + 60,
+                'seats': [first, second], 'accepted': set(), 'expires': now + 60, 'mode': queue_mode(first),
             }
+
+    QUEUE_LOBBIES = {
+        'ranked': {'name': 'Classic golf match', 'best_of': 5, 'series_mode': 'points', 'first': 'random', 'house_rules': True},
+        'quick': {'name': 'Quick Play', 'best_of': None, 'series_mode': 'points', 'first': 'random', 'house_rules': True},
+    }
 
     def queue_view(session):
         if session.token in store.queue_results:
@@ -2918,12 +2967,14 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         for key, offer in store.queue_offers.items():
             if session.token in offer['seats']:
                 other = next(token for token in offer['seats'] if token != session.token)
-                return {'status': 'offer', 'id': key, 'opponent': store.sessions[other].username,
+                mode = offer.get('mode', 'ranked')
+                return {'status': 'offer', 'id': key, 'opponent': store.sessions[other].username, 'mode': mode,
                         'accepted': session.token in offer['accepted'], 'expires_at': offer['expires'],
-                        'lobby': {'name': 'Classic golf match', 'best_of': 5, 'series_mode': 'points',
-                                  'first': 'random', 'house_rules': True, 'rules': house_rules()}}
-        return {'status': 'waiting' if session.token in store.queue else 'off',
-                'notice': store.queue_notices.pop(session.token, None)}
+                        'lobby': {**QUEUE_LOBBIES[mode], 'rules': house_rules()}}
+        view = {'status': 'off', 'notice': store.queue_notices.pop(session.token, None)}
+        if session.token in store.queue:
+            view.update(status='waiting', mode=queue_mode(session.token))
+        return view
 
     def boot_queue(session):
         """Where this session stands in the queue, for the first page (leaves any notice for the poll)."""
@@ -2931,10 +2982,12 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         if session.token in store.queue_results or any(session.token in offer['seats']
                                                        for offer in store.queue_offers.values()):
             return queue_view(session)
-        return {'status': 'waiting' if session.token in store.queue else 'off'}
+        if session.token in store.queue:
+            return {'status': 'waiting', 'mode': queue_mode(session.token)}
+        return {'status': 'off'}
 
     @app.post('/api/queue/join')
-    async def join_queue(body: Join, request: Request):
+    async def join_queue(body: QueueJoin, request: Request):
         session = session_for(request)
         async with store.queue_lock:
             if not queue_allowed(session):
@@ -2945,11 +2998,19 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             session.online_until = time.time() + 30
             if len(store.queue) >= 500 and session.token not in store.queue:
                 raise HTTPException(503, 'The queue is full. Try again shortly.')
+            if store.queue_results.get(session.token) in (session.room_id, None) or store.queue_results[session.token] not in store.rooms:
+                # (the last match found is one they have been seated at already, or one that is
+                # gone: not news any more, now that they are looking again)
+                store.queue_results.pop(session.token, None)
+            if session.token in store.queue and queue_mode(session.token) != body.mode:
+                # one queue at a time: joining the other leaves this one (and any offer in it)
+                cancel_queue(session.token)
             joined = session.token not in store.queue
             store.queue.setdefault(session.token, time.time())
+            store.queue_modes[session.token] = body.mode
             store.queue_notices.pop(session.token, None)
             prune_queue()
-            if joined:
+            if joined and body.mode == 'ranked':
                 notify_queue(session)
             return queue_view(session)
 
@@ -2992,19 +3053,29 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                             # Only completed games are saved. The interrupted
                             # deal never enters history or activation stats.
                             await leave_table(old, player)
-                    room = Room(secrets.token_urlsafe(9), 'Classic golf match', parse_rules(house_rules()),
-                                5, 'random', False, list(offer['seats']), [player.username for player in players],
-                                history_store=store.history, participants=profiles, house_rules=True,
-                                house_version=HOUSE_VERSION, series_mode='points',
-                                avatars=[player.avatar for player in players], rated=True,
-                                progression=store.progression,
-                                progression_players=[progression_profile(player) for player in players])
+                    lobby = QUEUE_LOBBIES[offer.get('mode', 'ranked')]
+                    if offer.get('mode') == 'quick':
+                        # Quick Play: casual games one after another, a running total and no
+                        # series; nothing is rated, and leaving costs nothing
+                        room = Room(secrets.token_urlsafe(9), lobby['name'], parse_rules(house_rules()),
+                                    None, 'random', False, list(offer['seats']), [player.username for player in players],
+                                    history_store=store.history, participants=profiles, house_rules=True,
+                                    house_version=HOUSE_VERSION, series_mode='points',
+                                    avatars=[player.avatar for player in players], quick=True)
+                    else:
+                        room = Room(secrets.token_urlsafe(9), lobby['name'], parse_rules(house_rules()),
+                                    5, 'random', False, list(offer['seats']), [player.username for player in players],
+                                    history_store=store.history, participants=profiles, house_rules=True,
+                                    house_version=HOUSE_VERSION, series_mode='points',
+                                    avatars=[player.avatar for player in players], rated=True,
+                                    progression=store.progression,
+                                    progression_players=[progression_profile(player) for player in players])
                     store.rooms[room.id] = room
                     room.start_round()
                     for player in players:
                         player.room_id = room.id
                         store.queue_results[player.token] = room.id
-                        store.queue.pop(player.token, None)
+                        drop_from_queue(player.token)
                     del store.queue_offers[offer_id]
                 finally:
                     store.queue_switching.difference_update(offer['seats'])
@@ -3274,7 +3345,9 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             'queue': queue_view(session),
             # the tournament this player is in, and their match when it is time to play
             'tournament': tournament_presence(session),
-            'queue_size': len(store.queue),
+            # how many are waiting for a Ranked match, and for Quick Play
+            'queue_size': (sizes := queue_sizes())['ranked'],
+            'quick_queue_size': sizes['quick'],
             'username': session.username,
         }
 
@@ -4075,6 +4148,20 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         if room.history_store:
             room.history_store.save(room, abandoned=True)
 
+    def close_quick_table(room, seat):
+        """Quick Play: `seat` has gone (away for RATED_GRACE), which ends the table as leaving
+        would: no forfeit, nothing lost, the games played kept."""
+        log.info("Table %s (quick): %s has gone; the table closes", room.id, room.names[seat])
+        room.drop_turn_time(seat)
+        room.status = 'closed'
+        room.departed[seat] = True
+        try:
+            room.finish_continuous()
+            room.flush_emotes()
+            store.history.save(room, abandoned=True)
+        except Exception:
+            log.exception("Could not save the history of table %s", room.id)
+
     async def monitor_tables():
         swept = time.time()
         ticked = {}  # when each table's move clock was last looked at
@@ -4106,6 +4193,15 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                                 forfeit(room, seat)
                                 if room.tournament:
                                     absent_from_tournament(room, seat)
+                                room.version += 1
+                                changed = True
+                                break
+                    elif room.quick and room.status in ('playing', 'round_over'):
+                        # Quick Play: a player gone as long has left, so their opponent is not
+                        # kept waiting (nothing is lost by it; the games played are kept)
+                        for seat, since in enumerate(room.disconnected):
+                            if since is not None and time.time() - since >= RATED_GRACE and not room.clients.get(room.seats[seat]):
+                                close_quick_table(room, seat)
                                 room.version += 1
                                 changed = True
                                 break
@@ -4158,6 +4254,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 room.status = 'closed'
                 room.champion = None
                 room.series_complete = False
+                # (the void is written down with the series, finished games or none: see Rain check)
+                room.voided, room.voided_at = True, time.time()
                 store.history.save(room, abandoned=True)
             room.version += 1
             await broadcast(room)

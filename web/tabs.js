@@ -1627,7 +1627,9 @@ function matchesHtml() {
     }).join("");
     // when its last game ended, on the right
     const ended = match.last_game_ended_at || Math.max(0, ...match.rounds.map((game) => game.ended_at || 0)) || match.updated_at;
-    return `${i ? `<hr class="mh-rule">` : ""}<button type="button" class="mh-row" style="--i:${Math.min(i, 3)}" data-match-open="${i}" aria-label="Match details"><span class="mh-kind c-p1" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 21, { key: `mh:${i}` })}</span><div class="mh-players">${players}</div><time class="mh-when" datetime="${new Date(ended * 1000).toISOString()}">${e(agoShort(ended))}</time></button>`;
+    // (a Quick Play match says so under its players: casual games, nothing rated)
+    const tag = match.quick ? `<span class="mh-tag">Quick Play</span>` : "";
+    return `${i ? `<hr class="mh-rule">` : ""}<button type="button" class="mh-row" style="--i:${Math.min(i, 3)}" data-match-open="${i}" aria-label="Match details"><span class="mh-kind c-p1" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 21, { key: `mh:${i}` })}</span><div class="mh-players">${players}${tag}</div><time class="mh-when" datetime="${new Date(ended * 1000).toISOString()}">${e(agoShort(ended))}</time></button>`;
   }).join("");
   // (with more of them saved, the next few are fetched as the end of the card comes into view)
   const more = homeData.matchesNext != null ? `<div class="mh-more" data-mh-more><span class="loading">Loading more…</span></div>` : "";
@@ -1683,25 +1685,27 @@ function matchSheet(match) {
 }
 function startGameHtml() {
   const twin = (name, size = 30) => [tilted(name, size), tilted(name, size, { mirror: true })];
-  const mode = (attrs, color, symbol, title, sub, extra = "") => {
+  // (`id` names the sub line, for the queue buttons: renderHomeLive keeps it up to date)
+  const mode = (attrs, color, symbol, title, sub, extra = "", id = "") => {
     const [a, b] = twin(symbol);
-    return `<button type="button" class="btn ${color} start-mode" ${attrs}>${a}<span>${title}<span class="sub"${sub.startsWith("id=") ? ` ${sub}` : ""}>${sub.startsWith("id=") ? "" : sub}</span></span>${b}${extra}</button>`;
+    return `<button type="button" class="btn ${color} start-mode" ${attrs}>${a}<span>${title}<span class="sub"${id ? ` id="${id}"` : ""}${id && !sub ? " hidden" : ""}>${sub}</span></span>${b}${extra}</button>`;
   };
   const queued = ["waiting", "offer"].includes(presenceState.queue?.status);
   return `<div class="start-game${startOpen ? " open" : ""}" data-start-game>
     <div class="start-modes" id="start-modes" ${startOpen ? "" : "hidden"}>
       ${session.room_id ? mode('data-nav="resume"', "c-fw", "play.fill", "Resume your table", "Pick up where you left off") : ""}
       ${mode('data-nav="friends"', "c-p1", "figure.2", "Play with Friends", "or Pass &amp; Play", `<span id="lobby-count" class="badge" hidden></span>`)}
-      ${mode("data-queue-toggle", "c-p3", "sparkles", "Play Ranked", 'id="queue-sub"', `<span id="queue-count" class="badge" hidden></span>`)}
+      ${mode('data-queue-toggle="ranked"', "c-p3", "sparkles", "Play Ranked", queuedIn("ranked") ? e(queueLabel()) : "", `<span id="queue-count" class="badge" hidden></span>`, "queue-sub")}
+      ${mode('data-queue-toggle="quick"', "c-s4", "bolt.fill", "Quick Play", queuedIn("quick") ? e(queueLabel()) : QUICK_PLAY_SUB, `<span id="quick-count" class="badge" hidden></span>`, "quick-sub")}
       ${mode('data-nav="solo"', "c-p2", "dumbbell.fill", "Play Solo", "Test your skills vs Golfbot")}
       ${mode("data-rule-puzzles", "c-p4", "puzzlepiece.fill", "Play Puzzles", "One move: find the best play")}
       ${document.documentElement.dataset?.debug !== undefined ? mode("data-debug-bots", "c-fw", "ladybug.fill", "Debug Table", "You and seven bots") : ""}
     </div>
-    <button type="button" class="btn start-btn c-p3${startOpen ? " dimmed" : ""}" data-start-toggle aria-expanded="${startOpen}" aria-controls="start-modes">${startOpen ? `<span>Close</span>` : `${twin("figure.golf")[0]}<span>Start a Game${queued ? `<span class="sub">${e(queueLabel())}</span>` : ""}</span>${twin("figure.golf")[1]}${startCorner()}`}</button>
+    <button type="button" class="btn start-btn c-p3${startOpen ? " dimmed" : ""}" data-start-toggle aria-expanded="${startOpen}" aria-controls="start-modes">${startOpen ? `<span>Close</span>` : `${twin("figure.golf")[0]}<span>Start a Game${queued ? `<span class="sub">${e(queueStartLabel())}</span>` : ""}</span>${twin("figure.golf")[1]}${startCorner()}`}</button>
   </div>`;
 }
-/** Start a Game says when you are in the Ranked queue (a match found shows on the pill up top). */
-// how many are waiting in the Ranked queue, on Start a Game's corner (and on the Play tab's icon)
+/** Start a Game says when you are in a queue, Ranked or Quick Play (a match found shows on the pill up top). */
+// how many are waiting in the two queues, on Start a Game's corner (and on the Play tab's icon)
 const QUEUE_BADGE = `<span id="queue-count-start" class="badge" hidden></span>`;
 // Start a Game's corner: a play mark when you have a table to go back to (Resume is
 // in the list it opens), beside the Ranked queue's count
@@ -1710,13 +1714,13 @@ const startCorner = () =>
 function renderStartLabel() {
   const button = root.querySelector(".start-btn");
   if (!button || startOpen) return;
-  const label = ["waiting", "offer"].includes(presenceState.queue?.status) ? queueLabel() : "";
+  const label = ["waiting", "offer"].includes(presenceState.queue?.status) ? queueStartLabel() : "";
   const sub = button.querySelector(".sub");
   if ((sub?.textContent || "") === label) return;
   const twin = [tilted("figure.golf", 30), tilted("figure.golf", 30, { mirror: true })];
   button.innerHTML = `${twin[0]}<span>Start a Game${label ? `<span class="sub">${e(label)}</span>` : ""}</span>${twin[1]}${startCorner()}`;
   // (the badge just redrawn gets its count back)
-  const waiting = presenceState.queue_size || 0;
+  const waiting = queueWaiting();
   setCount("queue-count-start", waiting, `${waiting} ${waiting === 1 ? "player" : "players"} in queue`);
 }
 /** Open or close the Start a Game list: the ways to play rise up one after another. */
@@ -1819,7 +1823,9 @@ function watchCardHtml(game, i) {
   const tall = game.best_of == null && game.names.length === 2 && game.names.some((_, p) => digits(total(p)) >= 4 || digits(game.wins?.[p] ?? 0) + digits(total(p)) >= 6);
   const [kind, rulesName] = rulesIcon(game);
   const watching = finished ? (champion == null ? "A draw!" : `${e(game.names[champion])} won!`) : game.watchers ? `${game.watchers} spectating now` : "Tap to spectate!";
-  return `<button type="button" class="watch-card boxed c-s4${finished ? " finished" : ""}" data-watch="${e(game.id)}" style="--i:${i}" aria-label="Watch ${e(game.names.join(" vs "))}"><span class="box-label">${label}</span><span class="box-label right">${finished ? "Final" : e(watchWhen(game.active_at || game.started_at))}</span><div class="wc-players n${Math.min(game.names.length, 5)}${tall ? " tall" : ""}">${players}</div><div class="wc-foot">${tilted(finished ? "trophy.fill" : "binoculars.fill", 24, { key: `wcb:${i}` })}<span>${watching}</span><span class="wc-kind" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 24, { key: `wck:${i}` })}</span></div></button>`;
+  // a game between people says what kind it is: Ranked, Quick Play, or a casual table of their own
+  const modeTag = game.solo ? "" : `<span class="wc-mode${game.rated ? " ranked" : ""}">${game.rated ? "Ranked" : game.quick ? "Quick Play" : "Casual"}</span>`;
+  return `<button type="button" class="watch-card boxed c-s4${finished ? " finished" : ""}" data-watch="${e(game.id)}" style="--i:${i}" aria-label="Watch ${e(game.names.join(" vs "))}"><span class="box-label">${label}</span><span class="box-label right">${finished ? "Final" : e(watchWhen(game.active_at || game.started_at))}</span><div class="wc-players n${Math.min(game.names.length, 5)}${tall ? " tall" : ""}">${players}</div><div class="wc-foot">${tilted(finished ? "trophy.fill" : "binoculars.fill", 24, { key: `wcb:${i}` })}<span>${watching}</span>${modeTag}<span class="wc-kind" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 24, { key: `wck:${i}` })}</span></div></button>`;
 }
 
 /* ---------- Watch, patched in place ----------
@@ -2330,6 +2336,7 @@ const FLAGS = [
   { name: "Good swap", reward: "word", word: "goodswap", detail: "Activate JJ or QQ 50 times." },
   { name: "I'm locked", reward: "word", word: "locked", detail: "Play a full Ranked series without sending a single emote." },
   { name: "Do you know?", reward: "face", emote: "doyouknow", detail: "Win 10 PvP series after being down in overall points going into the last game." },
+  { name: "Rain check", reward: "word", word: "gtg", detail: "Void a Ranked series." },
   // (a secret: how it is earned stays hidden until it is)
   { name: "Chat disabled for 3s.", reward: "word", word: "save", secret: true, detail: "Send the same emote 3 times in a row within 2 seconds while a game is being played." },
 ];

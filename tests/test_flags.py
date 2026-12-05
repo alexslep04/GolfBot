@@ -251,7 +251,7 @@ class FlagTests(unittest.TestCase):
 
     def test_what_each_flag_unlocks(self):
         names = list(flags.FLAGS)
-        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'doyouknow', 'dragging', 'gg', 'giveheart', 'goodswap', 'isit',
+        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'doyouknow', 'dragging', 'gg', 'giveheart', 'goodswap', 'gtg', 'isit',
                                                         'locked', 'pogcat', 'poop', 'ranked', 'rushing', 'save'])
         self.assertEqual(flags.unlocked(names, 'theme'), ['focus', 'night', 'poker', 'pool'])
         self.assertEqual(flags.FLAG_THEMES, {'poker': "Let's go gambling!", 'pool': 'Adult swim', 'focus': 'Black out!',

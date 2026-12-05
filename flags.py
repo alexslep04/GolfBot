@@ -138,6 +138,22 @@ def quiet_series(match, seat):
     return not any((game.get("emotes") or [])[seat:seat + 1] and game["emotes"][seat] for game in rounds)
 
 
+def voided_series(match, seat):
+    """Rain check: a Ranked series this seat agreed, with the other player, to void (whoever
+    offered it). One voided since voids were written down says so; before that, a Ranked series
+    saved abandoned with no forfeit was one (a forfeit is the one other way a Ranked series
+    ends without being decided). A series voided before a game was finished left no record
+    until they were written down."""
+    if not match.get("rated"):
+        return False
+    if match.get("voided"):
+        return True
+    rounds = match.get("rounds") or []
+    last = rounds[-1] if rounds else {}
+    return bool(rounds and match.get("status") == "abandoned" and isinstance(last, dict)
+                and last.get("series_forfeit") is None and not last.get("forfeit") and last.get("series_winner") is None)
+
+
 COMEBACK_SERIES = 10  # Do you know?: series won from behind
 
 
@@ -240,6 +256,9 @@ FLAGS["I'm locked"] = (
 FLAGS["Do you know?"] = (
     f"Win {COMEBACK_SERIES} PvP series after being down in overall points going into the last game.",
     "match count", series_comeback, ("emote", "doyouknow"), COMEBACK_SERIES)
+FLAGS["Rain check"] = (
+    "Void a Ranked series.",
+    "match count", voided_series, ("emote", "gtg"), 1)
 COUNTED = ("count", "pvp count", "match count")  # the scopes counted up to a number of games
 # a flag's emote, or theme, is for those who have earned it
 FLAG_EMOTES = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "emote"}
@@ -291,8 +310,11 @@ def standing(results, player):
                     mark[1] = max(mark[1], min(passed, 1))
                     if passed >= 1:
                         mark[0] = at if mark[0] is None else min(mark[0], at)
-        # (a whole match counts once, when its last game ended)
+        # (a whole match counts once, when its last game ended; a series voided before a game
+        # was finished, when it was voided)
         ended = [game.get("ended_at") or 0 for game in match.get("rounds") or []]
+        if not ended and match.get("voided_at"):
+            ended = [match["voided_at"]]
         for name, (_, scope, test, *_) in FLAGS.items():
             if scope == "match count" and ended and test(match, seat):
                 counted[name].append(max(ended))
@@ -311,7 +333,7 @@ def completion(results):
     that was not pass & play."""
     played = {}  # each player's matches (their flags are worked out from those alone)
     for match in results:
-        if match.get("local") or not match.get("rounds"):
+        if match.get("local") or not (match.get("rounds") or match.get("voided")):
             continue
         for seat in match.get("participants") or []:
             who = seat.get("id") if isinstance(seat, dict) else None
@@ -334,7 +356,7 @@ def everyone_earned(results):
     counts them) who has earned any."""
     played = {}
     for match in results:
-        if match.get("local") or not match.get("rounds"):
+        if match.get("local") or not (match.get("rounds") or match.get("voided")):
             continue
         for seat in match.get("participants") or []:
             who = seat.get("id") if isinstance(seat, dict) else None

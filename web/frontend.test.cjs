@@ -1654,3 +1654,86 @@ test('a page whose session the server has lost (it was restarted) opens one agai
   h.context.fetch=async()=>({ok:false,status:401,json:async()=>({detail:'Open the home page to create a session.'})});
   await assert.rejects(h.run('api("/api/presence","POST",{})'),/Open the home page/);
 });
+
+// Quick Play: a second queue beside Ranked, for casual games played one after another
+test('Quick Play sits under Play Ranked in Start a Game, with a queue, count and sub line of its own',()=>{
+  const h=harness();
+  h.run('startOpen=true;presenceState.queue={status:"off"};presenceState.queue_size=2;presenceState.quick_queue_size=3');
+  const html=h.run('startGameHtml()');
+  const at=(mark)=>html.indexOf(mark);
+  assert.ok(at('data-queue-toggle="ranked"')>0&&at('data-queue-toggle="ranked"')<at('data-queue-toggle="quick"')&&at('data-queue-toggle="quick"')<at('data-nav="solo"'),html);
+  assert.match(html,/class="btn c-s4 start-mode" data-queue-toggle="quick">[^]*?Quick Play<span class="sub" id="quick-sub">Casual games, nothing at stake<\/span>/);
+  assert.match(html,/id="quick-count" class="badge" hidden/);
+  assert.match(html,/Play Ranked<span class="sub" id="queue-sub" hidden><\/span>/);
+  assert.equal(h.run('queueWaiting()'),5); // (both queues together, on Start a Game's corner and the Play tab)
+  // waiting in the Quick Play queue: its sub line says so, Ranked's stays empty, and Start a Game (closed) names the queue
+  h.run('presenceState.queue={status:"waiting",mode:"quick"}');
+  assert.equal(h.run('queuedIn("quick")'),true);assert.equal(h.run('queuedIn("ranked")'),false);
+  const open=h.run('startGameHtml()');
+  assert.match(open,/id="quick-sub">In queue… tap to leave</);assert.match(open,/id="queue-sub" hidden><\/span>/);
+  h.run('startOpen=false');
+  assert.match(h.run('startGameHtml()'),/Start a Game<span class="sub">Quick Play · In queue… tap to leave<\/span>/);
+  // the pill names the queue, waiting and with a match found (casual games, not a series)
+  assert.match(h.run('queuePillHtml(presenceState.queue)'),/<b>Quick Play<\/b><small>In queue<\/small>[^]*aria-label="Leave the Quick Play queue"/);
+  const offer=h.run('queuePillHtml({status:"offer",mode:"quick",opponent:"Bo",accepted:false,lobby:{best_of:null,series_mode:"points",house_rules:true}})');
+  assert.match(offer,/aria-label="Quick Play match found"/);assert.match(offer,/vs <span class="queue-who">Bo<\/span><br>Casual games · nothing at stake · House rules/);
+  assert.match(h.run('queuePillHtml({status:"waiting",mode:"ranked"})'),/<b>Ranked<\/b>[^]*aria-label="Leave the Ranked queue"/);
+});
+
+test('joining Quick Play posts its queue, and the match found is told as casual games',async()=>{
+  const h=harness();
+  h.context.fetch=async(url,options)=>{h.requests.push({url,options});return {ok:true,json:async()=>url.includes('/queue/join')?{status:'waiting',mode:JSON.parse(options.body).mode}:{id:'q1',quick:true,names:['Alice','Bo'],status:'playing'}};};
+  h.run('renderQueueBanner=()=>{};renderSocial=()=>{};renderHomeLive=()=>{};enterRoom=(next)=>{globalThis.entered=next;};globalThis.toasts=[];toast=(text)=>globalThis.toasts.push(text)');
+  await h.run('joinQueue("quick")');
+  assert.equal(h.requests[0].url,'/golf/api/queue/join');assert.equal(JSON.parse(h.requests[0].options.body).mode,'quick');
+  assert.deepEqual(h.run('presenceState.queue'),{status:'waiting',mode:'quick'});
+  await h.run('joinQueue()'); // (Ranked, as before, when no queue is named)
+  assert.equal(JSON.parse(h.requests[1].options.body).mode,'ranked');
+  await h.run('enterQueueMatch()');
+  assert.equal(h.run('entered.id'),'q1');assert.match(h.run('toasts[0]'),/^Quick Play · casual games/);
+});
+
+test('between Quick Play games the next is asked for and accepted as a Ranked rematch is; a lobby closed offers another opponent',()=>{
+  const h=harness();
+  h.run('fitSummary=()=>{};settleLifted=()=>{};evalChart=()=>"";summaryEmotesHtml=()=>""');
+  const draw=(table)=>h.run(`(()=>{board.signatures={};board.summaryHidden=false;board.resultShown={at:0};board.el=document.createElement('div');
+    state=${JSON.stringify({id:'q',name:'Quick Play',names:['Me','Bo'],viewer:0,quick:true,rated:false,best_of:null,series_mode:'points',round:3,wins:[1,1],points:[14,17],ready:[false,false],
+      history:[{round:1,scores:[6,9],winner:0},{round:2,scores:[8,8],winner:null}],timeline:[],status:'round_over',game:{phase:'over'},avatars:['dog','cat'],...table})};
+    renderSummary();return board.el.querySelector('[data-summary]').innerHTML;})()`);
+  const between=draw({});
+  assert.match(between,/data-action="next_round"[^>]*>[^]*?Rematch</);assert.doesNotMatch(between,/data-action="rematch"|>Ready</);
+  assert.match(between,/Quick Play · 2 games played/);
+  assert.match(between,/14 total/);assert.match(between,/17 total/); // each game's score, and the running total under each player
+  assert.match(draw({ready:[true,false]}),/disabled[^>]*>[^]*?Waiting…</);
+  assert.match(draw({ready:[false,true]}),/data-action="next_round" aria-label="Accept rematch"/);
+  // the opponent gone: the lobby is closed, with the way to another opponent or the menu
+  const closed=draw({status:'closed',message:'Your opponent left. Find another opponent, or head back to the menu.'});
+  assert.match(closed,/<h2>Lobby closed<\/h2>/);assert.match(closed,/Your opponent left/);
+  assert.match(closed,/data-quick-requeue>[^]*?Find another opponent</);assert.match(closed,/data-leave>[^]*?Back to menu</);
+  // (a Ranked table closed stays as it was)
+  const ranked=draw({quick:false,rated:true,status:'closed',message:'The other player left.'});
+  assert.match(ranked,/<h2>Table closed<\/h2>/);assert.doesNotMatch(ranked,/data-quick-requeue/);
+});
+
+test('Watch cards and Match history say what kind of game it is: Ranked, Quick Play or casual',()=>{
+  const h=harness();
+  const card=(more)=>h.run(`watchCardHtml(${JSON.stringify({id:'w',names:['Ann','Bo'],scores:[0,0],points:[5,9],wins:[1,0],avatars:[],round:2,best_of:null,watchers:0,...more})},0)`);
+  assert.match(card({quick:true}),/<span class="wc-mode">Quick Play<\/span><span class="wc-kind"/);
+  assert.match(card({rated:true,best_of:5,series_mode:'points'}),/<span class="wc-mode ranked">Ranked<\/span>/);
+  assert.match(card({}),/<span class="wc-mode">Casual<\/span>/);
+  assert.doesNotMatch(card({solo:true,names:['Ann','Golfbot']}),/wc-mode/);
+  h.run(`homeData.matches=[{id:'m',names:['Ann','Bo'],avatars:['dog','cat'],viewer:0,winner:null,points:[20,19],wins:[1,1],quick:true,rounds:[{round:1,scores:[9,10],winner:0,ended_at:1},{round:2,scores:[11,9],winner:1,ended_at:2}],updated_at:2,house_rules:true}]`);
+  assert.match(h.run('matchesHtml()'),/<\/span><span class="mh-tag">Quick Play<\/span><\/div>/);
+  const meta=(more)=>h.run(`matchMetaHtml(${JSON.stringify({names:['Ann','Bo'],rounds:[],updated_at:1,status:'abandoned',best_of:null,...more})})`);
+  assert.match(meta({quick:true}),/<span class="pill">Quick Play<\/span><span class="pill">Play until you leave<\/span><span class="pill">Abandoned<\/span>/);
+  assert.match(meta({rated:true,best_of:5,series_mode:'points',voided:true}),/<span class="pill">Ranked<\/span><span class="pill">5 games · total pts<\/span><span class="pill">Voided<\/span>/);
+  assert.doesNotMatch(meta({}),/Quick Play|Ranked/);
+});
+
+test('Rain check unlocks the "gtg!" saying, held back until it is earned',()=>{
+  const h=harness();
+  assert.equal(h.run('JSON.stringify(FLAGS.find((flag)=>flag.name==="Rain check"))'),JSON.stringify({name:'Rain check',reward:'word',word:'gtg',detail:'Void a Ranked series.'}));
+  assert.equal(h.run('emoteNames.gtg'),'gtg!');assert.equal(h.run('TEXT_EMOTES.includes("gtg")'),true);
+  assert.equal(h.run('flagUnlocked("word","gtg")'),false);
+  h.run('myFlags.emotes=["gtg"]');assert.equal(h.run('flagUnlocked("word","gtg")'),true);
+});

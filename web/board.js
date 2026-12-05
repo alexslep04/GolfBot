@@ -2161,7 +2161,7 @@ function renderSummary() {
   const finished = state.status === "finished" || left;
   const closed = state.status === "closed" && !left;
   const title = closed
-    ? "Table closed"
+    ? state.quick ? "Lobby closed" : "Table closed"
     : finished
       ? state.champion === null
         ? "Series drawn"
@@ -2190,8 +2190,16 @@ function renderSummary() {
   patch("summary", holder, signature, () => {
     if (board.summaryHidden)
       return `<div class="summary mini"><button type="button" class="btn small c-p1" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
-    if (closed)
-      return `<section class="summary panel c-p2" role="dialog" aria-label="Results"><h2>${e(title)}</h2><p style="margin:1rem 0;text-align:center">${e(state.message)}</p><div class="stack">${state.tournament ? `<button type="button" class="btn c-p4" data-tournament-open="${e(state.tournament.id)}">${tilted("trophy.fill", 28)} Back to the bracket</button>` : `<button type="button" class="btn c-p1" data-leave>${tilted("house.fill", 28)} Back to menu</button>`}</div></section>`;
+    if (closed) {
+      // the way on: a tournament's bracket; from Quick Play, another opponent (straight back
+      // into its queue) or the menu; otherwise the menu
+      const ways = state.tournament
+        ? `<button type="button" class="btn c-p4" data-tournament-open="${e(state.tournament.id)}">${tilted("trophy.fill", 28)} Back to the bracket</button>`
+        : state.quick && !state.spectator
+          ? `<button type="button" class="btn c-p1" data-quick-requeue>${tilted("bolt.fill", 28)} Find another opponent</button><button type="button" class="btn c-fw" data-leave>${tilted("house.fill", 28)} Back to menu</button>`
+          : `<button type="button" class="btn c-p1" data-leave>${tilted("house.fill", 28)} Back to menu</button>`;
+      return `<section class="summary panel c-p2" role="dialog" aria-label="Results"><h2>${e(title)}</h2><p style="margin:1rem 0;text-align:center">${e(state.message)}</p><div class="stack">${ways}</div></section>`;
+    }
     const between = state.status === "round_over";
     const series = state.names.length > 2 || state.best_of !== 1;
     const verdict = finished ? state.champion : result.winner;
@@ -2245,7 +2253,13 @@ function renderSummary() {
         : state.solo
           ? // (against Golfbot there is nobody to be ready for: the next game straight away)
             wide('data-action="next_round"', "arrow.clockwise", "Play Again", padTag("y"))
-          : wide('data-action="next_round"', "checkmark.circle.fill", "Ready", padTag("y"))
+          : state.quick && state.ready.some((ready, p) => ready && p !== viewer)
+            ? // Quick Play asks for the next game as Ranked asks for a rematch: the other
+              // player has asked, and this one accepts
+              `<button type="button" class="btn c-p1 summary-main two-line" data-action="next_round" aria-label="Accept rematch">${tilted("checkmark.circle.fill", 30)}<span>${padTag("y")}Accept<br>rematch</span></button>`
+            : state.quick
+              ? wide('data-action="next_round"', "arrow.clockwise", "Rematch", padTag("y"))
+              : wide('data-action="next_round"', "checkmark.circle.fill", "Ready", padTag("y"))
       : left
         ? // someone has left the table: there is nobody to play a rematch with
           wide('disabled title="A player has left the table."', "arrow.clockwise", state.solo ? "Play again" : "Rematch")
@@ -2274,7 +2288,7 @@ function matchProgress(finished) {
   const played = (state.history || []).length;
   const n = state.best_of;
   const games = (count) => `${count} game${count === 1 ? "" : "s"}`;
-  if (n === null || n === undefined) return `Play until you leave · ${games(played)} played`;
+  if (n === null || n === undefined) return `${state.quick ? "Quick Play" : "Play until you leave"} · ${games(played)} played`;
   if (n === 1) return "Single game";
   const points = state.series_mode === "points";
   const style = points ? `Lowest total over ${n} games` : `Best of ${n}`;

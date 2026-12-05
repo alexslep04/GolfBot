@@ -86,13 +86,14 @@ const emoteNames = {
   goodswap: "Good swap!",
   locked: "I'm locked",
   doyouknow: "Do you know?",
+  gtg: "gtg!",
   // (a debug server's only: see DEBUG_EMOTES)
   freemmr: "Free MMR!",
 };
 // sayings only a debug server (launch.py --debug) offers, and takes
 const DEBUG_EMOTES = ["freemmr"];
 // these are said in words, as a speech bubble, rather than shown as a face
-const TEXT_EMOTES = ["luck", "thanks", "oops", "wow", "save", "ofc", "tempo", "ranked", "wellplayed", "rushing", "dragging", "isit", "gg", "brb", "goodswap", "locked", ...(document.documentElement.dataset?.debug !== undefined ? DEBUG_EMOTES : [])];
+const TEXT_EMOTES = ["luck", "thanks", "oops", "wow", "save", "ofc", "tempo", "ranked", "wellplayed", "rushing", "dragging", "isit", "gg", "brb", "goodswap", "locked", "gtg", ...(document.documentElement.dataset?.debug !== undefined ? DEBUG_EMOTES : [])];
 // faces kept out of sight for now: not offered on the bar or in Settings (one sent
 // from elsewhere still shows, by its name above)
 // (Heart, Pog cat, Croc screech, Poop and Do you know? are not hidden: they are flags' to unlock)
@@ -726,6 +727,28 @@ function queueLabel() {
   if (queue?.status === "offer") return "Match found!";
   return ""; // how many are waiting shows as the count on the button's corner
 }
+// the two queues: Ranked (a rated series of five) and Quick Play (casual games, one after
+// another, nothing at stake); a player waits in one at a time
+const QUEUE_NAMES = { ranked: "Ranked", quick: "Quick Play" };
+const QUICK_PLAY_SUB = "Casual games, nothing at stake";
+/** Which queue the player is in, or has a match offered from: "Ranked" or "Quick Play". */
+function queueModeName(queue = presenceState.queue) {
+  return QUEUE_NAMES[queue?.mode] || "Ranked";
+}
+/** Whether the player is waiting in (or offered a match from) the given queue. */
+function queuedIn(mode) {
+  const queue = presenceState.queue;
+  return ["waiting", "offer"].includes(queue?.status) && (queue.mode || "ranked") === mode;
+}
+/** Start a Game's sub line while in a queue: which one, and how it stands ("Quick Play · Match found!"). */
+function queueStartLabel() {
+  const label = queueLabel();
+  return label ? `${queueModeName()} · ${label}` : "";
+}
+/** How many are waiting to play, in both queues together. */
+function queueWaiting() {
+  return (presenceState.queue_size || 0) + (presenceState.quick_queue_size || 0);
+}
 /** The count on a home button's corner (hidden at zero). */
 function setCount(id, count, label) {
   const badge = document.getElementById(id);
@@ -735,14 +758,22 @@ function setCount(id, count, label) {
   badge.setAttribute("aria-label", label);
 }
 function renderHomeLive() {
+  // Play Ranked's sub line says when you are in its queue; Quick Play's says what it is until then
   const sub = document.getElementById("queue-sub");
   if (sub) {
-    sub.textContent = queueLabel();
+    sub.textContent = queuedIn("ranked") ? queueLabel() : "";
     sub.hidden = !sub.textContent;
   }
-  const waiting = presenceState.queue_size || 0;
-  // (on Play Ranked itself, on Start a Game while it is closed, and on the Play tab's icon)
-  for (const id of ["queue-count", "queue-count-start", "queue-count-tab"]) setCount(id, waiting, `${waiting} ${waiting === 1 ? "player" : "players"} in queue`);
+  const quickSub = document.getElementById("quick-sub");
+  if (quickSub) quickSub.textContent = queuedIn("quick") ? queueLabel() : QUICK_PLAY_SUB;
+  const ranked = presenceState.queue_size || 0;
+  const quick = presenceState.quick_queue_size || 0;
+  const waiting = queueWaiting();
+  // (each queue's count on its own button; both together on Start a Game while it is
+  // closed, and on the Play tab's icon)
+  setCount("queue-count", ranked, `${ranked} ${ranked === 1 ? "player" : "players"} in the Ranked queue`);
+  setCount("quick-count", quick, `${quick} ${quick === 1 ? "player" : "players"} waiting for Quick Play`);
+  for (const id of ["queue-count-start", "queue-count-tab"]) setCount(id, waiting, `${waiting} ${waiting === 1 ? "player" : "players"} in queue`);
   const open = presenceState.available_lobbies || 0;
   setCount("lobby-count", open, `${open} open ${open === 1 ? "table" : "tables"}`);
   // the same count on Spectate: games in play you could watch
@@ -1025,30 +1056,37 @@ window.addEventListener("resize", () => {
  */
 function queuePillHtml(queue, compact = false) {
   const offer = queue.status === "offer";
-  const leave = `<button type="button" class="act side-act queue-leave" data-queue-leave aria-label="Leave the Ranked queue"><span class="act-ico">${icon("rectangle.portrait.and.arrow.right", 24, { sw: 3.4 })}</span><span class="side-label">Leave</span></button>`;
+  const quick = queue.mode === "quick";
+  const name = queueModeName(queue);
+  const leave = `<button type="button" class="act side-act queue-leave" data-queue-leave aria-label="Leave the ${name} queue"><span class="act-ico">${icon("rectangle.portrait.and.arrow.right", 24, { sw: 3.4 })}</span><span class="side-label">Leave</span></button>`;
   if (offer && !compact) {
-    const style = `${e(matchLength(queue.lobby || { best_of: 5, series_mode: "points" }))}${queue.lobby?.house_rules ? " · House rules" : ""}`;
+    // (a Quick Play match: casual games for as long as you both like, rather than a series)
+    const length = quick ? "Casual games · nothing at stake" : matchLength(queue.lobby || { best_of: 5, series_mode: "points" });
+    const style = `${e(length)}${queue.lobby?.house_rules ? " · House rules" : ""}`;
     // Decline takes Leave's place (and keeps you in the queue); Accept hangs below the pill
     const decline = `<button type="button" class="act side-act queue-leave queue-decline" data-queue-reply="decline" aria-label="Decline this match and keep looking"><span class="act-ico">${icon("xmark.circle.fill", 24, { sw: 3.4 })}</span><span class="side-label">Decline</span></button>`;
-    // a sparkle either side of the words, the second one mirrored
-    const sparkle = (mirror) => icon("sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
+    // a sparkle either side of the words, the second one mirrored (Quick Play's are bolts)
+    const sparkle = (mirror) => icon(quick ? "bolt.fill" : "sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
     const accept = queue.accepted
       ? `<button type="button" class="btn c-p3 queue-accept" disabled>${sparkle(false)}<span>Waiting for ${e(queue.opponent)}…</span>${sparkle(true)}</button>`
       : `<button type="button" class="btn c-p3 queue-accept" data-queue-reply="accept">${sparkle(false)}<span>${padTag("y")}Accept</span>${sparkle(true)}</button>`;
-    return `<div class="queue-pill offer open" role="dialog" aria-label="Classic match found"><div class="queue-offer-row"><span class="queue-text"><b>Match found!</b><small>vs <span class="queue-who">${e(queue.opponent)}</span><br>${style}</small></span>${decline}</div>${accept}</div>`;
+    return `<div class="queue-pill offer open" role="dialog" aria-label="${quick ? "Quick Play" : "Classic"} match found"><div class="queue-offer-row"><span class="queue-text"><b>Match found!</b><small>vs <span class="queue-who">${e(queue.opponent)}</span><br>${style}</small></span>${decline}</div>${accept}</div>`;
   }
   const status = offer ? "Match found!" : "In queue";
-  return `<div class="queue-pill${offer ? " offer" : ""}"><span class="queue-info" role="status" aria-label="Ranked: ${status}"><span class="queue-text"><b>Ranked</b><small>${status}</small></span></span>${leave}</div>`;
+  return `<div class="queue-pill${offer ? " offer" : ""}"><span class="queue-info" role="status" aria-label="${name}: ${status}"><span class="queue-text"><b>${name}</b><small>${status}</small></span></span>${leave}</div>`;
 }
-async function joinQueue() {
+/** Join a queue: Ranked (the default) or Quick Play. In the other one already, this one takes its place. */
+async function joinQueue(mode = "ranked") {
   saveName(name());
   presenceState.queue = await api("/api/queue/join", "POST", {
     username: session.username,
     avatar: session.avatar,
+    mode,
   });
   hiddenQueueOffer = null;
   renderQueueBanner();
   renderSocial();
+  renderHomeLive();
 }
 /**
  * With "Join Ranked on open" on, opening the site's home page puts the
@@ -1072,7 +1110,7 @@ async function enterQueueMatch() {
     closeSocial();
     renderQueueBanner();
     enterRoom(next);
-    toast("Classic match · 5 games, lowest total score.");
+    toast(next.quick ? "Quick Play · casual games, one after another. Leave whenever you like." : "Classic match · 5 games, lowest total score.");
   } finally {
     queueEntering = false;
   }
@@ -3311,15 +3349,18 @@ function matchMetaHtml(saved) {
     ...saved,
     names: saved.names.map((name, seat) => (saved.solo && seat === 1 ? "Golfbot" : name)),
   };
-  const status =
-    {
-      finished: "Completed",
-      in_progress: "In progress",
-      abandoned: "Abandoned",
-      interrupted: "Interrupted by server restart",
-    }[match.status] || match.status;
+  const status = match.voided
+    ? "Voided"
+    : {
+        finished: "Completed",
+        in_progress: "In progress",
+        abandoned: "Abandoned",
+        interrupted: "Interrupted by server restart",
+      }[match.status] || match.status;
   const ended = match.last_game_ended_at || Math.max(...match.rounds.map((game) => game.ended_at || 0)) || match.updated_at;
-  return `<div class="meta"><span class="pill">${e(dateLabel(ended))}</span>${match.solo ? `<span class="pill">Vs Golfbot</span>` : ""}<span class="pill">${e(matchLength(match))}</span><span class="pill">${e(status)}</span><span class="pill">${e(match.patch || "Earlier patches")}</span></div>`;
+  // (what kind of match: Ranked, Quick Play, or one against Golfbot)
+  const kind = match.solo ? "Vs Golfbot" : match.rated ? "Ranked" : match.quick ? "Quick Play" : "";
+  return `<div class="meta"><span class="pill">${e(dateLabel(ended))}</span>${kind ? `<span class="pill">${kind}</span>` : ""}<span class="pill">${e(matchLength(match))}</span><span class="pill">${e(status)}</span><span class="pill">${e(match.patch || "Earlier patches")}</span></div>`;
 }
 /**
  * A saved match as a card: its name and chips, who won, and its table (a row a game, then
@@ -4190,16 +4231,34 @@ document.addEventListener("click", async (event) => {
       return await sendEmote(data.emote);
     }
     if ("queueToggle" in data) {
-      if (presenceState.queue?.status === "waiting") {
+      // Play Ranked or Quick Play: in that queue already, it leaves; with a match found
+      // there, it shows the offer; otherwise it joins (leaving the other queue, if in it)
+      const mode = data.queueToggle || "ranked";
+      if (queuedIn(mode) && presenceState.queue.status === "waiting") {
         presenceState.queue = await api("/api/queue/leave", "POST");
+        renderHomeLive();
         return renderQueueBanner();
       }
-      if (presenceState.queue?.status === "offer") {
+      if (queuedIn(mode) && presenceState.queue.status === "offer") {
         hiddenQueueOffer = null;
         socialSignature = "";
         return renderSocial();
       }
-      return await joinQueue();
+      return await joinQueue(mode);
+    }
+    if ("quickRequeue" in data) {
+      // Quick Play, the opponent gone: back to the menu and straight into its queue
+      const epoch = tableEpoch;
+      if (!(await abandonExisting())) return;
+      if (epoch !== tableEpoch) return;
+      state = null;
+      home();
+      try {
+        await joinQueue("quick");
+      } catch (error) {
+        toast(error.message);
+      }
+      return;
     }
     if ("queueHide" in data) {
       hiddenQueueOffer = presenceState.queue.id;

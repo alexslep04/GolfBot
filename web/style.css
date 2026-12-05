@@ -7214,6 +7214,17 @@ button:disabled > .haptic-switch {
   font-size: 1.3rem;
   opacity: 0.8;
 }
+/* a Quick Play match says so under its players */
+.mh-tag {
+  align-self: flex-start;
+  padding: 0 0.7rem;
+  border-radius: 1rem;
+  background: var(--p5);
+  color: var(--p5t);
+  font: 700 1.1rem/1.6 var(--text);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
 .mh-delta.up {
   color: var(--fw);
 }
@@ -7313,6 +7324,21 @@ button:disabled > .haptic-switch {
 }
 .wc-kind {
   margin-left: auto;
+}
+/* a game between people says what kind it is: Ranked (in Ranked's yellow), Quick Play or Casual */
+.wc-mode {
+  flex: none;
+  padding: 0.1rem 0.8rem;
+  border-radius: 1.2rem;
+  background: var(--c);
+  color: var(--ct);
+  font: 700 1.2rem/1.5 var(--text);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.wc-mode.ranked {
+  background: var(--p3);
+  color: var(--p3t);
 }
 .watch-empty {
   margin: 0;
