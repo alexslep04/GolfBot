@@ -9801,12 +9801,9 @@ button.st-status.st-watch:active {
 .tutor[hidden] {
   display: none;
 }
-/* (something to do on the table: the taps go through to it, but for the bubble's Skip) */
+/* (something to do on the table: the taps go through to it) */
 .tutor.pass {
   pointer-events: none;
-}
-.tutor.pass .tutor-bubble {
-  pointer-events: auto;
 }
 .tutor-dim {
   position: absolute;
@@ -9850,19 +9847,6 @@ button.st-status.st-watch:active {
   margin-top: 0.8rem;
   font-size: 1.3rem;
   opacity: 0.85;
-}
-/* (a tab on the bubble's top edge, clear of its words) */
-.tutor-skip {
-  position: absolute;
-  top: -1.4rem;
-  right: 1.4rem;
-  border: 0;
-  border-radius: 1rem;
-  padding: 0.2rem 1rem;
-  background: #fff;
-  color: var(--c);
-  font: 700 1.2rem/1.8 var(--text);
-  box-shadow: 0.15rem 0.15rem 0 var(--shadow);
 }
 .tutor-values {
   display: flex;

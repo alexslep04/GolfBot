@@ -1757,14 +1757,14 @@ test("The Tutorial's coach steps through the flips, the pair, going fish and a f
   set({});
   assert.equal(h.run('tutorStep().title'),'Welcome to Golf!');
   h.run('tutor.step=1');assert.match(h.run('tutorStep().text()'),/cancel each other out to 0/);
-  h.run('tutor.step=2');assert.equal(h.run('tutorStep().text()'),'Double-tap any two of your cards to flip them over.');
+  h.run('tutor.step=2');assert.match(h.run('tutorStep().text()'),/^Every game starts with both players turning two of their cards face up\. Double-tap any two of yours/);
   // both flipped and the discard made a 7: the flips are done, the turn tag is next; the pair lesson names the card below the 7
   set({phase:'choose',discard:{label:'7',suit:'S'},players:[hand([0,2]),hand([1,4])]});
   assert.match(h.run('tutorStep().text()'),/^Golfbot flipped two cards too/);
   h.run('tutor.step=5');assert.match(h.run('tutorStep().text(state.game)'),/which is a 7 right now/);
   h.run('tutor.step=6');
   assert.equal(h.run('JSON.stringify(tutorPair(state.game))'),'{"up":0,"hidden":3}');
-  assert.match(h.run('tutorStep().text(state.game)'),/the discard is a 7 too.*below your 7\./);
+  assert.match(h.run('tutorStep().text(state.game)'),/the discard is a 7 too.*below your 7 \(or tap the discard, then that card\)\./);
   // the swap played: Golfbot's turn, then yours again is the go-fish lesson
   set({phase:'choose',turns:1,decision_player:1,discard:{label:'2',suit:'S'},players:[hand([0,2,3]),hand([1,4])]});
   assert.match(h.run('tutorStep().text()'),/Now it's Golfbot's/);
@@ -1774,6 +1774,10 @@ test("The Tutorial's coach steps through the flips, the pair, going fish and a f
   assert.match(h.run('tutorStep().text(state.game)'),/^You drew a King, worth 0 points/);
   set({phase:'choose',turns:4,decision_player:0,players:[hand([0,2,3,4]),hand([1,4,5])]});
   assert.match(h.run('tutorStep().text(state.game)'),/^One more way to play a turn/);
+  // flipped, the choices (and that cards can be dragged) are named, and the action buttons singled out
+  set({phase:'revealed',turns:4,decision_player:0,players:[hand([0,2,3,4,5]),hand([1,4,5])]});
+  assert.match(h.run('tutorStep().text(state.game)'),/^Now choose: Swap the card you flipped with the discard, Draw from the go-fish pile, or End turn\..*cards can always be dragged/);
+  assert.equal(h.run('typeof tutorActionButtons'),'function');
   set({phase:'choose',turns:6,decision_player:0,players:[hand([0,1,2,3,4]),hand([1,4,5])]});
   assert.equal(h.run('tutorStep().title'),"That's the game");
   h.run('tutor.step=TUTOR_STEPS.length');assert.equal(h.run('tutorStep()'),null);

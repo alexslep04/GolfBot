@@ -1,12 +1,10 @@
 """The Tutorial: one plain game against Golfbot with its first turns set up for the lessons the
 page gives over it (see board.js); nothing about it is saved, counted or put up to watch."""
 import unittest
-from unittest.mock import patch
-
 from fastapi.testclient import TestClient
 
 from game import GolfGame
-from server import Store, create_app, tutorial_deal
+from server import Store, create_app, bot_reaction, tutorial_deal, tutorial_match_discard
 
 
 def all_cards(game):
@@ -14,32 +12,44 @@ def all_cards(game):
 
 
 class TutorialDealTests(unittest.TestCase):
-    def test_the_discard_is_made_to_pair_a_face_up_card_whose_partner_is_face_down(self):
-        for seed in range(12):
-            game = GolfGame(seed=seed, first_player=0)
-            game.opening_reveal(0, 0)
-            game.opening_reveal(0, 1)  # (the top row: the cards under them, 3 and 4, stay face down)
-            self.assertEqual(game.phase, "choose")
-            tutorial_deal(game)
-            hand = game.players[0]
-            ranks = [hand[0].card.rank, hand[1].card.rank]
-            in_pile = [rank for rank in ranks if any(card.rank == rank for card in game.draw_pile + game.discard_pile)]
-            if in_pile:
-                self.assertEqual(game.discard_pile[-1].rank, in_pile[0], f"seed {seed}")
-            # the same 52 cards, one discard, and the Kings left in the pile on its top
-            cards = all_cards(game)
-            self.assertEqual((len(cards), len({(card.rank, card.suit) for card in cards}), len(game.discard_pile)), (52, 52, 1))
-            kings = sum(card.rank == 13 for card in game.draw_pile)
-            self.assertTrue(all(card.rank == 13 for card in game.draw_pile[len(game.draw_pile) - min(2, kings):]))
-
-    def test_two_cards_of_one_column_face_up_still_get_a_discard_to_match(self):
-        game = GolfGame(seed=4, first_player=0)
-        game.opening_reveal(0, 0)
-        game.opening_reveal(0, 3)
+    def dealt(self, seed=0):
+        game = GolfGame(seed=seed, first_player=0)
         tutorial_deal(game)
-        hand = game.players[0]
-        self.assertIn(game.discard_pile[-1].rank, {hand[0].card.rank, hand[3].card.rank})
-        self.assertEqual(len(all_cards(game)), 52)
+        return game
+
+    def test_the_deal_is_the_same_every_time_and_still_one_deck(self):
+        first, second = self.dealt(1), self.dealt(2)
+        labels = lambda cards: [card.label + card.suit for card in cards]
+        self.assertEqual(labels(slot.card for slot in first.players[0]), ["6S", "3H", "AC", "4D", "5S", "2H"])
+        self.assertEqual(labels(slot.card for slot in first.players[1]), ["QS", "JD", "10C", "9S", "8D", "7C"])
+        self.assertEqual(labels(first.discard_pile), ["6D"])
+        # Golfbot's draw, then yours (a King), then Golfbot's, then yours again
+        self.assertEqual(labels(reversed(first.draw_pile))[:4], ["JH", "KS", "QD", "KH"])
+        self.assertEqual(labels(first.draw_pile), labels(second.draw_pile))
+        cards = all_cards(first)
+        self.assertEqual((len(cards), len({(card.rank, card.suit) for card in cards})), (52, 52))
+        # (and the hands make the end a win for you: Golfbot keeps its high hand)
+        self.assertLess(sum(slot.card.base_points for slot in first.players[0]), sum(slot.card.base_points for slot in first.players[1]))
+
+    def test_the_discard_is_made_to_pair_a_face_up_card_whose_partner_is_face_down(self):
+        for flips, pair in (((0, 1), 6), ((1, 2), 3), ((2, 5), 1), ((0, 3), 6), ((4, 5), 5)):
+            game = self.dealt()
+            for index in flips:
+                game.opening_reveal(0, index)
+            self.assertEqual(game.phase, "choose")
+            tutorial_match_discard(game)
+            self.assertEqual(game.discard_pile[-1].rank, pair, str(flips))
+            # the draws scripted at the top of the pile are untouched, and it is still one deck
+            self.assertEqual([card.label for card in game.draw_pile[-2:]], ["K", "J"])
+            self.assertEqual(len(all_cards(game)), 52)
+        # Golfbot's opening flips are the same each time too
+        self.assertEqual([slot.visible for slot in game.players[1]], [slot.visible for slot in self.flipped().players[1]])
+
+    def flipped(self):
+        game = self.dealt()
+        game.opening_reveal(0, 4)
+        game.opening_reveal(0, 5)
+        return game
 
 
 class TutorialTableTests(unittest.TestCase):
@@ -76,15 +86,18 @@ class TutorialTableTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/spectate').json(), [])
 
     def test_after_the_opening_flips_the_discard_pairs_one_of_your_cards(self):
-        with patch('server.GolfGame', lambda **kw: GolfGame(seed=5, **kw)):
-            state = self.start()
-        state = self.flip(state, 0)
-        state = self.flip(state, 1)
+        state = self.flip(self.flip(self.start(), 1), 2)
         game = state['game']
         self.assertEqual((game['phase'], game['decision_player']), ('choose', 0))
-        up = [slot['card']['label'] for slot in game['players'][0] if slot['visible']]
-        self.assertIn(game['discard']['label'], up)
+        self.assertEqual([slot['card']['label'] for slot in game['players'][0] if slot['visible']], ['3', 'A'])
+        self.assertEqual(game['discard']['label'], '3')
         self.assertEqual(sum(slot['visible'] for slot in game['players'][1]), 2)
+
+    def test_golfbot_keeps_quiet_at_the_tutorial(self):
+        state = self.start()
+        room = self.store.rooms[state['id']]
+        room.game.phase = 'choose'
+        self.assertIsNone(bot_reaction(room, room.game, [30, 0]))
 
     def test_nothing_about_the_tutorial_is_saved(self):
         state = self.start()

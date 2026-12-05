@@ -670,6 +670,8 @@ class Room:
             first = order[0]
         self.game = GolfGame(rules=self.rules, multiplayer=not self.solo, first_player=first,
                              player_count=len(self.seats), turn_order=order)
+        if self.tutorial:
+            tutorial_deal(self.game)
         self.status = "playing"
         self.ready = [False] * len(self.seats)
         if self.solo:
@@ -1173,8 +1175,8 @@ def bot_reaction(room, game, before):
     (lower scores win). A big swing toward Golfbot gets a laugh; one against it
     gets shock when the lead changes hands, nerves when it is only closing in.
     """
-    if not room.solo or before is None or room.game is not game or game.phase == "setup":
-        return None
+    if not room.solo or room.tutorial or before is None or room.game is not game or game.phase == "setup":
+        return None  # (the Tutorial's Golfbot keeps quiet)
     if time.time() - room.reaction_at < REACTION_COOLDOWN:
         return None
     after = showing_scores(game)
@@ -1505,12 +1507,42 @@ def enforce_clock(room, tick=1.0, now=None):
     return True
 
 
+# The Tutorial's deal, the same every time (see tutorial_deal). Your hand is low, and every
+# rank in it has spares in the pile, so whichever two cards you flip the top discard can be
+# made to pair one of them (tutorial_match_discard). Golfbot's hand is high, and it keeps it:
+# at the Tutorial's table it draws a card and throws it away each turn (see bot_loop), so you
+# win once the cards are turned over. The pile's top runs Golfbot's draw, then yours, and so
+# on, with Kings for you.
+TUTORIAL_HAND = ["6S", "3H", "AC", "4D", "5S", "2H"]
+TUTORIAL_BOT_HAND = ["QS", "JD", "10C", "9S", "8D", "7C"]
+TUTORIAL_DISCARD = "6D"
+TUTORIAL_DRAWS = ["JH", "KS", "QD", "KH", "10H", "KC", "9C", "KD", "8H", "AD", "7D", "2C"]  # the top first
+
+
+def tutorial_card(text):
+    """A card from "6S", "10C" or "KH"."""
+    return Card({"A": 1, "J": 11, "Q": 12, "K": 13}.get(text[:-1]) or int(text[:-1]), text[-1])
+
+
 def tutorial_deal(game):
+    """Deal the Tutorial's table: the hands, discard and top of the pile above, the rest of
+    the deck under them in one fixed order, and Golfbot's opening flips the same each time."""
+    scripted = TUTORIAL_HAND + TUTORIAL_BOT_HAND + [TUTORIAL_DISCARD] + TUTORIAL_DRAWS
+    held = {(card.rank, card.suit) for card in map(tutorial_card, scripted)}
+    rest = sorted((card for card in game.draw_pile + game.discard_pile + [slot.card for layout in game.players for slot in layout]
+                   if (card.rank, card.suit) not in held), key=lambda card: (card.rank, card.suit))
+    random.Random(7).shuffle(rest)
+    game.players = [[Slot(tutorial_card(text)) for text in TUTORIAL_HAND], [Slot(tutorial_card(text)) for text in TUTORIAL_BOT_HAND]]
+    game.discard_pile = [tutorial_card(TUTORIAL_DISCARD)]
+    game.draw_pile = rest + [tutorial_card(text) for text in reversed(TUTORIAL_DRAWS)]  # (the top is the end)
+    game.rng = random.Random(7)
+
+
+def tutorial_match_discard(game):
     """The Tutorial's table once the opening cards are up: the top discard is made to match one
     of the player's face-up cards (one whose column partner is still face down, where there is
-    one), so the first lesson, a pair that cancels to nothing, is there to take; and the Kings
-    left in the go-fish pile go to its top, so the first card the player draws is a good one
-    whichever Golfbot takes first. The deck stays the same 52 cards."""
+    one), so the first lesson, a pair that cancels to nothing, is there to take. The match comes
+    from the bottom of the pile, so the draws scripted at its top stay where they are."""
     hand = game.players[0]
     up = [i for i, slot in enumerate(hand) if slot.visible]
     partner = lambda i: i + 3 if i < 3 else i - 3
@@ -1518,15 +1550,12 @@ def tutorial_deal(game):
         rank = hand[i].card.rank
         if game.discard_pile[-1].rank == rank:
             break
-        match = next((card for card in reversed(game.draw_pile) if card.rank == rank), None)
+        match = next((card for card in game.draw_pile if card.rank == rank), None)
         if match is not None:
             game.draw_pile.remove(match)
             game.draw_pile.insert(0, game.discard_pile.pop())  # (the discard dealt goes to the bottom)
             game.discard_pile.append(match)
             break
-    for card in [card for card in game.draw_pile if card.rank == 13][:2]:
-        game.draw_pile.remove(card)
-        game.draw_pile.append(card)
 
 
 def apply_move(room, token, move):
@@ -1604,7 +1633,7 @@ def apply_move(room, token, move):
         if move.action == "flip" and game.phase == "setup":
             game.opening_reveal(seat, move.index)
             if room.tutorial and game.phase == "choose":
-                tutorial_deal(game)
+                tutorial_match_discard(game)
         elif move.action in ("set_rule", "set_rules"):
             if not room.solo or room.tournament or seat != 0 or game.phase != "setup":
                 raise HTTPException(403, "Lobby rules stay fixed during a match.")
@@ -2128,6 +2157,16 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                     if room.id not in store.rooms or room.status != "playing" or (room.practice and not room.clients.get(room.seats[0])) or game.phase == "setup" or game.decision_player != 1:
                         return
                     version = room.version
+                    if room.tutorial:
+                        # the Tutorial's Golfbot keeps the hand it was dealt: it draws a card and
+                        # throws it away, every turn (so the lessons, and the result, are the same each time)
+                        game.draw()
+                        game.discard()
+                        room.track_scores()
+                        room.record_result()
+                        room.version += 1
+                        await broadcast(room)
+                        continue
                     position = public_position(game)
                     position._root_actions = set(legal_actions(game))
                     before = showing_scores(game)
