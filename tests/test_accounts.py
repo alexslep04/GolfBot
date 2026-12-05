@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -94,6 +95,23 @@ class AccountTests(unittest.TestCase):
                 self.assertEqual(client.post('/api/auth/google', json=body).status_code, 200)
                 self.assertEqual(client.post('/api/auth/google', json=body).status_code, 401)
             self.assertEqual(client.post('/api/auth/logout', json={'csrf_token': session['csrf_token']}, headers={'Origin': 'https://evil.test'}).status_code, 403)
+
+    def test_the_nonce_is_good_for_as_long_as_the_page_is_open(self):
+        """A player who opens Golf (by a friend's invite link, say), looks around for a while and
+        signs in an hour later is signed in: the nonce Google's button carries back is the one the
+        page was opened with, good until a sign-in has used it, not for ten minutes."""
+        store = Store()
+        with TestClient(create_app(store, 'test.apps.googleusercontent.com')) as client:
+            session = client.get('/api/session').json()
+            # (another look at the session, as another tab of the same browser takes, keeps the nonce)
+            self.assertEqual(client.get('/api/session').json()['google_nonce'], session['google_nonce'])
+            later = time.time() + 3600
+            with patch('server.verify_google_token', return_value='sub') as verify, patch('time.time', return_value=later):
+                response = client.post('/api/auth/google', json={'credential': 'token', 'csrf_token': session['csrf_token']})
+            self.assertEqual(response.status_code, 200, response.text)
+            verify.assert_called_once_with('token', 'test.apps.googleusercontent.com', session['google_nonce'])
+            # spent: the next page load gets a new one
+            self.assertNotEqual(client.get('/api/session').json()['google_nonce'], session['google_nonce'])
 
     def test_boards_show_a_signed_in_player_as_they_are_now(self):
         import datetime

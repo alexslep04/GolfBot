@@ -390,7 +390,14 @@ function dismissToast(translate = "0px calc(100% + 4rem)") {
   el.addEventListener("pointerup", release);
   el.addEventListener("pointercancel", release);
 })();
-async function api(url, method = "GET", body) {
+/*
+ * The server knows nothing of this page's session: it was restarted since the page was
+ * opened (sessions live in its memory), or another tab of this browser started one over.
+ * These are what it says then.
+ */
+const SESSION_LOST = /^(Open the home page to create a session|Refresh the page and try again)\./;
+let reopening = null;
+async function api(url, method = "GET", body, retried = false) {
   const response = await fetch(appPath(url), {
     method,
     credentials: "same-origin",
@@ -408,11 +415,29 @@ async function api(url, method = "GET", body) {
       typeof data.detail === "string"
         ? data.detail
         : "Check the form fields and try again.";
+    // a session the server has lost is opened again, and the request made once more
+    // with its new tokens (without this, nothing on the page worked again, sign-in
+    // included, until it was reloaded)
+    if (!retried && SESSION_LOST.test(msg)) {
+      await reopenSession();
+      return api(url, method, body?.csrf_token ? { ...body, csrf_token: session.csrf_token } : body, true);
+    }
     const error = new Error(msg);
     error.status = response.status;
     throw error;
   }
   return data;
+}
+/** Open this browser's session again (see SESSION_LOST): the server's new tokens, this device's name and look. */
+function reopenSession() {
+  reopening ??= api("/api/session", "GET", undefined, true)
+    .then((fresh) => {
+      session = { ...fresh, username: fresh.account?.display_name || session?.username || fresh.username, avatar: session?.avatar ?? fresh.avatar };
+      // Google's sign-in carries the session's nonce: its button is laid out again for the new one
+      mountGoogleSignIn();
+    })
+    .finally(() => (reopening = null));
+  return reopening;
 }
 // A debug build (launch.py --debug) keeps "DEBUG" at the front of every
 // title the pages set, as the server already put it on the first one.
@@ -3095,15 +3120,44 @@ function signInButton(cls, inner, attrs = "data-signin") {
 }
 /** Whether signing in is possible just now (false with a reason toasted when `say`). */
 function canSignIn(say = false) {
+  const app = session.account || !session.google_client_id ? null : inAppBrowser();
   const why = session.account
     ? ""
     : !session.google_client_id
       ? "Google sign-in is not available on this server yet. You can keep playing as a guest."
-      : session.room_id && !canSignInDuringPractice()
-        ? "Leave your current table before signing in."
-        : null;
+      : app
+        ? `Google doesn't allow signing in from inside ${app}. Open Golf in Safari or Chrome to sign in.`
+        : session.room_id && !canSignInDuringPractice()
+          ? "Leave your current table before signing in."
+          : null;
   if (why && say) toast(why);
   return why === null;
+}
+/**
+ * The app whose own browser this page is open in (a link opened from Instagram, Snapchat
+ * or Messenger stays inside the app), or null in a browser proper. Google refuses to sign
+ * anyone in from an app's embedded browser, so those players are sent to Safari or Chrome.
+ */
+function inAppBrowser() {
+  const agent = navigator.userAgent || "";
+  if (homeScreenApp()) return null; // (Golf on the Home Screen is a web app of its own, not inside another)
+  const known = [
+    ["Messenger", /MessengerForiOS|Orca-Android/],
+    ["Facebook", /FBAN|FBAV|FB_IAB/],
+    ["Instagram", /Instagram/],
+    ["Snapchat", /Snapchat/],
+    ["TikTok", /TikTok|musical_ly|Bytedance/],
+    ["LINE", /\bLine\//],
+    ["X", /Twitter/],
+    ["LinkedIn", /LinkedInApp/],
+    ["Pinterest", /Pinterest/],
+  ];
+  const [name] = known.find(([, test]) => test.test(agent)) || [];
+  if (name) return name;
+  // on an iPhone, a browser that is not Safari's own (nor Chrome's, Firefox's…) is some app's; Android's engine says so itself
+  if (/iPhone|iPad|iPod/.test(agent) && /AppleWebKit/.test(agent) && !/Safari\//.test(agent)) return "this app";
+  if (/Android/.test(agent) && /; wv\)/.test(agent)) return "this app";
+  return null;
 }
 /** Lay Google's button over every Sign in button on the screen. */
 async function mountGoogleSignIn() {
@@ -3146,8 +3200,12 @@ async function mountGoogleSignIn() {
 /** Our own Sign in button was pressed (Google's was not over it): say why not, or ask Google to prompt. */
 async function signIn() {
   if (!canSignIn(true)) return;
-  if ((await mountGoogleSignIn()) && window.google?.accounts?.id) google.accounts.id.prompt();
-  else toast("Google sign-in could not load. You can keep playing as a guest.");
+  if (!(await mountGoogleSignIn()) || !window.google?.accounts?.id) return toast("Google sign-in could not load. You can keep playing as a guest.");
+  // (the tap came before Google's button lay over ours; it does now) Google is asked to
+  // prompt meanwhile, and where it will not (Safari, mostly) the player is told to tap again
+  google.accounts.id.prompt((moment) => {
+    if (moment?.isNotDisplayed?.() || moment?.isSkippedMoment?.()) toast("Tap Sign in once more to continue with Google.");
+  });
 }
 /** Google has signed the player in: the session becomes their account's. */
 async function googleSignedIn({ credential }) {
@@ -4529,12 +4587,24 @@ async function arriveByInvite(name) {
   if (session.account?.unique_name === inviter.unique_name) return; // (your own link)
   if (session.account?.unique_name) return acceptInvite(inviter.unique_name);
   setInvitedBy(inviter.unique_name);
+  // The way in: Sign in, with Google's button over it from the start. An account from before
+  // that never chose its unique name chooses it here (friends at once then). Inside another
+  // app's browser, where Google signs nobody in, the link is copied to open in Safari or Chrome.
+  const app = session.account ? null : inAppBrowser();
+  const url = `${location.origin}${appPath(`/invite/${encodeURIComponent(inviter.unique_name)}`)}`;
+  const together = `you'll be friends right away: you'll see when ${e(inviter.display_name)} is playing, and can invite each other to a table.`;
+  const [note, way] = session.account
+    ? [`Choose your unique name and ${together}`, `<button type="button" class="btn c-p1" data-unique-name>${tilted("character.cursor.ibeam", 26)}Choose your unique name</button>`]
+    : app
+      ? [`Google doesn't allow signing in from inside ${e(app)}. Copy the link and open it in Safari or Chrome to sign in and play together.`, `<button type="button" class="btn c-p1" data-copy="${e(url)}">${tilted("link", 26)}Copy the link</button>`]
+      : [`Sign in to make an account and ${together}`, canSignIn() ? signInButton("c-p1", `${tilted("person.crop.circle.fill", 26)}Sign in to play together`) : ""];
   openSheet(`<section class="sheet c-p1 invite-welcome" role="dialog" aria-modal="true" aria-label="Invited to Golf">
     <div class="sheet-head"><h2>You're invited!</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
     <div class="list-item c-p1 invite-host">${avatarBadge(inviter.avatar, "c-p1")}<div class="grow"><strong>${e(inviter.display_name)}</strong><small>@${e(inviter.unique_name)} invited you to play Golf</small></div></div>
-    <p>Sign in to make an account and you'll be friends right away: you'll see when ${e(inviter.display_name)} is playing, and can invite each other to a table.</p>
-    <div class="stack" style="margin-top:1.6rem">${canSignIn() ? signInButton("c-p1", `${tilted("person.crop.circle.fill", 26)}Sign in to play together`) : ""}<button type="button" class="btn c-fw" data-sheet-close>${tilted("figure.golf", 26)}Look around first</button></div>
+    <p>${note}</p>
+    <div class="stack" style="margin-top:1.6rem">${way}<button type="button" class="btn c-fw" data-sheet-close>${tilted("figure.golf", 26)}Look around first</button></div>
   </section>`);
+  mountGoogleSignIn();
 }
 /** Signed in with an account from before, after opening someone's invite link: friends with them. */
 async function acceptInvite(name) {

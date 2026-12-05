@@ -1603,3 +1603,54 @@ test('the results leaderboard ranks each player, tied margins sharing a place, a
   const more=h.run(`puzzleRowsHtml({board:${JSON.stringify(board)}},19,{from:2})`);
   assert.deepEqual([...more.matchAll(/<span class="pb-name">([^<]*)/g)].map((m)=>m[1]),['Cy','Di']);
 });
+
+// A friend's invite link: the welcome's way in works wherever the link was opened.
+test('an invite link welcomes the player with Google\'s button laid over Sign in at once, and says what to do inside another app\'s browser',async()=>{
+  const h=harness();h.run('session.account=null;session.google_client_id="id";mounted=0;mountGoogleSignIn=()=>{mounted++;return Promise.resolve(true)};home=()=>{}');
+  h.context.fetch=async()=>({ok:true,json:async()=>({unique_name:'nathan',display_name:'Nathan',avatar:'tortoise'})});
+  await h.run('arriveByInvite("nathan")');
+  const sheet=h.nodes.get('sheet').innerHTML;
+  assert.match(sheet,/@nathan invited you to play Golf/);assert.match(sheet,/Sign in to make an account and you'll be friends right away/);
+  assert.match(sheet,/data-signin>.*Sign in to play together<\/button><span class="google-cover" data-google-cover/);
+  assert.equal(h.run('mounted'),1); // (Google's button over it as soon as the sheet is up, not whenever the Play tab next redraws)
+  // an account from before that never chose its unique name chooses it here (friends at once then)
+  h.run('session.account={id:"1",unique_name:null}');await h.run('arriveByInvite("nathan")');
+  assert.match(h.nodes.get('sheet').innerHTML,/Choose your unique name and you'll be friends/);assert.match(h.nodes.get('sheet').innerHTML,/data-unique-name>/);assert.doesNotMatch(h.nodes.get('sheet').innerHTML,/data-signin/);
+  // inside Instagram's browser Google signs nobody in: the link is copied, to open in Safari or Chrome
+  h.run('session.account=null;navigator.userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0"');
+  await h.run('arriveByInvite("nathan")');
+  const inApp=h.nodes.get('sheet').innerHTML;
+  assert.match(inApp,/Google doesn't allow signing in from inside Instagram\. Copy the link and open it in Safari or Chrome/);
+  assert.match(inApp,/data-copy="https:\/\/example\.test\/golf\/invite\/nathan"/);assert.doesNotMatch(inApp,/data-signin|data-google-cover/);
+  let said='';h.context.toastSaid=t=>{said=t;};h.run('toast=t=>toastSaid(t)');
+  assert.equal(h.run('canSignIn()'),false);await h.run('signIn()');assert.match(said,/from inside Instagram\. Open Golf in Safari or Chrome/);
+  // Safari itself, Chrome for iPhone and Golf on the Home Screen are browsers proper; an app's own is not
+  h.run('navigator.userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"');assert.equal(h.run('inAppBrowser()'),null);
+  h.run('navigator.userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1"');assert.equal(h.run('inAppBrowser()'),null);
+  h.run('navigator.userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"');assert.equal(h.run('inAppBrowser()'),'this app');
+  h.run('navigator.standalone=true');assert.equal(h.run('inAppBrowser()'),null);h.run('navigator.standalone=false');
+  h.run('navigator.userAgent="Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 [FB_IAB/Orca-Android;FBAV/400.0]"');assert.equal(h.run('inAppBrowser()'),'Messenger');
+  h.run('navigator.userAgent="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"');assert.equal(h.run('inAppBrowser()'),null);
+});
+
+// The server keeps sessions in memory: a page open across a restart has to get one again.
+test('a page whose session the server has lost (it was restarted) opens one again and asks once more, with Google\'s button laid out for the new nonce',async()=>{
+  const h=harness();h.run('session.csrf_token="old";session.google_nonce="n1";remounted=0;mountGoogleSignIn=()=>{remounted++;return Promise.resolve(true)}');
+  const calls=[];let lost=true;
+  h.context.fetch=async(url,options)=>{calls.push({url,body:options.body&&JSON.parse(options.body)});
+    if(url==='/golf/api/session') return {ok:true,json:async()=>({username:'Player',avatar:null,account:null,room_id:null,csrf_token:'new',google_nonce:'n2'})};
+    if(lost){lost=false;return {ok:false,status:401,json:async()=>({detail:'Open the home page to create a session.'})};}
+    return {ok:true,json:async()=>({done:true})};};
+  assert.deepEqual(await h.run('api("/api/presence","POST",{username:"Alice",csrf_token:"old"})'),{done:true});
+  assert.deepEqual(calls.map(c=>c.url),['/golf/api/presence','/golf/api/session','/golf/api/presence']);
+  assert.equal(calls[2].body.csrf_token,'new');
+  assert.equal(h.run('[session.csrf_token,session.google_nonce,session.username,session.avatar].join()'),'new,n2,Alice,a'); // (this device's name and look stay)
+  assert.equal(h.run('remounted'),1);
+  // a stale token (another tab of this browser started the session over) is taken the same way
+  lost=true;calls.length=0;h.context.fetch=async(url,options)=>{calls.push({url});if(url==='/golf/api/session') return {ok:true,json:async()=>({csrf_token:'newer',google_nonce:'n3'})};
+    if(lost){lost=false;return {ok:false,status:403,json:async()=>({detail:'Refresh the page and try again.'})};}return {ok:true,json:async()=>({})};};
+  await h.run('api("/api/name","POST",{username:"Al",csrf_token:"new"})');assert.equal(calls.length,3);assert.equal(h.run('session.csrf_token'),'newer');
+  // once: a session the server will not give is given up on, with its reason
+  h.context.fetch=async()=>({ok:false,status:401,json:async()=>({detail:'Open the home page to create a session.'})});
+  await assert.rejects(h.run('api("/api/presence","POST",{})'),/Open the home page/);
+});

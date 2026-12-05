@@ -288,7 +288,9 @@ class Session:
     account: dict | None = None
     csrf_token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     google_nonce: str = field(default_factory=lambda: secrets.token_urlsafe(32))
-    nonce_expires: float = field(default_factory=lambda: time.time() + 600)
+    # (a sign-in has used the nonce: the next page load gets a new one. It is good until then,
+    # however long the page stays open: a player who looks around first still signs in.)
+    nonce_spent: bool = False
     auth_attempts: list = field(default_factory=list)
     public_id: str = field(default_factory=lambda: secrets.token_urlsafe(12))
     online_until: float = 0
@@ -2458,8 +2460,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         session.account = store.accounts.from_token(request.cookies.get(ACCOUNT_COOKIE))
         if session.account and session.account.get('display_name'):
             session.username = session.account['display_name']
-        if session.nonce_expires <= time.time():
-            session.google_nonce, session.nonce_expires = secrets.token_urlsafe(32), time.time() + 600
+        if session.nonce_spent:
+            session.google_nonce, session.nonce_spent = secrets.token_urlsafe(32), False
         response.set_cookie(COOKIE, token, path=request.scope.get("root_path", "") + "/",
                             httponly=True, samesite="lax", secure=request.url.scheme == "https", max_age=365 * 86400)
         request.state.golf_session = session
@@ -2476,19 +2478,19 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         if len(session.auth_attempts) >= 8:
             raise HTTPException(429, 'Please wait a minute before trying again.')
         session.auth_attempts.append(time.time())
-        if session.nonce_expires <= time.time():
+        if session.nonce_spent:
             raise HTTPException(401, 'Refresh the page to sign in again.')
         nonce = session.google_nonce
         try:
             subject = await asyncio.to_thread(verify_google_token, body.credential, google_client_id, nonce)
         except Exception as error:
             raise HTTPException(401, 'Google sign-in could not be verified. Please try again.') from error
-        if session.nonce_expires <= time.time() or session.google_nonce != nonce:
+        if session.nonce_spent or session.google_nonce != nonce:
             raise HTTPException(401, 'Refresh the page to sign in again.')
         def complete_signin(room=None):
             if signin_room(session) is not practice_room:
                 raise HTTPException(409, 'Your table changed. Please try signing in again.')
-            session.nonce_expires = 0
+            session.nonce_spent = True
             store.accounts.logout(request.cookies.get(ACCOUNT_COOKIE))
             session.account, login_token = store.accounts.login(subject)
             if session.account.get('display_name'):
@@ -2614,7 +2616,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         leave_old(session, 'changing sign-in')
         store.accounts.logout(request.cookies.get(ACCOUNT_COOKIE))
         session.account = None
-        session.google_nonce, session.nonce_expires = secrets.token_urlsafe(32), time.time() + 600
+        session.google_nonce, session.nonce_spent = secrets.token_urlsafe(32), False
         response.delete_cookie(ACCOUNT_COOKIE, path=request.scope.get('root_path', '') + '/')
         return session_view(session)
 
