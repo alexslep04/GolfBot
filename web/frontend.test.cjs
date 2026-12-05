@@ -1170,7 +1170,7 @@ test('the Daily Puzzle shows its starting hand, every score fetched in a scrolli
   assert.equal(html.match(/example-card is-face/g).length,2);assert.equal(html.match(/class="pb-row/g).length,5);
   assert.match(html,/Ann &lt;b&gt;/);
   // your own row has the star before your name; nobody else's does
-  assert.match(html,/<span class="pb-name"><svg class="[^"]*you-star[^"]*"[^]*?<\/svg>Me<\/span>/);assert.equal(html.match(/you-star/g).length,1);assert.match(html,/<div class="pb-scroll" data-pb-list><div class="pb-list">/);assert.doesNotMatch(html,/view more/);assert.match(html,/<p class="tab-sub">Your best: -3 · #2 · can you do better\?<\/p>/);assert.doesNotMatch(html,/class="sub"/);
+  assert.match(html,/<span class="pb-name"><svg class="[^"]*you-star[^"]*"[^]*?<\/svg>Me<\/span>/);assert.equal(html.match(/you-star/g).length,1);assert.match(html,/<div class="pb-scroll" data-pb-list><div class="pb-list">/);assert.doesNotMatch(html,/view more/);assert.match(html,/<p class="tab-sub">Your best: -3 · #2 · can you do better\?<\/p>/);assert.doesNotMatch(html,/Solve Daily<span class="sub"/);
   h.run('homeData.puzzle.best=null;homeData.puzzle.board=[];homeData.puzzle.players=0');
   const fresh=h.run('puzzleHtml()');assert.match(fresh,/<p class="tab-sub">In 5 moves, get the lowest margin vs PuzzleBot<\/p>/);assert.match(fresh,/<span>Solve Daily<span class="sub">No score yet!<\/span><\/span>/);assert.match(fresh,/<div class="pb-list empty"><p class="pb-empty">No scores yet/);
 });
@@ -1240,7 +1240,7 @@ test('the emote bar shows the emotes chosen in Settings > Emotes, in their order
   assert.equal(h.run('emoteNames.ranked'),'Join Ranked!');assert.ok(h.run('TEXT_EMOTES.includes("ranked")'));
   // every face there is to pick starts on the bar (the newer faces are hidden for now, and
   // Heart is the Cupid's porcelain throne flag's: held back until it is earned)
-  assert.equal(h.run('FACE_EMOTES.join()'),'unamused,shocked,laughing,cackling,nervous,pogcat,giveheart,crocscreech,poop,doyouknow');
+  assert.equal(h.run('FACE_EMOTES.join()'),'unamused,shocked,laughing,cackling,nervous,pogcat,giveheart,crocscreech,poop,doyouknow,goat');
   assert.equal(bar('faces'),'unamused,shocked,laughing,cackling,nervous');assert.ok(h.run('!flagUnlocked("word","giveheart")'));
   assert.doesNotMatch(h.run('emoteEditHtml()'),/giveheart/);
   // (every one, that is, but those a flag holds back: Rushing. and Dragging. until earned)
@@ -1736,4 +1736,48 @@ test('Rain check unlocks the "gtg!" saying, held back until it is earned',()=>{
   assert.equal(h.run('emoteNames.gtg'),'gtg!');assert.equal(h.run('TEXT_EMOTES.includes("gtg")'),true);
   assert.equal(h.run('flagUnlocked("word","gtg")'),false);
   h.run('myFlags.emotes=["gtg"]');assert.equal(h.run('flagUnlocked("word","gtg")'),true);
+});
+
+test('The Tutorial sits under Solve Daily, and starts a game of its own against Golfbot',async()=>{
+  const h=harness();
+  assert.match(h.run('tutorialButtonHtml()'),/^<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>.*Tutorial<span class="sub">Learn the basics in a few turns<\/span>/);
+  h.run('homeData.puzzle=null');assert.match(h.run('puzzleHtml()'),/data-tutorial-start/);
+  h.run('homeData.puzzle={number:3,day:"2026-12-05",hand:[{card:null},{card:null},{card:null},{card:null},{card:null},{card:null}],board:[],best:null,moves:5,theme:""}');
+  assert.match(h.run('puzzleHtml()'),/data-puzzle-start>[\s\S]*<\/button><button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>/);
+  h.run('enterRoom = next => { globalThis.entered = next; }; session.room_id=null');
+  await h.run('startTutorial()');
+  const request=h.requests.find((r)=>r.url==='/golf/api/tutorial');
+  assert.equal(request.options.method,'POST');assert.equal(JSON.parse(request.options.body).username,'Alice');
+});
+
+test("The Tutorial's coach steps through the flips, the pair, going fish and a flip, then leaves the game to the player",()=>{
+  const h=harness();
+  const hand=(up)=>[0,1,2,3,4,5].map((i)=>({visible:up.includes(i),card:up.includes(i)?{label:['7','K','3','2','7','9'][i],suit:'H'}:null}));
+  const set=(game)=>h.run(`state=${JSON.stringify({id:'t',tutorial:true,status:'playing',viewer:0,names:['Me','Golfbot'],game:{phase:'setup',turns:0,decision_player:0,discard:{label:'4',suit:'S'},held:null,players:[hand([]),hand([])],legal:{flip:[],swap:[],trade:[[],[]]},...game}})}`);
+  set({});
+  assert.equal(h.run('tutorStep().title'),'Welcome to Golf!');
+  h.run('tutor.step=1');assert.match(h.run('tutorStep().text()'),/cancel each other out to 0/);
+  h.run('tutor.step=2');assert.equal(h.run('tutorStep().text()'),'Double-tap any two of your cards to flip them over.');
+  // both flipped and the discard made a 7: the flips are done, the turn tag is next; the pair lesson names the card below the 7
+  set({phase:'choose',discard:{label:'7',suit:'S'},players:[hand([0,2]),hand([1,4])]});
+  assert.match(h.run('tutorStep().text()'),/^Golfbot flipped two cards too/);
+  h.run('tutor.step=5');assert.match(h.run('tutorStep().text(state.game)'),/which is a 7 right now/);
+  h.run('tutor.step=6');
+  assert.equal(h.run('JSON.stringify(tutorPair(state.game))'),'{"up":0,"hidden":3}');
+  assert.match(h.run('tutorStep().text(state.game)'),/the discard is a 7 too.*below your 7\./);
+  // the swap played: Golfbot's turn, then yours again is the go-fish lesson
+  set({phase:'choose',turns:1,decision_player:1,discard:{label:'2',suit:'S'},players:[hand([0,2,3]),hand([1,4])]});
+  assert.match(h.run('tutorStep().text()'),/Now it's Golfbot's/);
+  set({phase:'choose',turns:2,decision_player:0,players:[hand([0,2,3]),hand([1,4,5])]});
+  assert.match(h.run('tutorStep().text()'),/go fish: double-tap the pile/);
+  set({phase:'drawn',turns:2,held:{label:'K',suit:'C'},players:[hand([0,2,3]),hand([1,4,5])]});
+  assert.match(h.run('tutorStep().text(state.game)'),/^You drew a King, worth 0 points/);
+  set({phase:'choose',turns:4,decision_player:0,players:[hand([0,2,3,4]),hand([1,4,5])]});
+  assert.match(h.run('tutorStep().text(state.game)'),/^One more way to play a turn/);
+  set({phase:'choose',turns:6,decision_player:0,players:[hand([0,1,2,3,4]),hand([1,4,5])]});
+  assert.equal(h.run('tutorStep().title'),"That's the game");
+  h.run('tutor.step=TUTOR_STEPS.length');assert.equal(h.run('tutorStep()'),null);
+  // a fresh deal at the same table starts the coach over; a table that is not the tutorial has none
+  set({});assert.equal(h.run('tutorStep().title'),'Welcome to Golf!');
+  h.run('state.tutorial=false');assert.equal(h.run('tutorStep()'),null);
 });

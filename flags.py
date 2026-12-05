@@ -154,6 +154,21 @@ def voided_series(match, seat):
                 and last.get("series_forfeit") is None and not last.get("forfeit") and last.get("series_winner") is None)
 
 
+def under_par(match, seat):
+    """Under par: a Ranked series this seat played to its end (not given up by anyone) with
+    its total score, over the series' games, below zero."""
+    rounds = match.get("rounds") or []
+    last = rounds[-1] if rounds else {}
+    if not match.get("rated") or not rounds or match.get("status") != "finished" or not isinstance(last, dict):
+        return False
+    if last.get("series_forfeit") is not None or last.get("forfeit"):
+        return False
+    scores = [game.get("scores") or [] for game in rounds]
+    if any(seat >= len(points) for points in scores):
+        return False
+    return sum(points[seat] for points in scores) < 0
+
+
 COMEBACK_SERIES = 10  # Do you know?: series won from behind
 
 
@@ -259,6 +274,9 @@ FLAGS["Do you know?"] = (
 FLAGS["Rain check"] = (
     "Void a Ranked series.",
     "match count", voided_series, ("emote", "gtg"), 1)
+FLAGS["Under par"] = (
+    "Finish a Ranked series with a negative total score.",
+    "match count", under_par, ("emote", "goat"), 1)
 COUNTED = ("count", "pvp count", "match count")  # the scopes counted up to a number of games
 # a flag's emote, or theme, is for those who have earned it
 FLAG_EMOTES = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "emote"}

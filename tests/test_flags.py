@@ -251,7 +251,7 @@ class FlagTests(unittest.TestCase):
 
     def test_what_each_flag_unlocks(self):
         names = list(flags.FLAGS)
-        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'doyouknow', 'dragging', 'gg', 'giveheart', 'goodswap', 'gtg', 'isit',
+        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'doyouknow', 'dragging', 'gg', 'giveheart', 'goat', 'goodswap', 'gtg', 'isit',
                                                         'locked', 'pogcat', 'poop', 'ranked', 'rushing', 'save'])
         self.assertEqual(flags.unlocked(names, 'theme'), ['focus', 'night', 'poker', 'pool'])
         self.assertEqual(flags.FLAG_THEMES, {'poker': "Let's go gambling!", 'pool': 'Adult swim', 'focus': 'Black out!',
@@ -537,3 +537,22 @@ class FlagServerTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class UnderParTests(unittest.TestCase):
+    def series(self, scores, **extra):
+        rounds = [game(['', ''], n + 1, scores=list(points), winner=0) for n, points in enumerate(scores)]
+        return match(rounds, rated=True, status='finished', winner=0, **extra)
+
+    def test_a_ranked_series_finished_below_zero_earns_under_par(self):
+        self.assertEqual(flags.earned([self.series([(-4, 9), (2, 7)])], 'account:me').get("Under par"), 2)
+        self.assertNotIn("Under par", flags.earned([self.series([(-4, 9), (2, 7)])], 'account:them'))
+        # a total of zero or more, a casual series, one not played to its end, one given up: none of them
+        self.assertNotIn("Under par", flags.earned([self.series([(-4, 9), (4, 7)])], 'account:me'))
+        self.assertNotIn("Under par", flags.earned([{**self.series([(-4, 9)]), 'rated': False}], 'account:me'))
+        self.assertNotIn("Under par", flags.earned([{**self.series([(-4, 9)]), 'status': 'abandoned'}], 'account:me'))
+        forfeited = self.series([(-4, 9)])
+        forfeited['rounds'][-1]['forfeit'] = 1
+        self.assertNotIn("Under par", flags.earned([forfeited], 'account:me'))
+        self.assertEqual(flags.FLAGS["Under par"][3], ('emote', 'goat'))
+        self.assertEqual(flags.FLAG_EMOTES['goat'], "Under par")

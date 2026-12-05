@@ -139,7 +139,7 @@ class Emote(BaseModel):
     emote: Literal["unamused", "shocked", "laughing", "cackling", "nervous",
                    "pogcat", "woah", "what", "giveheart", "crocscreech", "poop",
                    "thanks", "oops", "wow", "save", "ofc", "luck", "tempo", "ranked", "rushing", "dragging",
-                   "isit", "gg", "brb", "wellplayed", "goodswap", "locked", "doyouknow", "gtg", "freemmr"]
+                   "isit", "gg", "brb", "wellplayed", "goodswap", "locked", "doyouknow", "gtg", "goat", "freemmr"]
 
 
 DEBUG_EMOTES = {"freemmr"}  # ("Free MMR!") a debug server's only: any other turns them away
@@ -409,6 +409,9 @@ class Room:
     # before a game was finished: that is what the Rain check flag is earned by)
     voided: bool = False
     voided_at: float | None = None
+    # the Tutorial: one plain game against Golfbot that teaches the basics, with a coach over the
+    # table (see tutorial_start and tutorial_deal); never saved, counted, or put up to watch
+    tutorial: bool = False
     progression: object = None
     progression_players: list = field(default_factory=list)
     practice_account: str | None = None
@@ -1196,7 +1199,7 @@ def public_room(room):
             "series_mode": room.series_mode, "game_type": room.game_type, "capacity": room.capacity,
             "score_preview": room.shows_previews, "show_odds": room.shows_odds,
             "patch": room.patch, "avatars": room.avatars, "practice": room.practice, "rated": room.rated,
-            "quick": room.quick,
+            "quick": room.quick, "tutorial": room.tutorial,
             "rematch_votes": sorted(room.rematch_votes),
             "tournament": room.tournament, "ai_match": room.ai_match}
 
@@ -1329,7 +1332,7 @@ def snapshot(room, token, watch=False):
              "player_ids": [(profile or {}).get("id") for profile in room.participants],
              # each seat's custom card designs (Your Deck), to draw their cards in
              "skins": [DECK_SKINS.get((profile or {}).get("id")) or {} for profile in room.participants],
-             "streak": room.streak if room.solo and not room.practice and not room.tournament and not room.puzzle else None,
+             "streak": room.streak if room.solo and not room.practice and not room.tournament and not room.puzzle and not room.tutorial else None,
              "round": len(room.history) + (0 if room.round_recorded else 1),
              "connected": [p in room.bot_seats or room.local or room.ai_match or (bool(room.clients.get(seat)) if seat else room.solo and p == 1) for p, seat in enumerate(room.seats)],
              "local": room.local,
@@ -1502,6 +1505,30 @@ def enforce_clock(room, tick=1.0, now=None):
     return True
 
 
+def tutorial_deal(game):
+    """The Tutorial's table once the opening cards are up: the top discard is made to match one
+    of the player's face-up cards (one whose column partner is still face down, where there is
+    one), so the first lesson, a pair that cancels to nothing, is there to take; and the Kings
+    left in the go-fish pile go to its top, so the first card the player draws is a good one
+    whichever Golfbot takes first. The deck stays the same 52 cards."""
+    hand = game.players[0]
+    up = [i for i, slot in enumerate(hand) if slot.visible]
+    partner = lambda i: i + 3 if i < 3 else i - 3
+    for i in [i for i in up if not hand[partner(i)].visible] + up:
+        rank = hand[i].card.rank
+        if game.discard_pile[-1].rank == rank:
+            break
+        match = next((card for card in reversed(game.draw_pile) if card.rank == rank), None)
+        if match is not None:
+            game.draw_pile.remove(match)
+            game.draw_pile.insert(0, game.discard_pile.pop())  # (the discard dealt goes to the bottom)
+            game.discard_pile.append(match)
+            break
+    for card in [card for card in game.draw_pile if card.rank == 13][:2]:
+        game.draw_pile.remove(card)
+        game.draw_pile.append(card)
+
+
 def apply_move(room, token, move):
     room.expire_offer()
     if room.void_offer:
@@ -1576,6 +1603,8 @@ def apply_move(room, token, move):
         waited = time.time() - since if since else 0
         if move.action == "flip" and game.phase == "setup":
             game.opening_reveal(seat, move.index)
+            if room.tutorial and game.phase == "choose":
+                tutorial_deal(game)
         elif move.action in ("set_rule", "set_rules"):
             if not room.solo or room.tournament or seat != 0 or game.phase != "setup":
                 raise HTTPException(403, "Lobby rules stay fixed during a match.")
@@ -3674,6 +3703,37 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         session.room_id = room.id
         return snapshot(room, session.token)
 
+    @app.post("/api/tutorial")
+    async def tutorial_start(body: Join, request: Request):
+        """The Tutorial: one game against Golfbot on the base rules, you first, with a coach over
+        the table (the steps are the page's: see board.js). Nothing about it is saved or counted.
+        Started again from the tutorial's own table, it deals a fresh game there."""
+        session = session_for(request)
+        old = store.rooms.get(session.room_id)
+        if old and old.tutorial and session.token in old.seats:
+            async with old.lock:
+                old.wins, old.history, old.champion, old.last_winner = [0, 0], [], None, None
+                old.series_complete, old.round_recorded, old.forfeited = False, False, None
+                old.match_id, old.started_at = secrets.token_urlsafe(12), time.time()
+                old.start_round()
+                old.version += 1
+            await broadcast(old)
+            return snapshot(old, session.token)
+        leave_old(session, 'starting the tutorial')
+        store.cleanup()
+        if store.table_count() >= 200:
+            raise HTTPException(503, "The server has too many tables.")
+        set_name(session, body.username)
+        choose_avatar(session, body.avatar)
+        room = Room(secrets.token_urlsafe(9), "Tutorial", Rules(), 1, 'host', True, [session.token, None], [session.username, "Golfbot"],
+                    participants=[profile_for(session), {'id': 'bot:golfbot', 'kind': 'bot', 'display_name': 'Golfbot'}],
+                    avatars=[session.avatar, BOT_AVATAR], tutorial=True)
+        room.start_round()
+        room.disconnected[0] = time.time()
+        store.rooms[room.id] = room
+        session.room_id = room.id
+        return snapshot(room, session.token)
+
     @app.get("/api/practice")
     async def practice_info(request: Request):
         """Whether Practice will continue a saved game, and with which rules."""
@@ -3893,7 +3953,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     # ---------- spectating ----------
     def watchable(room):
-        return not room.puzzle and room.game is not None and room.status in ("playing", "round_over") and not all(room.departed)
+        return not room.puzzle and not room.tutorial and room.game is not None and room.status in ("playing", "round_over") and not all(room.departed)
 
     def in_play(room):
         # what the Spectate menu offers: a game still being played. One that has

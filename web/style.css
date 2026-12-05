@@ -9790,3 +9790,106 @@ button.st-status.st-watch {
 button.st-status.st-watch:active {
   transform: scale(0.9);
 }
+
+/* The Tutorial's coach: a shade over the table with the lesson's part cut out of it, and its
+   bubble beside, joined by a line (see board.js, TUTOR_STEPS) */
+.tutor {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+.tutor[hidden] {
+  display: none;
+}
+/* (something to do on the table: the taps go through to it, but for the bubble's Skip) */
+.tutor.pass {
+  pointer-events: none;
+}
+.tutor.pass .tutor-bubble {
+  pointer-events: auto;
+}
+.tutor-dim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.tutor-shade {
+  fill: rgb(0 0 0 / 0.6);
+}
+.tutor-line {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 2 9;
+}
+.tutor-bubble {
+  position: absolute;
+  left: 50%;
+  width: min(36rem, calc(100% - 2.4rem));
+  padding: 1.4rem 1.6rem 1.2rem;
+  border-radius: 2rem;
+  background: var(--c);
+  color: #fff;
+  font: 700 1.6rem/1.35 var(--text);
+  text-align: center;
+  box-shadow: 0.3rem 0.3rem 0 var(--shadow);
+  transform: translateX(-50%);
+  transition: top 0.4s var(--spring);
+}
+.tutor-bubble h3 {
+  margin: 0 0 0.5rem;
+  font-size: 2.1rem;
+}
+.tutor-bubble p {
+  margin: 0;
+}
+.tutor-bubble small {
+  display: block;
+  margin-top: 0.8rem;
+  font-size: 1.3rem;
+  opacity: 0.85;
+}
+/* (a tab on the bubble's top edge, clear of its words) */
+.tutor-skip {
+  position: absolute;
+  top: -1.4rem;
+  right: 1.4rem;
+  border: 0;
+  border-radius: 1rem;
+  padding: 0.2rem 1rem;
+  background: #fff;
+  color: var(--c);
+  font: 700 1.2rem/1.8 var(--text);
+  box-shadow: 0.15rem 0.15rem 0 var(--shadow);
+}
+.tutor-values {
+  display: flex;
+  justify-content: center;
+  gap: 0.7rem;
+  margin: 0.4rem 0 1rem;
+}
+.tutor-values .tv {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 1.5rem;
+}
+.tutor-values .tv-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 4.2rem;
+  height: 5.6rem;
+  border-radius: 0.6rem;
+  background: #fff;
+  color: #222;
+  font-size: 1.7rem;
+  box-shadow: 0.15rem 0.15rem 0 var(--shadow);
+}
+/* (the coach speaks for the prompt while it is up) */
+.board.tutoring .callout {
+  display: none;
+}

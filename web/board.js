@@ -519,6 +519,7 @@ function mountBoard() {
     <div class="layer" data-emote-layer></div>
     <div class="layer" data-summary></div>
     <div class="layer" data-modal></div>
+    <div class="tutor" data-tutor hidden><svg class="tutor-dim" aria-hidden="true"><defs><mask id="tutor-mask" maskUnits="userSpaceOnUse"><rect data-mask-all fill="#fff"/><g data-holes fill="#000"></g></mask></defs><rect data-shade class="tutor-shade" mask="url(#tutor-mask)"/><path data-line class="tutor-line" d=""/></svg><div class="tutor-bubble c-p1" role="dialog" aria-live="polite"></div></div>
   </div>`;
   if (board.slide) cancelAnimationFrame(board.slide.frame);
   board.slide = null;
@@ -544,6 +545,7 @@ function mountBoard() {
   board.el.addEventListener("pointercancel", onBoardPointerCancel);
   board.el.addEventListener("pointerleave", () => setHover(null));
   board.el.addEventListener("wheel", onBoardWheel, { passive: false });
+  board.el.querySelector("[data-tutor]").addEventListener("click", onTutorTap);
   const summary = board.el.querySelector("[data-summary]");
   summary.addEventListener("pointermove", evalHover);
   summary.addEventListener("pointerdown", evalHover);
@@ -1532,6 +1534,7 @@ function renderChrome() {
   renderEmotes(); // after the results, whose tiles the reactions sit on
   renderPuzzleTip();
   renderModal();
+  renderTutor();
 }
 
 /**
@@ -3372,3 +3375,164 @@ function renderPuzzleTip() {
   tip.hidden = false;
 }
 window.addEventListener?.("resize", () => renderPuzzleTip());
+
+/* ---------- the Tutorial's coach ----------
+   The Tutorial is a plain game against Golfbot (see /api/tutorial) with a coach over the
+   table. Each step dims everything but the part of the table it is about, says its piece
+   in a bubble, and goes on at a tap ("tap" steps), once the player has done what it asked
+   ("do" steps), or once Golfbot has had its turn ("wait" steps). The usual prompt keeps out
+   of the way while the coach talks. Once the last step is tapped away (or the coach is
+   skipped) the game goes on as any game against Golfbot. */
+const tutor = { key: "", step: 0, turns: null, skipped: false, spots: [] };
+const CARD_POINTS = { A: 1, 2: -2, J: 10, Q: 10, K: 0 };
+const cardPoints = (card) => (card.label in CARD_POINTS ? CARD_POINTS[card.label] : Number(card.label));
+const RANK_WORD = { A: "an Ace", J: "a Jack", Q: "a Queen", K: "a King", 8: "an 8" };
+const rankWord = (card) => RANK_WORD[card.label] || `a ${card.label}`;
+const pointsWord = (points) => `${points} point${Math.abs(points) === 1 ? "" : "s"}`;
+/** The pair the top discard would make in your hand: a face-up card of its rank whose column partner is still face down, as {up, hidden}; or null. */
+function tutorPair(g, me = state.viewer) {
+  const hand = g.players[me], discard = g.discard;
+  if (!discard) return null;
+  for (let i = 0; i < 6; i++) {
+    const partner = i < 3 ? i + 3 : i - 3;
+    if (hand[i].visible && hand[i].card?.label === discard.label && !hand[partner].visible) return { up: i, hidden: partner };
+  }
+  return null;
+}
+// a "do" step is done once the turn it asked for has been played: the turn count moved on, or the decision is no longer yours
+const tutorTurnPassed = (g) => tutor.turns != null && (g.turns !== tutor.turns || g.decision_player !== state.viewer);
+const tutorMyTurn = (g) => g.decision_player === state.viewer && g.phase === "choose";
+const confirmNote = () => (prefs.confirm ? " Then tap Confirm." : "");
+const tutorEl = (selector) => board.el?.querySelector(selector) || null;
+const tutorHand = () => tutorEl('[data-hand="me"]');
+const tutorDrawPile = () => tutorEl(".b-mid .pile:first-child .pile-area");
+const tutorDiscardPile = () => tutorEl(".b-mid .pile:last-child .pile-area");
+const TUTOR_STEPS = [
+  { title: "Welcome to Golf!", text: () => "Golf is a card game where you want the lowest total you can get. Everyone starts with six cards face down, in two rows of three." },
+  { title: "What the cards are worth", values: true, text: () => "Number cards are worth their number. Two cards of the same rank in one column cancel each other out to 0." },
+  { kind: "do", phases: ["setup"], spot: () => [tutorHand()], text: () => "Double-tap any two of your cards to flip them over.", done: (g) => g.phase !== "setup" },
+  { spot: () => [tutorEl('[data-score-for="me"]')], text: () => "Golfbot flipped two cards too. This tag says whose turn it is, and you're up first." },
+  { spot: () => [tutorDrawPile()], text: () => "This is the go-fish pile: the main draw pile. On your turn you can take the top card from here…" },
+  { spot: () => [tutorDiscardPile()], text: (g) => `…or the top card of the discard pile, which is ${rankWord(g.discard)} right now.` },
+  {
+    kind: "do", phases: ["choose"],
+    spot: (g) => {
+      const pair = tutorPair(g);
+      return [tutorDiscardPile(), ...(pair ? [slotFor([state.viewer, pair.up]), slotFor([state.viewer, pair.hidden])] : [tutorHand()])];
+    },
+    text: (g) => {
+      const pair = tutorPair(g), card = g.discard;
+      return pair
+        ? `You have ${rankWord(card)} face up, and the discard is ${rankWord(card)} too. Two of a rank in a column cancel out to 0, so take it: drag the discard onto the face-down card ${pair.hidden < 3 ? "above" : "below"} your ${card.label}.${confirmNote()}`
+        : `The discard is ${rankWord(card)}, worth ${pointsWord(cardPoints(card))}. Take it: drag it onto one of your face-down cards to swap it in.${confirmNote()}`;
+    },
+    done: tutorTurnPassed,
+  },
+  { kind: "wait", text: () => "Swapping ends your turn. Now it's Golfbot's, and it plays by the same rules you do.", done: tutorMyTurn },
+  { kind: "do", phases: ["choose"], spot: () => [tutorDrawPile()], text: () => "Your turn again. This time, go fish: double-tap the pile to draw a card.", done: (g) => g.phase !== "choose" || tutorTurnPassed(g) },
+  {
+    kind: "do", phases: ["drawn"], spot: () => [slotFor(["held", null]), tutorHand(), tutorDiscardPile()],
+    text: (g) => `You drew ${rankWord(g.held)}, worth ${pointsWord(cardPoints(g.held))}. Drag it onto one of your cards to swap it in, or onto the discard pile to throw it away.${confirmNote()}`,
+    done: tutorTurnPassed,
+  },
+  { kind: "wait", text: () => "Golfbot's turn again.", done: tutorMyTurn },
+  {
+    kind: "do", phases: ["choose", "revealed"], spot: () => [tutorHand()],
+    text: (g) => (g.phase === "revealed" ? "Now swap the card you flipped with the discard, go fish, or end your turn." : "One more way to play a turn: double-tap one of your face-down cards to flip it. Then you can swap it with the discard, go fish, or just end your turn."),
+    done: tutorTurnPassed,
+  },
+  { title: "That's the game", last: true, text: () => "Once someone has all six cards face up, everyone else gets one last turn, then every card is turned over. Lowest total wins. Finish this game against Golfbot. Good luck!" },
+];
+const tutorKind = (step) => step.kind || "tap";
+/** Whether a step's doing is done (a "tap" step never is: it waits for the tap). */
+function tutorStepDone(step, g) {
+  return tutorKind(step) !== "tap" && !!step.done(g);
+}
+/**
+ * The step the coach is on for this table, moving past any whose doing is already done; null
+ * once the coach has said its last, was skipped, or has no business here (not a tutorial, a
+ * game over). Keeps its place from one update to the next, and starts over for a new deal.
+ */
+function tutorStep() {
+  const g = state?.game;
+  const on = !!state?.tutorial && !state.spectator && !!g && state.status === "playing" && g.phase !== "over";
+  const fresh = on && g.phase === "setup" && g.players[state.viewer].every((slot) => !slot.visible);
+  const key = on ? state.id : "";
+  if (tutor.key !== key || (fresh && tutor.step > 2)) Object.assign(tutor, { key, step: 0, turns: null, skipped: false });
+  if (!on || tutor.skipped) return null;
+  let step = TUTOR_STEPS[tutor.step];
+  while (step && tutorStepDone(step, g)) {
+    tutor.step += 1;
+    tutor.turns = null;
+    step = TUTOR_STEPS[tutor.step];
+  }
+  if (step && tutor.turns == null) tutor.turns = g.turns; // (where the step began: see tutorTurnPassed)
+  return step || null;
+}
+/** A tap moves a "tap" step on; Skip puts the coach away for this game. */
+function onTutorTap(event) {
+  const step = TUTOR_STEPS[tutor.step];
+  if (event.target.closest("[data-tutor-skip]")) tutor.skipped = true;
+  else if (step && tutorKind(step) === "tap") Object.assign(tutor, { step: tutor.step + 1, turns: null });
+  else return;
+  renderTutor();
+}
+function tutorValuesHtml() {
+  const chips = [["A", "1"], ["2", "−2"], ["3–10", "face"], ["J", "10"], ["Q", "10"], ["K", "0"]];
+  return `<div class="tutor-values">${chips.map(([label, points]) => `<span class="tv"><span class="tv-card">${label}</span><b>${points}</b></span>`).join("")}</div>`;
+}
+function renderTutor() {
+  const layer = board.el?.querySelector("[data-tutor]");
+  if (!layer) return;
+  const step = tutorStep();
+  layer.hidden = !step;
+  board.el.classList.toggle("tutoring", !!step);
+  if (!step) return;
+  const g = state.game, kind = tutorKind(step);
+  // a "do" step the player has strayed from (drew instead of swapping, say): the usual prompt
+  // takes over its bubble, with nothing singled out, until the turn is played
+  const strayed = kind === "do" && step.phases && !step.phases.includes(g.phase);
+  const text = strayed ? promptFor()[0] || "Your move" : step.text(g);
+  const foot = kind === "do" ? "" : kind === "wait" ? "Golfbot is thinking…" : step.last ? "Tap anywhere to play on" : "Tap anywhere to continue";
+  layer.classList.toggle("pass", kind !== "tap"); // (the table takes the taps while there is something to do on it)
+  const html = `<button type="button" class="tutor-skip" data-tutor-skip>Skip</button>${step.title ? `<h3>${e(step.title)}</h3>` : ""}${step.values ? tutorValuesHtml() : ""}<p>${e(text || "")}</p>${foot ? `<small>${foot}</small>` : ""}`;
+  patch("tutor", layer.querySelector(".tutor-bubble"), `${tutor.step}|${html}`, html);
+  tutor.spots = strayed ? [] : (step.spot?.(g) || []).filter(Boolean);
+  placeTutor();
+  clearTimeout(tutor.settle);
+  tutor.settle = setTimeout(placeTutor, 600); // (again once the cards have settled where they are going)
+}
+/** Cut the spots out of the shade, and put the bubble (and its line) beside them. */
+function placeTutor() {
+  const layer = board.el?.querySelector("[data-tutor]");
+  if (!layer || layer.hidden) return;
+  const W = innerWidth, H = innerHeight, pad = 10;
+  const svg = layer.querySelector("svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  for (const rect of svg.querySelectorAll("[data-mask-all], [data-shade]")) {
+    rect.setAttribute("width", W);
+    rect.setAttribute("height", H);
+  }
+  const rects = tutor.spots.filter((node) => node?.isConnected).map((node) => node.getBoundingClientRect()).filter((r) => r.width && r.height);
+  svg.querySelector("[data-holes]").innerHTML = rects.map((r) => `<rect x="${r.left - pad}" y="${r.top - pad}" width="${r.width + 2 * pad}" height="${r.height + 2 * pad}" rx="14"/>`).join("");
+  const bubble = layer.querySelector(".tutor-bubble");
+  const box = rects.length && {
+    left: Math.min(...rects.map((r) => r.left)) - pad, top: Math.min(...rects.map((r) => r.top)) - pad,
+    right: Math.max(...rects.map((r) => r.right)) + pad, bottom: Math.max(...rects.map((r) => r.bottom)) + pad,
+  };
+  // the bubble sits under what it points at when that is in the top half of the screen,
+  // above it otherwise, and in the middle when it points at nothing
+  const gap = 34, height = bubble.offsetHeight;
+  const below = box && (box.top + box.bottom) / 2 < H / 2;
+  const top = !box ? (H - height) / 2 : below ? Math.min(box.bottom + gap, H - height - 12) : Math.max(12, box.top - gap - height);
+  bubble.style.top = `${Math.round(top)}px`;
+  // (centered on the table, which may not be the window: a narrow screen scrolls it)
+  const table = board.el.getBoundingClientRect();
+  bubble.style.left = `${Math.round(table.left + table.width / 2)}px`;
+  const line = svg.querySelector("[data-line]");
+  if (!box) return line.setAttribute("d", "");
+  const b = bubble.getBoundingClientRect();
+  const x = clamp((box.left + box.right) / 2, b.left + 24, b.right - 24);
+  line.setAttribute("d", below ? `M${x} ${b.top} L${x} ${box.bottom}` : `M${x} ${b.bottom} L${x} ${box.top}`);
+}
+window.addEventListener?.("resize", () => placeTutor());

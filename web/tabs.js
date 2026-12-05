@@ -1305,6 +1305,10 @@ async function homeClick(button, data, event) {
     await startPuzzle();
     return true;
   }
+  if ("tutorialStart" in data) {
+    await startTutorial();
+    return true;
+  }
   if ("rulePuzzles" in data || "rulePuzzleNext" in data) {
     closeSheet(); // (the next one is also in the table's menu)
     await startRulePuzzle();
@@ -1461,9 +1465,12 @@ document.addEventListener(
   true,
 );
 /** Today's puzzle: the starting hand, the best margins so far, and the button to play it. */
+/** The Tutorial's button, under Solve Daily: a few scripted turns against Golfbot that teach the basics. */
+const tutorialButtonHtml = () =>
+  `<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>${tilted("hand.tap.fill", 30)}<span>Tutorial<span class="sub">Learn the basics in a few turns</span></span>${tilted("hand.tap.fill", 30, { mirror: true })}</button>`;
 function puzzleHtml() {
   const info = homeData.puzzle;
-  if (!info) return `<section class="home-section puzzle-section">${tabTitle("Daily Puzzle", "", "puzzle")}<div class="loading">Dealing today's puzzle…</div></section>`;
+  if (!info) return `<section class="home-section puzzle-section">${tabTitle("Daily Puzzle", "", "puzzle")}<div class="loading">Dealing today's puzzle…</div>${tutorialButtonHtml()}</section>`;
   const hand = exampleHand(info.hand.map((slot) => (slot.card ? slot.card.label + slot.card.suit : null)));
   // every score fetched so far, a set gap apart, in a list that scrolls inside the card
   // (more are fetched as its end comes into view: see morePuzzleScores)
@@ -1475,7 +1482,7 @@ function puzzleHtml() {
   // (and the button says so until then)
   const untried = info.best == null ? `<span class="sub">No score yet!</span>` : "";
   return `<section class="home-section puzzle-section">${tabTitle(`Daily Puzzle #${info.number}`, e(mine || tagline), "puzzle")}<div class="puzzle-row"><div class="puzzle-hand">${hand}</div>${board}</div>
-    <button type="button" class="btn c-p1 solve-btn" data-puzzle-start>${tilted("puzzlepiece.fill", 30)}<span>Solve Daily${untried}</span>${tilted("puzzlepiece.fill", 30, { mirror: true })}</button></section>`;
+    <button type="button" class="btn c-p1 solve-btn" data-puzzle-start>${tilted("puzzlepiece.fill", 30)}<span>Solve Daily${untried}</span>${tilted("puzzlepiece.fill", 30, { mirror: true })}</button>${tutorialButtonHtml()}</section>`;
 }
 /**
  * Before the Daily Puzzle's table: a sheet with today's puzzle (the card from "How to
@@ -1506,6 +1513,16 @@ async function enterPuzzle() {
   const epoch = tableEpoch;
   if (session.room_id && !(await abandonExisting())) return;
   const next = await api("/api/puzzle", "POST", {});
+  if (epoch === tableEpoch) enterRoom(next);
+}
+/** The Tutorial: a game against Golfbot with a coach over the table (see board.js), at a table of its own. */
+async function startTutorial() {
+  const epoch = tableEpoch;
+  if (document.getElementById("username")) saveName(name());
+  // (at the tutorial's own table already, the server deals a fresh game there)
+  const atTutorial = page === "room" && state?.tutorial && !state.spectator;
+  if (!atTutorial && session.room_id && !(await abandonExisting())) return;
+  const next = await api("/api/tutorial", "POST", { username: session.username, avatar: session.avatar });
   if (epoch === tableEpoch) enterRoom(next);
 }
 /**
@@ -2335,6 +2352,7 @@ const FLAGS = [
   { name: "I'm locked", reward: "word", word: "locked", detail: "Play a full Ranked series without sending a single emote." },
   { name: "Do you know?", reward: "face", emote: "doyouknow", detail: "Win 10 PvP series after being down in overall points going into the last game." },
   { name: "Rain check", reward: "word", word: "gtg", detail: "Void a Ranked series." },
+  { name: "Under par", reward: "face", emote: "goat", detail: "Finish a Ranked series with a negative total score." },
   // (a secret: how it is earned stays hidden until it is)
   { name: "Chat disabled for 3s.", reward: "word", word: "save", secret: true, detail: "Send the same emote 3 times in a row within 2 seconds while a game is being played." },
 ];

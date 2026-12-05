@@ -87,6 +87,7 @@ const emoteNames = {
   locked: "I'm locked",
   doyouknow: "Do you know?",
   gtg: "gtg!",
+  goat: "GOAT",
   // (a debug server's only: see DEBUG_EMOTES)
   freemmr: "Free MMR!",
 };
