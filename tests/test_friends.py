@@ -75,7 +75,7 @@ class FriendsServerTests(unittest.TestCase):
 
     def signed_in(self, subject, unique_name, display_name):
         client = self.context.enter_context(TestClient(self.app))
-        account, token = self.store.accounts.login(subject)
+        account, token, _ = self.store.accounts.login(subject)
         self.store.accounts.choose_name(account['id'], unique_name)
         self.store.accounts.save_display_name(account['id'], display_name)
         client.cookies.set(ACCOUNT_COOKIE, token)
@@ -197,14 +197,13 @@ class FriendsServerTests(unittest.TestCase):
         ann.post('/api/presence', json={'username': 'Ann', 'avatar': 'dog', 'visible': True})
         self.assertEqual(ann.get('/api/invite/Ann').json(), {'unique_name': 'ann', 'display_name': 'Ann', 'avatar': 'dog'})
         self.assertEqual(ann.get('/api/invite/nobody').status_code, 404)
-        # a newcomer opens Ann's link, signs in with Google and chooses a unique name
+        # a newcomer opens Ann's link and signs in with Google: an account named for them, friends with Ann
         newcomer = self.context.enter_context(TestClient(self.app))
         session = newcomer.get('/api/session').json()
-        with mock.patch('server.verify_google_token', return_value='new-sub'):
-            newcomer.post('/api/auth/google', json={'credential': 'token', 'csrf_token': session['csrf_token']}).raise_for_status()
-        named = newcomer.post('/api/account/name', json={'unique_name': 'Newbie', 'invited_by': '@Ann', 'csrf_token': session['csrf_token']}).json()
+        with mock.patch('server.verify_google_token', return_value={'sub': 'new-sub', 'given_name': 'Newbie'}):
+            named = newcomer.post('/api/auth/google', json={'credential': 'token', 'invited_by': '@Ann', 'csrf_token': session['csrf_token']}).json()
         self.assertEqual(named['invited_by'], {'unique_name': 'ann', 'display_name': 'Ann'})
-        self.assertEqual(named['username'], 'newbie')  # (a display name starts as the unique name)
+        self.assertEqual((named['username'], named['account']['unique_name']), ('Newbie', 'newbie'))
         self.assertEqual([friend['unique_name'] for friend in ann.get('/api/friends').json()['friends']], ['newbie'])
         self.assertEqual([friend['unique_name'] for friend in newcomer.get('/api/friends').json()['friends']], ['ann'])
         self.assertEqual([(row['label'], row['count']) for row in self.store.accounts.invite_counts()], [('Ann', 1)])
@@ -225,8 +224,15 @@ class FriendsServerTests(unittest.TestCase):
         # a sign-up with nobody's link, or your own, is simply a sign-up
         other = self.context.enter_context(TestClient(self.app))
         session = other.get('/api/session').json()
-        with mock.patch('server.verify_google_token', return_value='other-sub'):
-            other.post('/api/auth/google', json={'credential': 'token', 'csrf_token': session['csrf_token']}).raise_for_status()
-        named = other.post('/api/account/name', json={'unique_name': 'other', 'invited_by': 'nobody', 'csrf_token': session['csrf_token']}).json()
+        with mock.patch('server.verify_google_token', return_value={'sub': 'other-sub'}):
+            named = other.post('/api/auth/google', json={'credential': 'token', 'invited_by': 'nobody', 'csrf_token': session['csrf_token']}).json()
         self.assertIsNone(named['invited_by'])
+        self.assertEqual(named['account']['unique_name'], 'golfer')  # (a device still called Player, and no name from Google)
+        self.assertEqual(self.store.accounts.invite_counts()[0]['count'], 1)
+        # an account from before, signing in again through Ann's link: friends, still no sign-up
+        again = self.context.enter_context(TestClient(self.app))
+        session = again.get('/api/session').json()
+        with mock.patch('server.verify_google_token', return_value={'sub': 'other-sub'}):
+            self.assertEqual(again.post('/api/auth/google', json={'credential': 'token', 'invited_by': 'ann', 'csrf_token': session['csrf_token']}).json()['invited_by']['unique_name'], 'ann')
+        self.assertEqual(sorted(friend['unique_name'] for friend in ann.get('/api/friends').json()['friends']), ['bobo', 'golfer', 'newbie'])
         self.assertEqual(self.store.accounts.invite_counts()[0]['count'], 1)

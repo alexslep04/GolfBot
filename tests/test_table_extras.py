@@ -92,7 +92,7 @@ class TableExtrasTests(unittest.TestCase):
         body = {'preferences': {'theme': 'night', 'haptics': False, 'padDrag': 'toggle'}}
         self.assertEqual(self.client.post('/api/account/preferences', json=body).status_code, 401)
         self.assertIsNone(self.client.get('/api/session').json()['preferences'])
-        account, token = self.store.accounts.login('test-subject')
+        account, token, _ = self.store.accounts.login('test-subject')
         self.store.accounts.choose_name(account['id'], 'tester')
         self.client.cookies.set(ACCOUNT_COOKIE, token)
         self.assertIsNone(self.client.get('/api/session').json()['preferences'])

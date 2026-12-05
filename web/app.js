@@ -3213,24 +3213,22 @@ async function googleSignedIn({ credential }) {
     const keep = { username: session.username, avatar: session.avatar };
     const epoch = tableEpoch,
       roomId = session.room_id;
-    const next = await api("/api/auth/google", "POST", { credential, csrf_token: session.csrf_token });
+    // (brought here by a friend's invite link: the server makes the two friends)
+    const next = await api("/api/auth/google", "POST", { credential, invited_by: invitedBy() || undefined, csrf_token: session.csrf_token });
     const currentRoom = session.room_id;
     session = { ...next, ...keep };
+    setInvitedBy(null);
+    // the account's display name: what this device went by, or their name at Google on a first sign-in here
     if (next.account?.display_name) saveName(next.account.display_name);
     syncPrefs();
     if (pendingLeaveResolve) resolveLeavePrompt("signedin"); // (the "sign in to keep your streak" card)
+    if (next.invited_by) setTimeout(() => toast(`You and @${next.invited_by.unique_name} are now friends!`), 1800);
     if (epoch !== tableEpoch || currentRoom !== roomId) {
       session.room_id = currentRoom;
       return;
     }
-    // a new account picks its unique name before anything else
-    if (!session.account.unique_name) uniqueNameSheet();
-    else {
-      if (!(await finishPracticeSignIn())) signedIn();
-      // (an account from before, signed in after opening a friend's invite link)
-      if (invitedBy() && invitedBy() !== session.account.unique_name) setTimeout(() => acceptInvite(invitedBy()), 1500);
-      else setInvitedBy(null);
-    }
+    // (the account came with its unique name, made from their name: nothing to choose)
+    if (!(await finishPracticeSignIn())) signedIn();
   } catch (error) {
     toast(error.message);
   }
@@ -3243,14 +3241,6 @@ function signedIn() {
     loadTab(homeTab);
   }
 }
-/** A new account chooses the unique name its games are kept under. */
-function uniqueNameSheet() {
-  openSheet(`<section class="sheet c-p1" role="dialog" aria-modal="true" aria-label="Choose your unique name">
-    <div class="sheet-head"><h2>Choose your unique name</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
-    <p>This identifies you in Aces across all your display names. Pick once; your display name can change whenever you play.</p>
-    <form id="account-name-form" class="stack" style="margin-top:2rem">${field("Unique Name", `<input name="unique_name" aria-label="Unique name" minlength="3" maxlength="12" pattern="[a-zA-Z0-9_]{3,12}" autocomplete="username" autocapitalize="none" spellcheck="false" required>`, "character.cursor.ibeam")}<p class="hint" style="color:var(--p1)">3–12 letters, numbers or underscores (no emoji). Names are lowercase and unique.</p><button type="submit" class="btn c-p1">Save unique name</button></form>
-  </section>`);
-}
 /** Signed in: who as, and the way out. */
 function accountSheet() {
   const account = session.account;
@@ -3261,31 +3251,6 @@ function accountSheet() {
     <div class="menu-list" style="margin-top:1.6rem"><button type="button" class="btn c-p2" data-signout>${tilted("rectangle.portrait.and.arrow.right", 26)} Sign out</button></div>
   </section>`);
 }
-document.addEventListener("submit", async (event) => {
-  if (event.target.id !== "account-name-form") return;
-  event.preventDefault();
-  try {
-    const keep = { avatar: session.avatar };
-    const epoch = tableEpoch,
-      roomId = session.room_id;
-    // (brought here by a friend's invite link: the server makes the two friends)
-    const next = await api("/api/account/name", "POST", { unique_name: new FormData(event.target).get("unique_name"), invited_by: invitedBy() || undefined, csrf_token: session.csrf_token });
-    const currentRoom = session.room_id;
-    session = { ...next, ...keep };
-    setInvitedBy(null);
-    // a new account's display name starts as its unique name (changed whenever they like)
-    if (next.account?.display_name) saveName(next.account.display_name);
-    closeSheet();
-    if (next.invited_by) setTimeout(() => toast(`You and @${next.invited_by.unique_name} are now friends!`), 1800);
-    if (epoch !== tableEpoch || currentRoom !== roomId) {
-      session.room_id = currentRoom;
-      return;
-    }
-    if (!(await finishPracticeSignIn())) signedIn();
-  } catch (error) {
-    toast(error.message);
-  }
-});
 /** One saved match: its games and who won each, as Match history lists it. */
 /** A player in a saved match by name, their avatar before it in their seat's color (and the star, if it is you). */
 /** A player in a saved match: their avatar and name, a button to their profile (where they have one to open). */
@@ -4121,7 +4086,6 @@ document.addEventListener("click", async (event) => {
     if ("signin" in data) return signIn();
     if ("inviteShare" in data) return shareInvite();
     if ("accountSheet" in data) return accountSheet();
-    if ("uniqueName" in data) return uniqueNameSheet();
     if ("themeSettings" in data) return themeSheet();
     if (data.themePick) return pickTheme(data.themePick);
     if (data.emotePick || data.emoteDrop) {
@@ -4587,17 +4551,14 @@ async function arriveByInvite(name) {
   if (session.account?.unique_name === inviter.unique_name) return; // (your own link)
   if (session.account?.unique_name) return acceptInvite(inviter.unique_name);
   setInvitedBy(inviter.unique_name);
-  // The way in: Sign in, with Google's button over it from the start. An account from before
-  // that never chose its unique name chooses it here (friends at once then). Inside another
-  // app's browser, where Google signs nobody in, the link is copied to open in Safari or Chrome.
-  const app = session.account ? null : inAppBrowser();
+  // The way in: Sign in, with Google's button over it from the start (the account comes with
+  // its unique name, made from their name: nothing to choose). Inside another app's browser,
+  // where Google signs nobody in, the link is copied to open in Safari or Chrome.
+  const app = inAppBrowser();
   const url = `${location.origin}${appPath(`/invite/${encodeURIComponent(inviter.unique_name)}`)}`;
-  const together = `you'll be friends right away: you'll see when ${e(inviter.display_name)} is playing, and can invite each other to a table.`;
-  const [note, way] = session.account
-    ? [`Choose your unique name and ${together}`, `<button type="button" class="btn c-p1" data-unique-name>${tilted("character.cursor.ibeam", 26)}Choose your unique name</button>`]
-    : app
-      ? [`Google doesn't allow signing in from inside ${e(app)}. Copy the link and open it in Safari or Chrome to sign in and play together.`, `<button type="button" class="btn c-p1" data-copy="${e(url)}">${tilted("link", 26)}Copy the link</button>`]
-      : [`Sign in to make an account and ${together}`, canSignIn() ? signInButton("c-p1", `${tilted("person.crop.circle.fill", 26)}Sign in to play together`) : ""];
+  const [note, way] = app
+    ? [`Google doesn't allow signing in from inside ${e(app)}. Copy the link and open it in Safari or Chrome to sign in and play together.`, `<button type="button" class="btn c-p1" data-copy="${e(url)}">${tilted("link", 26)}Copy the link</button>`]
+    : [`Sign in to make an account and you'll be friends right away: you'll see when ${e(inviter.display_name)} is playing, and can invite each other to a table.`, canSignIn() ? signInButton("c-p1", `${tilted("person.crop.circle.fill", 26)}Sign in to play together`) : ""];
   openSheet(`<section class="sheet c-p1 invite-welcome" role="dialog" aria-modal="true" aria-label="Invited to Golf">
     <div class="sheet-head"><h2>You're invited!</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
     <div class="list-item c-p1 invite-host">${avatarBadge(inviter.avatar, "c-p1")}<div class="grow"><strong>${e(inviter.display_name)}</strong><small>@${e(inviter.unique_name)} invited you to play Golf</small></div></div>

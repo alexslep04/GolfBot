@@ -178,7 +178,7 @@ class ProgressionTests(unittest.TestCase):
 
     def test_merge_stay_backs_up_original_and_changes_only_unambiguous_guest(self):
         accounts = Accounts(self.history)
-        account, _ = accounts.login('private-google-sub')
+        account, _, _ = accounts.login('private-google-sub')
         accounts.choose_name(account['id'], 'slep')
         legacy = {'id': 'player:STAY', 'display_name': 'STAY', 'kind': 'guest'}
         records = [
@@ -213,7 +213,7 @@ class ProgressionTests(unittest.TestCase):
             self.history.connection.execute('INSERT INTO matches VALUES (?,?,?,?,?)',
                                             ('late-account', 'hash', None, 1, original))
         self.assertEqual(self.service.merge_stay(), 0)
-        account, _ = accounts.login('late-account-sub')
+        account, _, _ = accounts.login('late-account-sub')
         self.assertEqual(self.service.merge_stay(), 0)
         accounts.choose_name(account['id'], 'slep')
         self.assertEqual(self.service.merge_stay(), 1)
@@ -271,7 +271,7 @@ class ProgressionAtomicityTests(unittest.TestCase):
     def test_migration_failure_rolls_back_backup_and_payload(self):
         import sqlite3
         accounts = Accounts(self.history)
-        account, _ = accounts.login('migration-sub')
+        account, _, _ = accounts.login('migration-sub')
         accounts.choose_name(account['id'], 'slep')
         original = json.dumps({'participants': [
             {'id': 'player:STAY', 'display_name': 'STAY', 'kind': 'guest'}, B],
@@ -327,7 +327,7 @@ class ProgressionPatchAndLegacyTests(unittest.TestCase):
 
     def test_inferred_legacy_seats_preserve_other_metadata_and_registered_players(self):
         accounts = Accounts(self.history)
-        account, _ = accounts.login('legacy-sub')
+        account, _, _ = accounts.login('legacy-sub')
         accounts.choose_name(account['id'], 'slep')
         other = {'id': 'account:other', 'kind': 'account', 'unique_name': 'other', 'display_name': 'STAY', 'extra': 7}
         records = [
