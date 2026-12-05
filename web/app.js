@@ -3358,9 +3358,7 @@ function matchMetaHtml(saved) {
         interrupted: "Interrupted by server restart",
       }[match.status] || match.status;
   const ended = match.last_game_ended_at || Math.max(...match.rounds.map((game) => game.ended_at || 0)) || match.updated_at;
-  // (what kind of match: Ranked, Quick Play, or one against Golfbot)
-  const kind = match.solo ? "Vs Golfbot" : match.rated ? "Ranked" : match.quick ? "Quick Play" : "";
-  return `<div class="meta"><span class="pill">${e(dateLabel(ended))}</span>${kind ? `<span class="pill">${kind}</span>` : ""}<span class="pill">${e(matchLength(match))}</span><span class="pill">${e(status)}</span><span class="pill">${e(match.patch || "Earlier patches")}</span></div>`;
+  return `<div class="meta"><span class="pill">${e(dateLabel(ended))}</span>${match.solo ? `<span class="pill">Vs Golfbot</span>` : ""}<span class="pill">${e(matchLength(match))}</span><span class="pill">${e(status)}</span><span class="pill">${e(match.patch || "Earlier patches")}</span></div>`;
 }
 /**
  * A saved match as a card: its name and chips, who won, and its table (a row a game, then

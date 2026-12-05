@@ -1627,9 +1627,7 @@ function matchesHtml() {
     }).join("");
     // when its last game ended, on the right
     const ended = match.last_game_ended_at || Math.max(0, ...match.rounds.map((game) => game.ended_at || 0)) || match.updated_at;
-    // (a Quick Play match says so under its players: casual games, nothing rated)
-    const tag = match.quick ? `<span class="mh-tag">Quick Play</span>` : "";
-    return `${i ? `<hr class="mh-rule">` : ""}<button type="button" class="mh-row" style="--i:${Math.min(i, 3)}" data-match-open="${i}" aria-label="Match details"><span class="mh-kind c-p1" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 21, { key: `mh:${i}` })}</span><div class="mh-players">${players}${tag}</div><time class="mh-when" datetime="${new Date(ended * 1000).toISOString()}">${e(agoShort(ended))}</time></button>`;
+    return `${i ? `<hr class="mh-rule">` : ""}<button type="button" class="mh-row" style="--i:${Math.min(i, 3)}" data-match-open="${i}" aria-label="Match details"><span class="mh-kind c-p1" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 21, { key: `mh:${i}` })}</span><div class="mh-players">${players}</div><time class="mh-when" datetime="${new Date(ended * 1000).toISOString()}">${e(agoShort(ended))}</time></button>`;
   }).join("");
   // (with more of them saved, the next few are fetched as the end of the card comes into view)
   const more = homeData.matchesNext != null ? `<div class="mh-more" data-mh-more><span class="loading">Loading more…</span></div>` : "";

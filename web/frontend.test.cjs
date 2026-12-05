@@ -1715,7 +1715,7 @@ test('between Quick Play games the next is asked for and accepted as a Ranked re
   assert.match(ranked,/<h2>Table closed<\/h2>/);assert.doesNotMatch(ranked,/data-quick-requeue/);
 });
 
-test('Watch cards and Match history say what kind of game it is: Ranked, Quick Play or casual',()=>{
+test('Watch cards say what kind of game it is: Ranked, Quick Play or casual; Match history does not',()=>{
   const h=harness();
   const card=(more)=>h.run(`watchCardHtml(${JSON.stringify({id:'w',names:['Ann','Bo'],scores:[0,0],points:[5,9],wins:[1,0],avatars:[],round:2,best_of:null,watchers:0,...more})},0)`);
   assert.match(card({quick:true}),/<span class="wc-mode">Quick Play<\/span><span class="wc-kind"/);
@@ -1723,11 +1723,11 @@ test('Watch cards and Match history say what kind of game it is: Ranked, Quick P
   assert.match(card({}),/<span class="wc-mode">Casual<\/span>/);
   assert.doesNotMatch(card({solo:true,names:['Ann','Golfbot']}),/wc-mode/);
   h.run(`homeData.matches=[{id:'m',names:['Ann','Bo'],avatars:['dog','cat'],viewer:0,winner:null,points:[20,19],wins:[1,1],quick:true,rounds:[{round:1,scores:[9,10],winner:0,ended_at:1},{round:2,scores:[11,9],winner:1,ended_at:2}],updated_at:2,house_rules:true}]`);
-  assert.match(h.run('matchesHtml()'),/<\/span><span class="mh-tag">Quick Play<\/span><\/div>/);
+  assert.doesNotMatch(h.run('matchesHtml()'),/Quick Play|mh-tag/);
   const meta=(more)=>h.run(`matchMetaHtml(${JSON.stringify({names:['Ann','Bo'],rounds:[],updated_at:1,status:'abandoned',best_of:null,...more})})`);
-  assert.match(meta({quick:true}),/<span class="pill">Quick Play<\/span><span class="pill">Play until you leave<\/span><span class="pill">Abandoned<\/span>/);
-  assert.match(meta({rated:true,best_of:5,series_mode:'points',voided:true}),/<span class="pill">Ranked<\/span><span class="pill">5 games · total pts<\/span><span class="pill">Voided<\/span>/);
-  assert.doesNotMatch(meta({}),/Quick Play|Ranked/);
+  assert.match(meta({quick:true}),/<span class="pill">Play until you leave<\/span><span class="pill">Abandoned<\/span>/);
+  assert.doesNotMatch(meta({quick:true}),/Quick Play/);
+  assert.match(meta({rated:true,best_of:5,series_mode:'points',voided:true}),/<span class="pill">5 games · total pts<\/span><span class="pill">Voided<\/span>/);
 });
 
 test('Rain check unlocks the "gtg!" saying, held back until it is earned',()=>{
