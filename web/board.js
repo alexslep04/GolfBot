@@ -3389,6 +3389,7 @@ const CARD_POINTS = { A: 1, 2: -2, J: 10, Q: 10, K: 0 };
 const cardPoints = (card) => (card.label in CARD_POINTS ? CARD_POINTS[card.label] : Number(card.label));
 const RANK_WORD = { A: "an Ace", J: "a Jack", Q: "a Queen", K: "a King", 8: "an 8" };
 const rankWord = (card) => RANK_WORD[card.label] || `a ${card.label}`;
+const rankName = (card) => rankWord(card).replace(/^an? /, ""); // (the King, the 8)
 const pointsWord = (points) => `${points} point${Math.abs(points) === 1 ? "" : "s"}`;
 /** The pair the top discard would make in your hand: a face-up card of its rank whose column partner is still face down, as {up, hidden}; or null. */
 function tutorPair(g, me = state.viewer) {
@@ -3401,6 +3402,13 @@ function tutorPair(g, me = state.viewer) {
   return null;
 }
 // a "do" step is done once the turn it asked for has been played: the turn count moved on, or the decision is no longer yours
+/** The card flipped while holding a draw (the one card the draw may now swap with), if any. */
+const tutorFlipped = (g) => {
+  if (g.phase !== "drawn_revealed") return null;
+  const index = g.legal?.swap?.[0];
+  const card = g.players[state.viewer]?.[index]?.card;
+  return card ? { index, card } : null;
+};
 const tutorTurnPassed = (g) => tutor.turns != null && (g.turns !== tutor.turns || g.decision_player !== state.viewer);
 const tutorMyTurn = (g) => g.decision_player === state.viewer && g.phase === "choose";
 const confirmNote = () => (prefs.confirm ? " Then tap Confirm." : "");
@@ -3434,8 +3442,14 @@ const TUTOR_STEPS = [
   { kind: "wait", text: () => "Swapping ends your turn. Now it's Golfbot's, and it plays by the same rules you do.", done: tutorMyTurn },
   { kind: "do", phases: ["choose"], spot: () => [tutorDrawPile()], text: () => "Your turn again. This time, go fish: double-tap the pile to draw a card.", done: (g) => g.phase !== "choose" || tutorTurnPassed(g) },
   {
-    kind: "do", phases: ["drawn"], spot: () => [slotFor(["held", null]), tutorHand(), tutorDiscardPile()],
-    text: (g) => `You drew ${rankWord(g.held)}, worth ${pointsWord(cardPoints(g.held))}. Drag it onto one of your cards to swap it in, or onto the discard pile to throw it away.${confirmNote()}`,
+    // (holding the draw, a face-down card may be flipped first: then it is one or the other)
+    kind: "do", phases: ["drawn", "drawn_revealed"],
+    spot: (g) => [slotFor(["held", null]), tutorFlipped(g) ? slotFor([state.viewer, tutorFlipped(g).index]) : tutorHand(), tutorDiscardPile()],
+    text: (g) => {
+      const flipped = tutorFlipped(g);
+      if (flipped) return `You flipped ${rankWord(flipped.card)}, worth ${pointsWord(cardPoints(flipped.card))}. Keep it by dragging the ${rankName(g.held)} onto the discard pile, or drag the ${rankName(g.held)} onto the ${rankName(flipped.card)} to swap it in instead.${confirmNote()}`;
+      return `You drew ${rankWord(g.held)}, worth ${pointsWord(cardPoints(g.held))}. Drag it onto one of your cards to swap it in, or onto the discard pile to throw it away. Or double-tap a face-down card first to see it, then keep whichever of the two you like.${confirmNote()}`;
+    },
     done: tutorTurnPassed,
   },
   { kind: "wait", text: () => "Golfbot's turn again.", done: tutorMyTurn },

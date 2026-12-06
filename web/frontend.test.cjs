@@ -1771,7 +1771,11 @@ test("The Tutorial's coach steps through the flips, the pair, going fish and a f
   set({phase:'choose',turns:2,decision_player:0,players:[hand([0,2,3]),hand([1,4,5])]});
   assert.match(h.run('tutorStep().text()'),/go fish: double-tap the pile/);
   set({phase:'drawn',turns:2,held:{label:'K',suit:'C'},players:[hand([0,2,3]),hand([1,4,5])]});
-  assert.match(h.run('tutorStep().text(state.game)'),/^You drew a King, worth 0 points/);
+  assert.match(h.run('tutorStep().text(state.game)'),/^You drew a King, worth 0 points\. Drag it onto one of your cards.*Or double-tap a face-down card first to see it, then keep whichever of the two you like\./);
+  // a face-down card flipped while holding the draw: keep one or the other (the same step, not a stray from it)
+  set({phase:'drawn_revealed',turns:2,held:{label:'K',suit:'C'},players:[hand([0,2,3,4]),hand([1,4,5])],legal:{flip:[],swap:[4],trade:[[],[]]}});
+  assert.match(h.run('tutorStep().text(state.game)'),/^You flipped a 7, worth 7 points\. Keep it by dragging the King onto the discard pile, or drag the King onto the 7 to swap it in instead\./);
+  assert.deepEqual(h.run('JSON.stringify(tutorStep().phases)'),'["drawn","drawn_revealed"]');
   set({phase:'choose',turns:4,decision_player:0,players:[hand([0,2,3,4]),hand([1,4,5])]});
   assert.match(h.run('tutorStep().text(state.game)'),/^One more way to play a turn/);
   // flipped, the choices (and that cards can be dragged) are named, and the action buttons singled out
