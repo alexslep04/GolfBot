@@ -1768,19 +1768,28 @@ function setStartOpen(open, quietly = false) {
 /* ---------- Watch ---------- */
 function watchPaneHtml() {
   const games = homeData.games;
-  if (!games) return `<div class="tab-body">${tabTitle("PvP Games", "Watch golfers battle it out live!", "watch-pvp")}<div class="loading">Finding games…</div></div>`;
+  const pvpTitle = tabTitle("PvP Games", "Watch golfers battle it out live!", "watch-pvp");
+  if (!games) return `<div class="tab-body">${pvpTitle}<div class="loading">Finding games…</div></div>`;
   // (a tournament's matches are followed from its card, not listed with the other games)
   const others = games.filter((game) => !game.mine && !game.tournament);
-  const pvp = others.filter((game) => !game.solo);
+  const ranked = others.filter((game) => !game.solo && game.rated);
+  const casual = others.filter((game) => !game.solo && !game.rated);
   const solo = others.filter((game) => game.solo);
   const cups = (homeData.cups || []).filter((cup) => cup.status === "live").map((cup, i) => cupCardHtml(cup, i)).join("");
   const cards = (list) => list.map((game, i) => watchCardHtml(game, i)).join("");
   const empty = (text) => `<p class="watch-empty">${text}</p>`;
-  const pvpTitle = tabTitle("PvP Games", "Watch golfers battle it out live!", "watch-pvp");
+  // Games between people come in two lists: Ranked ones, and the rest (Quick Play, and
+  // tables of their own). With nobody playing anybody, the two are one, with one note.
+  const pvp = ranked.length || casual.length
+    ? `${tabTitle("Ranked PvP", "Watch golfers battle it out for MMR!", "watch-ranked")}
+    <div class="watch-cards">${cards(ranked) || empty("No Ranked games right now.")}</div>
+    ${tabTitle("Casual PvP", "Quick Play and friendly tables, nothing at stake!", "watch-casual")}
+    <div class="watch-cards">${cards(casual) || empty("No casual games between players right now.")}</div>`
+    : `${pvpTitle}
+    <div class="watch-cards">${empty("No games between players right now.")}</div>`;
   return `<div class="tab-body watch-body">
     ${cups ? `${tabTitle("Tournaments", "Golf tournaments being played right now!", "watch-cups")}<div class="watch-cards cup-cards">${cups}</div>` : ""}
-    ${pvpTitle}
-    <div class="watch-cards">${cards(pvp) || empty("No games between players right now.")}</div>
+    ${pvp}
     ${tabTitle("Solo Games", "Play until they leave against Golfbot!", "watch-solo")}
     <div class="watch-cards">${cards(solo) || empty("Nobody is playing Golfbot right now.")}</div>
   </div>`;
@@ -1838,9 +1847,7 @@ function watchCardHtml(game, i) {
   const tall = game.best_of == null && game.names.length === 2 && game.names.some((_, p) => digits(total(p)) >= 4 || digits(game.wins?.[p] ?? 0) + digits(total(p)) >= 6);
   const [kind, rulesName] = rulesIcon(game);
   const watching = finished ? (champion == null ? "A draw!" : `${e(game.names[champion])} won!`) : game.watchers ? `${game.watchers} spectating now` : "Tap to spectate!";
-  // a game between people says what kind it is: Ranked, Quick Play, or a casual table of their own
-  const modeTag = game.solo ? "" : `<span class="wc-mode${game.rated ? " ranked" : ""}">${game.rated ? "Ranked" : game.quick ? "Quick Play" : "Casual"}</span>`;
-  return `<button type="button" class="watch-card boxed c-s4${finished ? " finished" : ""}" data-watch="${e(game.id)}" style="--i:${i}" aria-label="Watch ${e(game.names.join(" vs "))}"><span class="box-label">${label}</span><span class="box-label right">${finished ? "Final" : e(watchWhen(game.active_at || game.started_at))}</span><div class="wc-players n${Math.min(game.names.length, 5)}${tall ? " tall" : ""}">${players}</div><div class="wc-foot">${tilted(finished ? "trophy.fill" : "binoculars.fill", 24, { key: `wcb:${i}` })}<span>${watching}</span>${modeTag}<span class="wc-kind" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 24, { key: `wck:${i}` })}</span></div></button>`;
+  return `<button type="button" class="watch-card boxed c-s4${finished ? " finished" : ""}" data-watch="${e(game.id)}" style="--i:${i}" aria-label="Watch ${e(game.names.join(" vs "))}"><span class="box-label">${label}</span><span class="box-label right">${finished ? "Final" : e(watchWhen(game.active_at || game.started_at))}</span><div class="wc-players n${Math.min(game.names.length, 5)}${tall ? " tall" : ""}">${players}</div><div class="wc-foot">${tilted(finished ? "trophy.fill" : "binoculars.fill", 24, { key: `wcb:${i}` })}<span>${watching}</span><span class="wc-kind" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 24, { key: `wck:${i}` })}</span></div></button>`;
 }
 
 /* ---------- Watch, patched in place ----------

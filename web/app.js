@@ -1059,6 +1059,9 @@ function queuePillHtml(queue, compact = false) {
   const offer = queue.status === "offer";
   const quick = queue.mode === "quick";
   const name = queueModeName(queue);
+  // (each queue's pill in the color of its button in Start a Game: Ranked's yellow, Quick Play's orange)
+  const color = quick ? "c-s4" : "c-p3";
+  const tint = quick ? " quick" : "";
   const leave = `<button type="button" class="act side-act queue-leave" data-queue-leave aria-label="Leave the ${name} queue"><span class="act-ico">${icon("rectangle.portrait.and.arrow.right", 24, { sw: 3.4 })}</span><span class="side-label">Leave</span></button>`;
   if (offer && !compact) {
     // (a Quick Play match: casual games for as long as you both like, rather than a series)
@@ -1069,12 +1072,12 @@ function queuePillHtml(queue, compact = false) {
     // a sparkle either side of the words, the second one mirrored (Quick Play's are bolts)
     const sparkle = (mirror) => icon(quick ? "bolt.fill" : "sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
     const accept = queue.accepted
-      ? `<button type="button" class="btn c-p3 queue-accept" disabled>${sparkle(false)}<span>Waiting for ${e(queue.opponent)}…</span>${sparkle(true)}</button>`
-      : `<button type="button" class="btn c-p3 queue-accept" data-queue-reply="accept">${sparkle(false)}<span>${padTag("y")}Accept</span>${sparkle(true)}</button>`;
-    return `<div class="queue-pill offer open" role="dialog" aria-label="${quick ? "Quick Play" : "Classic"} match found"><div class="queue-offer-row"><span class="queue-text"><b>Match found!</b><small>vs <span class="queue-who">${e(queue.opponent)}</span><br>${style}</small></span>${decline}</div>${accept}</div>`;
+      ? `<button type="button" class="btn ${color} queue-accept" disabled>${sparkle(false)}<span>Waiting for ${e(queue.opponent)}…</span>${sparkle(true)}</button>`
+      : `<button type="button" class="btn ${color} queue-accept" data-queue-reply="accept">${sparkle(false)}<span>${padTag("y")}Accept</span>${sparkle(true)}</button>`;
+    return `<div class="queue-pill offer open${tint}" role="dialog" aria-label="${quick ? "Quick Play" : "Classic"} match found"><div class="queue-offer-row"><span class="queue-text"><b>Match found!</b><small>vs <span class="queue-who">${e(queue.opponent)}</span><br>${style}</small></span>${decline}</div>${accept}</div>`;
   }
   const status = offer ? "Match found!" : "In queue";
-  return `<div class="queue-pill${offer ? " offer" : ""}"><span class="queue-info" role="status" aria-label="${name}: ${status}"><span class="queue-text"><b>${name}</b><small>${status}</small></span></span>${leave}</div>`;
+  return `<div class="queue-pill${offer ? " offer" : ""}${tint}"><span class="queue-info" role="status" aria-label="${name}: ${status}"><span class="queue-text"><b>${name}</b><small>${status}</small></span></span>${leave}</div>`;
 }
 /** Join a queue: Ranked (the default) or Quick Play. In the other one already, this one takes its place. */
 async function joinQueue(mode = "ranked") {
@@ -1099,6 +1102,36 @@ async function autoJoinQueue() {
   if (["waiting", "offer", "matched"].includes(presenceState.queue?.status)) return;
   try {
     await joinQueue();
+  } catch {}
+}
+/** Answer the match offered from the queue: accept it (entering the table once you both have), or decline. */
+async function answerQueueOffer(accept, offer = presenceState.queue.id) {
+  presenceState.queue = await api(`/api/queue/offers/${offer}/respond`, "POST", {
+    accept,
+    username: name(),
+    avatar: session.avatar,
+  });
+  if (presenceState.queue.status === "matched") await enterQueueMatch();
+}
+/**
+ * With "Auto-accept matches" on (as it is until turned off), a match found in either
+ * queue is accepted for a player in the menus with Golf in front of them. Someone at a
+ * table (playing Golfbot, on a puzzle, watching a game) is asked as ever: accepting
+ * would take them from it. Each offer is answered for once, so one that could not be
+ * accepted is left for its Accept button.
+ */
+let autoAccepted = null; // the offer last accepted this way
+const inMenus = () => page !== "room";
+async function autoAcceptOffer() {
+  const queue = presenceState.queue;
+  if (!prefs.autoAccept || queue?.status !== "offer" || queue.accepted || queue.id === autoAccepted) return;
+  if (!inMenus() || document.visibilityState !== "visible") return;
+  autoAccepted = queue.id;
+  try {
+    await answerQueueOffer(true, queue.id);
+    socialSignature = "";
+    renderQueueBanner();
+    renderSocial();
   } catch {}
 }
 async function enterQueueMatch() {
@@ -1233,6 +1266,7 @@ async function pollPresence() {
       presenceState.queue.room_id !== session.room_id
     )
       await enterQueueMatch();
+    await autoAcceptOffer();
     if (
       presenceState.queue?.status === "offer" &&
       state &&
@@ -1360,6 +1394,8 @@ function prefsHtml() {
     `<button type="button" class="btn c-fw pref" data-theme-settings>${tilted("paintpalette.fill", 26)}<span class="grow">Theme</span><b class="pref-value on">${e(theme[1])}</b></button>`,
     row("contrastCards", "suit.diamond.fill", "High contrast cards", onOff(prefs.contrastCards), !!prefs.contrastCards),
     row("autoQueue", "sparkles", "Join Ranked on open", onOff(prefs.autoQueue), prefs.autoQueue),
+    // (a match found in a queue is accepted for you while you are in the menus)
+    row("autoAccept", "checkmark.seal.fill", "Auto-accept matches", onOff(prefs.autoAccept), prefs.autoAccept),
     row("confirm", "checkmark.circle.fill", "Confirm moves", onOff(prefs.confirm), prefs.confirm),
     // stored as hideTips (so existing choices carry over), shown the positive way round
     row("hideTips", "text.bubble.fill", "Show tooltips", onOff(!prefs.hideTips), !prefs.hideTips),
@@ -4270,18 +4306,7 @@ document.addEventListener("click", async (event) => {
       try {
         if ("queueLeave" in data)
           presenceState.queue = await api("/api/queue/leave", "POST");
-        else {
-          presenceState.queue = await api(
-            `/api/queue/offers/${presenceState.queue.id}/respond`,
-            "POST",
-            {
-              accept: data.queueReply === "accept",
-              username: name(),
-              avatar: session.avatar,
-            },
-          );
-          if (presenceState.queue.status === "matched") await enterQueueMatch();
-        }
+        else await answerQueueOffer(data.queueReply === "accept");
         socialSignature = "";
         renderQueueBanner();
         renderSocial();

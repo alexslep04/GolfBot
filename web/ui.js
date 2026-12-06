@@ -344,6 +344,7 @@ const prefs = {
   haptics: true,
   hideTips: false,
   autoQueue: false, // join the Ranked queue as soon as the site opens (off unless chosen)
+  autoAccept: true, // a match found in a queue is accepted for you while you are in the menus
   alerts: false, // notifications at all (the Notifications page's main switch)
   turnAlerts: true, // with it: a notification (and a buzz) when it's your turn while Golf is in the background
   queueAlerts: true, // with it: a notification when someone joins the Ranked queue

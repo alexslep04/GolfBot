@@ -941,7 +941,7 @@ test('Host a Table offers Solo, which starts a custom match against Golfbot',asy
   assert.equal(body.practice,false);assert.equal(body.game_type,'1v1');assert.equal(body.best_of,3);assert.equal(body.series_mode,'points');
 });
 
-test('Watch shows tournaments being played as cards of their own, then PvP and Solo games (a tournament\'s matches only in its card)',async()=>{
+test('Watch shows tournaments being played as cards of their own, then Ranked PvP, Casual PvP and Solo games (a tournament\'s matches only in its card)',async()=>{
   const h=harness();
   h.context.fetch=async(url)=>({ok:true,json:async()=>url.includes('/api/tournaments')
     ?[{id:'t1',name:'Friday Cup',status:'live',format_name:'Single elimination',ranked:true,entrants:4,live:2,host:'Ann',champion:null,mine:false,started_at:Date.now()/1000-7200,active_at:Date.now()/1000-240},
@@ -950,14 +950,27 @@ test('Watch shows tournaments being played as cards of their own, then PvP and S
       {id:'g2',names:['Cy','Di'],scores:[1,2],points:[0,0],wins:[0,0],avatars:[],mmr:[1100,null],solo:false,round:1,best_of:5,series_mode:'points',watchers:3,rated:true,tournament:{id:'t1',name:'Friday Cup',label:'Semifinal'}},
       {id:'g3',names:['Eve <i>','Flo'],scores:[4,4],points:[0,0],wins:[1,0],avatars:[],solo:false,round:2,best_of:3,series_mode:'wins',watchers:1,started_at:Date.now()/1000-2*86400,active_at:Date.now()/1000-180},
       {id:'g4',names:['Me','Golfbot'],scores:[0,0],solo:true,round:1,best_of:null,mine:true},
-      {id:'g5',names:['Gus','Hal'],scores:[2,2],points:[0,0],wins:[0,0],avatars:[],solo:false,round:1,best_of:null,watchers:0,started_at:Date.now()/1000-3600,active_at:Date.now()/1000-80},
+      {id:'g5',names:['Gus','Hal'],scores:[2,2],points:[0,0],wins:[0,0],avatars:[],solo:false,rated:true,round:1,best_of:5,series_mode:'points',watchers:0,started_at:Date.now()/1000-3600,active_at:Date.now()/1000-80},
       {id:'g6',names:['Ian','Jo'],scores:[2,2],points:[0,0],wins:[0,0],avatars:[],solo:false,round:1,best_of:null,watchers:0,started_at:Date.now()/1000-3600,active_at:Date.now()/1000-100}]});
   await h.run('loadTab("watch")');
   const html=h.run('watchPaneHtml()');
   assert.match(html,/data-watch="g1"/);assert.doesNotMatch(html,/data-watch="g2"/);assert.match(html,/data-watch="g3"/);assert.doesNotMatch(html,/data-watch="g4"/);
   assert.match(html,/Eve &lt;i&gt;/);
-  // PvP first, then Solo
-  assert.ok(html.indexOf('PvP Games')<html.indexOf('data-watch="g3"')&&html.indexOf('Solo Games')<html.indexOf('data-watch="g1"'));
+  // games between people in two lists, Ranked ones first, then the casual ones (Quick Play among them); then Solo
+  const at=(text)=>html.indexOf(text);
+  for(const text of ['aria-label="Ranked PvP"','data-watch="g5"','aria-label="Casual PvP"','data-watch="g3"','data-watch="g6"','aria-label="Solo Games"','data-watch="g1"'])assert.ok(at(text)>0,text);
+  assert.ok(at('aria-label="Ranked PvP"')<at('data-watch="g5"')&&at('data-watch="g5"')<at('aria-label="Casual PvP"')&&at('aria-label="Casual PvP"')<at('data-watch="g3"')&&at('data-watch="g6"')<at('aria-label="Solo Games"')&&at('aria-label="Solo Games"')<at('data-watch="g1"'));
+  assert.doesNotMatch(html,/aria-label="PvP Games"/);
+  // a list with nothing in it says so
+  h.run('globalThis.all=homeData.games;homeData.games=all.filter((game)=>!game.rated)');
+  assert.match(h.run('watchPaneHtml()'),/aria-label="Ranked PvP"[^]*?No Ranked games right now\.[^]*?aria-label="Casual PvP"/);
+  h.run('homeData.games=all.filter((game)=>game.solo||game.rated);globalThis.onlyRanked=watchPaneHtml();homeData.games=all');
+  assert.match(h.run('onlyRanked'),/aria-label="Casual PvP"[^]*?No casual games between players right now\./);
+  // nobody playing anybody: one list for both, with one note
+  h.run('homeData.games=homeData.games.filter((game)=>game.solo)');
+  const none=h.run('watchPaneHtml()');
+  assert.match(none,/aria-label="PvP Games"[^]*?Watch golfers battle it out live![^]*?No games between players right now\.[^]*?aria-label="Solo Games"/);
+  assert.doesNotMatch(none,/Ranked PvP|Casual PvP|No Ranked games|No casual games/);
   // each card says which game of the series it is, how long ago anything last happened in it
   // (when it began, if that is all that is known), and who is watching
   assert.match(html,/Game 2 of 3 · Best of/);assert.match(html,/Game 4<\/span>/);
@@ -1678,6 +1691,38 @@ test('Quick Play sits under Play Ranked in Start a Game, with a queue, count and
   const offer=h.run('queuePillHtml({status:"offer",mode:"quick",opponent:"Bo",accepted:false,lobby:{best_of:null,series_mode:"points",house_rules:true}})');
   assert.match(offer,/aria-label="Quick Play match found"/);assert.match(offer,/vs <span class="queue-who">Bo<\/span><br>Casual games · nothing at stake · House rules/);
   assert.match(h.run('queuePillHtml({status:"waiting",mode:"ranked"})'),/<b>Ranked<\/b>[^]*aria-label="Leave the Ranked queue"/);
+  // and is in the orange of the Quick Play button (c-s4), where Ranked's keeps its yellow
+  assert.match(h.run('queuePillHtml(presenceState.queue)'),/^<div class="queue-pill quick">/);
+  assert.match(offer,/^<div class="queue-pill offer open quick"/);assert.match(offer,/class="btn c-s4 queue-accept" data-queue-reply="accept"/);assert.doesNotMatch(offer,/c-p3/);
+  assert.match(h.run('queuePillHtml({status:"offer",mode:"quick",opponent:"Bo",accepted:true})'),/class="btn c-s4 queue-accept" disabled/);
+  const ranked=h.run('queuePillHtml({status:"offer",mode:"ranked",opponent:"Bo",accepted:false})');
+  assert.match(ranked,/^<div class="queue-pill offer open" /);assert.match(ranked,/class="btn c-p3 queue-accept"/);
+  assert.match(h.run('queuePillHtml({status:"waiting",mode:"ranked"})'),/^<div class="queue-pill">/);
+});
+
+test('a match found is accepted for a player in the menus; not at a table, in the background, or with the setting off',async()=>{
+  const h=harness();
+  h.context.fetch=async(url,options)=>{h.requests.push({url,options});return {ok:true,json:async()=>url.includes('/respond')?{status:'offer',id:'o1',mode:'quick',opponent:'Bo',accepted:true}:{id:'q1',quick:true,names:['Alice','Bo'],status:'playing'}};};
+  h.run('renderQueueBanner=()=>{};renderSocial=()=>{};renderHomeLive=()=>{};enterRoom=(next)=>{globalThis.entered=next;};toast=()=>{}');
+  const offer='presenceState.queue={status:"offer",id:"o1",mode:"quick",opponent:"Bo",accepted:false}';
+  assert.equal(h.run('prefs.autoAccept'),true); // on until turned off
+  assert.match(h.run('prefsHtml()'),/aria-checked="true" data-pref="autoAccept"[^]*?Auto-accept matches[^]*?>On</);
+  // at a table (Golfbot, a puzzle): asked as ever
+  h.run(`page="room";${offer}`);await h.run('autoAcceptOffer()');assert.equal(h.requests.length,0);
+  // in the menus but with Golf in the background: not yet
+  h.run('page="home";document.visibilityState="hidden"');await h.run('autoAcceptOffer()');assert.equal(h.requests.length,0);
+  // turned off: never
+  h.run('document.visibilityState="visible";prefs.autoAccept=false');await h.run('autoAcceptOffer()');assert.equal(h.requests.length,0);
+  assert.match(h.run('prefsHtml()'),/aria-checked="false" data-pref="autoAccept"[^]*?Auto-accept matches[^]*?>Off</);
+  // on, in the menus, in front: accepted, once
+  h.run('prefs.autoAccept=true');await h.run('autoAcceptOffer()');
+  assert.equal(h.requests.length,1);assert.equal(h.requests[0].url,'/golf/api/queue/offers/o1/respond');assert.equal(JSON.parse(h.requests[0].options.body).accept,true);
+  assert.equal(h.run('presenceState.queue.accepted'),true);
+  await h.run('autoAcceptOffer()');h.run(offer);await h.run('autoAcceptOffer()');assert.equal(h.requests.length,1);
+  // the other player accepted already: straight to the table
+  h.context.fetch=async(url,options)=>{h.requests.push({url,options});return {ok:true,json:async()=>url.includes('/respond')?{status:'matched',room_id:'q1'}:{id:'q1',quick:true,names:['Alice','Bo'],status:'playing'}};};
+  h.run('presenceState.queue={status:"offer",id:"o2",mode:"ranked",opponent:"Cy",accepted:false}');await h.run('autoAcceptOffer()');
+  assert.equal(h.requests[1].url,'/golf/api/queue/offers/o2/respond');assert.equal(h.requests[2].url,'/golf/api/queue/enter');assert.equal(h.run('entered.id'),'q1');
 });
 
 test('joining Quick Play posts its queue, and the match found is told as casual games',async()=>{
@@ -1715,13 +1760,12 @@ test('between Quick Play games the next is asked for and accepted as a Ranked re
   assert.match(ranked,/<h2>Table closed<\/h2>/);assert.doesNotMatch(ranked,/data-quick-requeue/);
 });
 
-test('Watch cards say what kind of game it is: Ranked, Quick Play or casual; Match history does not',()=>{
+test('Watch cards carry no chip for the kind of game (their list says it); Match history does not label Quick Play',()=>{
   const h=harness();
   const card=(more)=>h.run(`watchCardHtml(${JSON.stringify({id:'w',names:['Ann','Bo'],scores:[0,0],points:[5,9],wins:[1,0],avatars:[],round:2,best_of:null,watchers:0,...more})},0)`);
-  assert.match(card({quick:true}),/<span class="wc-mode">Quick Play<\/span><span class="wc-kind"/);
-  assert.match(card({rated:true,best_of:5,series_mode:'points'}),/<span class="wc-mode ranked">Ranked<\/span>/);
-  assert.match(card({}),/<span class="wc-mode">Casual<\/span>/);
-  assert.doesNotMatch(card({solo:true,names:['Ann','Golfbot']}),/wc-mode/);
+  for(const more of [{quick:true},{rated:true,best_of:5,series_mode:'points'},{},{solo:true,names:['Ann','Golfbot']}])
+    assert.doesNotMatch(card(more),/wc-mode|>Ranked<|>Quick Play<|>Casual</);
+  assert.match(card({quick:true}),/<span>Tap to spectate!<\/span><span class="wc-kind"/);
   h.run(`homeData.matches=[{id:'m',names:['Ann','Bo'],avatars:['dog','cat'],viewer:0,winner:null,points:[20,19],wins:[1,1],quick:true,rounds:[{round:1,scores:[9,10],winner:0,ended_at:1},{round:2,scores:[11,9],winner:1,ended_at:2}],updated_at:2,house_rules:true}]`);
   assert.doesNotMatch(h.run('matchesHtml()'),/Quick Play|mh-tag/);
   const meta=(more)=>h.run(`matchMetaHtml(${JSON.stringify({names:['Ann','Bo'],rounds:[],updated_at:1,status:'abandoned',best_of:null,...more})})`);

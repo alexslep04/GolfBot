@@ -1500,10 +1500,10 @@ function renderChrome() {
   patch(
     "extra",
     extra,
-    `${queue?.status}`,
+    `${queue?.status}:${queue?.mode}`,
     () =>
       queue && ["waiting", "offer"].includes(queue.status)
-        ? `<button type="button" class="icon-btn queue" ${queue.status === "offer" ? "data-queue-view" : "data-queue-peek"} aria-label="Show the Ranked queue">${icon("sparkles", 22)}</button>`
+        ? `<button type="button" class="icon-btn queue${queue.mode === "quick" ? " quick" : ""}" ${queue.status === "offer" ? "data-queue-view" : "data-queue-peek"} aria-label="Show the ${queueModeName(queue)} queue">${icon(queue.mode === "quick" ? "bolt.fill" : "sparkles", 22)}</button>`
         : "",
   );
   const bar = board.el.querySelector("[data-actionbar]");

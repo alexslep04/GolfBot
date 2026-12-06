@@ -210,10 +210,12 @@
 :root {
   --p3-edge: var(--paper);
   --p1-edge: var(--paper);
+  --s4-edge: var(--paper);
 }
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) {
   --p3-edge: color-mix(in srgb, var(--p3) 62%, #000);
   --p1-edge: color-mix(in srgb, var(--p1) 62%, #000);
+  --s4-edge: color-mix(in srgb, var(--s4) 62%, #000);
 }
 /* a rule's state in the rules panel ("active", "one move away"): the panel's
    text color as the fill, its accent color as the words */
@@ -3218,6 +3220,10 @@ button.tag-rules:active > .tag-in {
   height: 3.2rem;
   animation: pop 0.4s var(--spring);
 }
+.board-extra .icon-btn.queue.quick {
+  --fill: var(--s4);
+  --stroke: var(--s4-edge);
+}
 .actionbar {
   display: none;
 }
@@ -5452,6 +5458,32 @@ button:disabled > .haptic-switch {
   scale: -1 1;
   --shx: -0.3rem;
 }
+/* Quick Play's pill, waiting and with a match found: in the orange of its button in
+   Start a Game, where Ranked's is yellow */
+.queue-pill.quick {
+  border-color: var(--s4);
+  background: var(--s4b);
+  color: var(--s4t);
+  --c: var(--s4);
+  --c2: var(--s4b);
+  --ct: var(--s4t);
+}
+.queue-pill.quick .queue-info {
+  --fill: var(--s4);
+}
+.queue-pill.quick .side-act.queue-leave {
+  color: var(--s4t);
+  --fill: var(--s4);
+  --stroke: var(--s4-edge);
+}
+.queue-pill.quick.open {
+  border-color: color-mix(in srgb, var(--s4) 45%, var(--s4b));
+}
+.queue-pill.quick.open .queue-accept {
+  border-color: var(--s4);
+  --fill: var(--s4b);
+  --stroke: var(--s4);
+}
 /* A table invitation: the Ranked "Match found!" pill, opened out, in blue. It
    drops in at the top of the screen, over any page. */
 .invite-banner {
@@ -7313,21 +7345,6 @@ button:disabled > .haptic-switch {
 }
 .wc-kind {
   margin-left: auto;
-}
-/* a game between people says what kind it is: Ranked (in Ranked's yellow), Quick Play or Casual */
-.wc-mode {
-  flex: none;
-  padding: 0.1rem 0.8rem;
-  border-radius: 1.2rem;
-  background: var(--c);
-  color: var(--ct);
-  font: 700 1.2rem/1.5 var(--text);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.wc-mode.ranked {
-  background: var(--p3);
-  color: var(--p3t);
 }
 .watch-empty {
   margin: 0;
