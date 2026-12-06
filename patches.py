@@ -1,8 +1,28 @@
 """Release labels stored with results; older unlabelled games stay unlabelled."""
-PATCH_VERSION = "1.5.2"
+PATCH_VERSION = "1.5.3"
 
 PATCH_NOTES = [{
     "version": PATCH_VERSION,
+    "rules": {"revisions": [], "additions": []},
+    "sections": [
+        {"title": "Tutorial", "notes": [
+            "New to Golf, or know someone who is? The Tutorial sits right under Solve Daily on the home screen. It walks you through a short game against Golfbot: what the cards are worth, the opening flips, pairing a column with the discard, going fish, and flipping a card on your turn.",
+            "It deals the same game every time, so run it again whenever you want a refresher. Nothing from it is saved or counted.",
+        ]},
+        {"title": "Quick Play", "notes": [
+            "A new queue in Start a Game: casual games against another player with nothing at stake. House rules, a random first player and score previews on.",
+            "After a game, ask for a rematch and keep going as long as you both like; each game's score and the running total show between games. Leave whenever you want, with no forfeit and no penalty, and the other player is offered the next opponent.",
+            "Quick Play games go in your Match history and count toward your stats and flags, but never touch your MMR, records or leaderboards.",
+            "Watch cards now say whether a game is Ranked, Quick Play or Casual.",
+        ]},
+        {"title": "More flags", "notes": [
+            "Rain check: agree with your opponent to call off a Ranked series. Both of you earn it, and with it the text emote \"gtg!\".",
+            "Under par: finish a Ranked series with a negative total. It unlocks the GOAT face.",
+        ]},
+    ],
+    "changes": [],
+}, {
+    "version": "1.5.2",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "Ranked splits", "notes": [
