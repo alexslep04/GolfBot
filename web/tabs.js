@@ -1467,7 +1467,7 @@ document.addEventListener(
 /** Today's puzzle: the starting hand, the best margins so far, and the button to play it. */
 /** The Tutorial's button, under Solve Daily: a few scripted turns against Golfbot that teach the basics. */
 const tutorialButtonHtml = () =>
-  `<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>${tilted("hand.tap.fill", 30)}<span>Tutorial<span class="sub">Learn the basics in a few turns</span></span>${tilted("hand.tap.fill", 30, { mirror: true })}</button>`;
+  `<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>${tilted("hand.tap.fill", 30, { mirror: true })}<span>Tutorial<span class="sub">Learn the basics in a few turns</span></span>${tilted("hand.tap.fill", 30)}</button>`;
 function puzzleHtml() {
   const info = homeData.puzzle;
   if (!info) return `<section class="home-section puzzle-section">${tabTitle("Daily Puzzle", "", "puzzle")}<div class="loading">Dealing today's puzzle…</div>${tutorialButtonHtml()}</section>`;

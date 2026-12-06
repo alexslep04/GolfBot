@@ -107,6 +107,9 @@ class TutorialTableTests(unittest.TestCase):
         self.assertEqual(room.status, 'finished')
         self.assertEqual(self.store.history.results(), [])
         self.assertEqual(self.client.get('/api/matches').json() if self.client.get('/api/matches').status_code == 200 else [], [])
+        # (nor once the finished game is left behind, which writes down other solo games)
+        self.assertEqual(self.client.post(f"/api/lobbies/{state['id']}/leave", json={}).status_code, 200)
+        self.assertEqual(self.store.history.results(), [])
 
     def test_starting_again_from_the_tutorials_table_deals_a_fresh_game_there(self):
         state = self.flip(self.start(), 0)

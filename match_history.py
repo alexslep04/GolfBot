@@ -52,7 +52,7 @@ class MatchHistory:
                     self.connection.execute("UPDATE matches SET payload=? WHERE id=?", (json.dumps(match), match_id))
 
     def save(self, room, abandoned=False):
-        if getattr(room, "bot_seats", None):  # debug bot tables are never saved
+        if getattr(room, "bot_seats", None) or getattr(room, "tutorial", False):  # debug bot tables and the Tutorial are never saved
             return
         # (a series voided before a game was finished is still written down, as the void:
         # see flags.voided_series)

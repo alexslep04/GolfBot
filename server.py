@@ -2151,17 +2151,21 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         try:
             while True:
                 # a Beggars guess holds up the player's own flip, so it comes quickly
-                await asyncio.sleep(0.1 if room.game and room.game.phase == "guess" else 0.45)
+                # (the Tutorial's Golfbot takes its time, so its turn can be watched)
+                await asyncio.sleep(0.1 if room.game and room.game.phase == "guess" else 1.1 if room.tutorial else 0.45)
                 async with room.lock:
                     game = room.game
                     if room.id not in store.rooms or room.status != "playing" or (room.practice and not room.clients.get(room.seats[0])) or game.phase == "setup" or game.decision_player != 1:
                         return
                     version = room.version
                     if room.tutorial:
-                        # the Tutorial's Golfbot keeps the hand it was dealt: it draws a card and
-                        # throws it away, every turn (so the lessons, and the result, are the same each time)
-                        game.draw()
-                        game.discard()
+                        # the Tutorial's Golfbot keeps the hand it was dealt: it draws a card and throws
+                        # it away, every turn (so the lessons, and the result, are the same each time),
+                        # one step a tick so that the player sees it take a turn at all
+                        if game.phase == "choose":
+                            game.draw()
+                        else:
+                            game.discard()
                         room.track_scores()
                         room.record_result()
                         room.version += 1
