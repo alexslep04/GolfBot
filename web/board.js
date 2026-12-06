@@ -3406,8 +3406,8 @@ const tutorMyTurn = (g) => g.decision_player === state.viewer && g.phase === "ch
 const confirmNote = () => (prefs.confirm ? " Then tap Confirm." : "");
 const tutorEl = (selector) => board.el?.querySelector(selector) || null;
 const tutorHand = () => tutorEl('[data-hand="me"]');
-const tutorDrawPile = () => tutorEl(".b-mid .pile:first-child .pile-area");
-const tutorDiscardPile = () => tutorEl(".b-mid .pile:last-child .pile-area");
+const tutorDrawPile = () => slotFor(["draw", null]);
+const tutorDiscardPile = () => slotFor(["discard", null]);
 /** The action buttons on show: those beside the piles, and the bar's on a wide screen (the ones with nothing to do are hidden, and left out). */
 const tutorActionButtons = () => [...(board.el?.querySelectorAll("[data-side-actions] .act:not([hidden]), [data-actionbar] .act:not([disabled])") || [])];
 const TUTOR_STEPS = [
@@ -3493,17 +3493,20 @@ function renderTutor() {
   board.el.classList.toggle("tutoring", !!step);
   if (!step) return;
   const g = state.game, kind = tutorKind(step);
-  // a "do" step the player has strayed from (drew instead of swapping, say): the usual prompt
-  // takes over its bubble, with nothing singled out, until the turn is played
-  const strayed = kind === "do" && step.phases && !step.phases.includes(g.phase);
   // a move staged, waiting on Confirm: the coach points at that
   const staged = kind === "do" && !!board.staged;
-  const text = staged ? "That's the move. Tap Confirm to play it, or anything else to take it back." : strayed ? promptFor()[0] || "Your move" : step.text(g);
+  // a "do" step the player has strayed from (flipped a card instead of swapping, say): the coach
+  // steps aside, and the table's own small prompt says what can be done, until the turn is played
+  const strayed = kind === "do" && !staged && step.phases && !step.phases.includes(g.phase);
+  layer.hidden = !!strayed;
+  board.el.classList.toggle("tutoring", !strayed);
+  if (strayed) return;
+  const text = staged ? "That's the move. Tap Confirm to play it, or anything else to take it back." : step.text(g);
   const foot = kind === "do" ? "" : kind === "wait" ? "Golfbot is thinking…" : step.last ? "Tap anywhere to play on" : "Tap anywhere to continue";
   layer.classList.toggle("pass", kind !== "tap"); // (the table takes the taps while there is something to do on it)
   const html = `${step.title ? `<h3>${e(step.title)}</h3>` : ""}${step.values ? tutorValuesHtml() : ""}<p>${e(text || "")}</p>${foot ? `<small>${foot}</small>` : ""}`;
   patch("tutor", layer.querySelector(".tutor-bubble"), `${tutor.step}|${html}`, html);
-  tutor.spots = staged ? [tutorEl("[data-confirm]")] : strayed ? [] : (step.spot?.(g) || []).filter(Boolean);
+  tutor.spots = staged ? [tutorEl("[data-confirm]")] : (step.spot?.(g) || []).filter(Boolean);
   placeTutor();
   clearTimeout(tutor.settle);
   tutor.settle = setTimeout(placeTutor, 600); // (again once the cards have settled where they are going)
@@ -3519,7 +3522,9 @@ function placeTutor() {
     rect.setAttribute("width", W);
     rect.setAttribute("height", H);
   }
-  const rects = tutor.spots.filter((node) => node?.isConnected).map((node) => node.getBoundingClientRect()).filter((r) => r.width && r.height);
+  // (a slot is cut out where its card is drawn: the card turns inside the slot, so a pile's lies on its side)
+  const rectOf = (node) => (node.classList.contains("slot") && node.querySelector(".card")) || node;
+  const rects = tutor.spots.filter((node) => node?.isConnected).map((node) => rectOf(node).getBoundingClientRect()).filter((r) => r.width && r.height);
   svg.querySelector("[data-holes]").innerHTML = rects.map((r) => `<rect x="${r.left - pad}" y="${r.top - pad}" width="${r.width + 2 * pad}" height="${r.height + 2 * pad}" rx="14"/>`).join("");
   const bubble = layer.querySelector(".tutor-bubble");
   const box = rects.length && {
