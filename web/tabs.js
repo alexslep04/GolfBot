@@ -1467,14 +1467,16 @@ document.addEventListener(
 /** Today's puzzle: the starting hand, the best margins so far, and the button to play it. */
 /**
  * The Tutorial's button, under Solve Daily: a few scripted turns against Golfbot that teach
- * the basics. It says how far through you are (see tutorReached), and once the Tutorial is
- * done it is gone.
+ * the basics. Once started it says how far through you are (see tutorReached), and once
+ * the Tutorial is done it is gone.
  */
 const tutorialDone = () => (prefs.tutorial || 0) >= 100;
+/** Under its name: what it is, until it has been started; then how far through you are. */
+const tutorialSub = () => (Math.round(prefs.tutorial || 0) > 0 ? `${Math.round(prefs.tutorial)}% Completed` : "Learn the basics in a few turns");
 const tutorialButtonHtml = () =>
   tutorialDone()
     ? ""
-    : `<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>${tilted("hand.tap.fill", 30, { mirror: true })}<span>Tutorial<span class="sub">${Math.max(0, Math.round(prefs.tutorial || 0))}% Completed</span></span>${tilted("hand.tap.fill", 30)}</button>`;
+    : `<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>${tilted("hand.tap.fill", 30, { mirror: true })}<span>Tutorial<span class="sub">${tutorialSub()}</span></span>${tilted("hand.tap.fill", 30)}</button>`;
 function puzzleHtml() {
   const info = homeData.puzzle;
   if (!info) return `<section class="home-section puzzle-section">${tabTitle("Daily Puzzle", "", "puzzle")}<div class="loading">Dealing today's puzzle…</div>${tutorialButtonHtml()}</section>`;

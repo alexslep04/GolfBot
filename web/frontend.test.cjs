@@ -1784,8 +1784,9 @@ test('Rain check unlocks the "gtg!" saying, held back until it is earned',()=>{
 
 test('The Tutorial sits under Solve Daily, and starts a game of its own against Golfbot',async()=>{
   const h=harness();
-  // (it says how far through you are: nothing yet)
-  assert.match(h.run('tutorialButtonHtml()'),/^<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>.*Tutorial<span class="sub">0% Completed<\/span>/);
+  // (not started yet: it says what it is)
+  assert.match(h.run('tutorialButtonHtml()'),/^<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>.*Tutorial<span class="sub">Learn the basics in a few turns<\/span>/);
+  assert.doesNotMatch(h.run('tutorialButtonHtml()'),/% Completed/);
   h.run('homeData.puzzle=null');assert.match(h.run('puzzleHtml()'),/data-tutorial-start/);
   h.run('homeData.puzzle={number:3,day:"2026-12-05",hand:[{card:null},{card:null},{card:null},{card:null},{card:null},{card:null}],board:[],best:null,moves:5,theme:""}');
   assert.match(h.run('puzzleHtml()'),/data-puzzle-start>[\s\S]*<\/button><button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>/);
