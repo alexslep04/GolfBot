@@ -1784,7 +1784,8 @@ test('Rain check unlocks the "gtg!" saying, held back until it is earned',()=>{
 
 test('The Tutorial sits under Solve Daily, and starts a game of its own against Golfbot',async()=>{
   const h=harness();
-  assert.match(h.run('tutorialButtonHtml()'),/^<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>.*Tutorial<span class="sub">Learn the basics in a few turns<\/span>/);
+  // (it says how far through you are: nothing yet)
+  assert.match(h.run('tutorialButtonHtml()'),/^<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>.*Tutorial<span class="sub">0% Completed<\/span>/);
   h.run('homeData.puzzle=null');assert.match(h.run('puzzleHtml()'),/data-tutorial-start/);
   h.run('homeData.puzzle={number:3,day:"2026-12-05",hand:[{card:null},{card:null},{card:null},{card:null},{card:null},{card:null}],board:[],best:null,moves:5,theme:""}');
   assert.match(h.run('puzzleHtml()'),/data-puzzle-start>[\s\S]*<\/button><button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>/);
@@ -1792,6 +1793,104 @@ test('The Tutorial sits under Solve Daily, and starts a game of its own against 
   await h.run('startTutorial()');
   const request=h.requests.find((r)=>r.url==='/golf/api/tutorial');
   assert.equal(request.options.method,'POST');assert.equal(JSON.parse(request.options.body).username,'Alice');
+});
+
+test("Your Deck shows on every card you see at the table; another player's own design shows on the cards that are theirs",async()=>{
+  const h=harness();
+  h.run('myFlags.cards=["ripped-5d"];deckChoices={"5D":"ripped-5d"};state={id:"t",viewer:0,skins:[{"5D":"ripped-5d"},{}],names:["Me","Bo"]}');
+  const skin=(owner,card='{label:"5",suit:"D"}')=>h.run(`tableSkin(${card},${owner})?.id||null`);
+  // mine, in my hand, in the other hand (Golfbot's, or a player with no design for it), and on the pile as dealt
+  assert.equal(skin(0),'ripped-5d');assert.equal(skin(1),'ripped-5d');assert.equal(skin('null'),'ripped-5d');
+  assert.equal(skin(1,'{label:"6",suit:"D"}'),null);assert.equal(skin(0,'null'),null);
+  // drawn that way on the board: the face torn, with no rule doing it
+  h.run('state.rules={ripped_five:false}');
+  assert.match(h.run('faceHtml({label:"5",suit:"D",rank:5},undefined,tableSkin({label:"5",suit:"D"},1)||false)'),/class="face front red suit-D ripped"/);
+  // none of my own: theirs on their cards, the ordinary face on mine and on the pile
+  h.run('deckChoices={};state.skins=[{},{"5D":"ripped-5d"}]');
+  assert.equal(skin(1),'ripped-5d');assert.equal(skin(0),null);assert.equal(skin('null'),null);
+  assert.doesNotMatch(h.run('faceHtml({label:"5",suit:"D",rank:5},undefined,tableSkin({label:"5",suit:"D"},0)||false)'),/ripped/);
+  // a design not yet unlocked is not worn
+  h.run('deckChoices={"5D":"ripped-5d"};myFlags.cards=[];state.skins=[{},{}]');
+  assert.equal(skin(0),null);assert.equal(skin(1),null);
+  // watching a table: my deck too, and each player's own on theirs
+  h.run('myFlags.cards=["ripped-5d"];state.spectator=true;state.skins=[{},{}]');
+  assert.equal(skin(0),'ripped-5d');assert.equal(skin(1),'ripped-5d');
+  // a table that does not know my designs (the server restarted, I signed in since) is told them, once
+  const told=()=>h.requests.filter((r)=>r.url==='/golf/api/deck').length;
+  h.run('state.spectator=false;state.skins=[{},{}];tellTableDeck();tellTableDeck()');
+  assert.equal(told(),1);assert.deepEqual(JSON.parse(h.requests.find((r)=>r.url==='/golf/api/deck').options.body),{choices:{'5D':'ripped-5d'}});
+  // (one that knows them is left alone, as is one I am only watching)
+  h.run('state.id="u";state.skins=[{"5D":"ripped-5d"},{}];tellTableDeck()');assert.equal(told(),1);
+  h.run('state.id="v";state.skins=[{},{}];state.spectator=true;tellTableDeck()');assert.equal(told(),1);
+  h.run('state.spectator=false;tellTableDeck()');assert.equal(told(),2);
+});
+
+test('The Tutorial button says how far through you are, and is gone once the Tutorial is done',()=>{
+  const h=harness();
+  const hand=(up)=>[0,1,2,3,4,5].map((i)=>({visible:up.includes(i),card:up.includes(i)?{label:'7',suit:'H'}:null}));
+  const set=(game,more={})=>h.run(`state=${JSON.stringify({id:'t',tutorial:true,status:'playing',viewer:0,names:['Me','Golfbot'],...more,game:{phase:'setup',turns:0,decision_player:0,discard:null,held:null,players:[hand([]),hand([])],legal:{flip:[],swap:[],trade:[[],[]]},...game}})}`);
+  h.run('homeData.puzzle=null');
+  set({});
+  assert.equal(h.run('tutorStep().title'),'Welcome to Golf!');assert.equal(h.run('prefs.tutorial'),0);
+  // each lesson passed counts, and a tap that comes with the step itself (a double-tap) does not skip the next one
+  h.run('tutor.shownAt=-1e9;onTutorTap()');assert.equal(h.run('tutor.step'),1);
+  assert.equal(h.run('prefs.tutorial'),Math.round(100/h.run('TUTOR_STEPS.length')));
+  h.run('tutor.shownAt=performance.now();onTutorTap()');assert.equal(h.run('tutor.step'),1);
+  h.run('tutor.shownAt=-1e9;onTutorTap()');assert.equal(h.run('tutor.step'),2);
+  const sofar=h.run('prefs.tutorial');assert.ok(sofar>0&&sofar<100);
+  assert.match(h.run('tutorialButtonHtml()'),new RegExp(`Tutorial<span class="sub">${sofar}% Completed</span>`));
+  assert.match(h.run('puzzleHtml()'),/data-tutorial-start/);
+  // started over (a new deal), the coach begins again but what was reached is kept
+  h.run('tutor.step=6');set({});assert.equal(h.run('tutorStep().title'),'Welcome to Golf!');assert.equal(h.run('prefs.tutorial'),sofar);
+  // the last word tapped away: done, and the button is gone from under Solve Daily
+  set({phase:'choose',turns:6,players:[hand([0,1]),hand([0,1])]});
+  h.run('tutor.step=TUTOR_STEPS.length-1;tutor.shownAt=-1e9;onTutorTap()');
+  assert.equal(h.run('tutorStep()'),null);assert.equal(h.run('prefs.tutorial'),100);
+  assert.equal(h.run('tutorialButtonHtml()'),'');assert.doesNotMatch(h.run('puzzleHtml()'),/data-tutorial-start|tutorial-btn/);
+  // settings taken from an account never undo it, and one further along there brings this device up to it
+  h.run('adoptPrefs({tutorial:40})');assert.equal(h.run('prefs.tutorial'),100);
+  h.run('prefs.tutorial=20;adoptPrefs({tutorial:60})');assert.equal(h.run('prefs.tutorial'),60);
+  h.run('adoptPrefs({})');assert.equal(h.run('prefs.tutorial'),60);
+  // a tutorial game played to its end counts as the Tutorial done, wherever the coach was
+  set({phase:'over'},{status:'finished'});assert.equal(h.run('tutorStep()'),null);assert.equal(h.run('prefs.tutorial'),100);
+  // (and a game that is not the tutorial's never touches it)
+  h.run('prefs.tutorial=0');set({phase:'over'},{status:'finished',tutorial:false});h.run('tutorStep()');assert.equal(h.run('prefs.tutorial'),0);
+});
+
+test("The Tutorial's coach keeps clear of what it points at, leaves Golfbot's turn in view, and says only what was played",()=>{
+  const h=harness();
+  const hand=(labels)=>labels.map((label)=>({visible:!!label,card:label?{label,suit:'H'}:null}));
+  const set=(game)=>h.run(`state=${JSON.stringify({id:'t',tutorial:true,status:'playing',viewer:0,names:['Me','Golfbot'],game:{phase:'choose',turns:1,decision_player:1,discard:{label:'2',suit:'S'},held:null,players:[hand(['7',null,'3','7',null,null]),hand([null,'K',null,null,'9',null])],legal:{flip:[],swap:[],trade:[[],[]]},...game}})}`);
+  // the bubble: under a spot in the top half, over one in the bottom half, in the middle with nothing to point at
+  const top=(rects,height=100)=>h.run(`tutorBubbleTop(${JSON.stringify(rects.map(([t,b])=>({left:0,right:100,top:t,bottom:b})))},${height},874)`);
+  assert.equal(top([]),387);
+  assert.equal(top([[518,810]]),384);   // (the hand: 34 clear above it)
+  assert.equal(top([[100,300]]),334);   // (Golfbot's hand: under it)
+  // several spots: clear of them all (Golfbot's hand and the piles lit for its turn: the bubble goes under the piles)
+  assert.equal(top([[64,346],[372,502],[377,507]]),541);
+  // (the turn tag at the bottom with Golfbot's hand lit too: between them, against the tag)
+  assert.equal(top([[722,884],[64,346]],115),573);
+  // no room clear of everything: beside the lot, held on the screen
+  assert.equal(top([[100,800]],400),12);
+  // the pair made: the coach says so; a turn that made none is not called a swap
+  set({});h.run('tutor.key="t";tutor.step=7');
+  assert.match(h.run('tutorStep().text(state.game)'),/^Nice! Your two 7s cancel out to 0\. That ends your turn\. Now it's Golfbot's/);
+  assert.equal(h.run('typeof tutorStep().spot'),'function'); // (its turn is lit, not talked over)
+  set({players:[hand(['7',null,'3',null,'K',null]),hand([null,'K',null,null,'9',null])]});h.run('tutor.step=7');
+  assert.match(h.run('tutorStep().text(state.game)'),/^That ends your turn\. Now it's Golfbot's/);
+  assert.doesNotMatch(h.run('tutorStep().text(state.game)'),/Swapping|Nice/);
+  // a move staged on the pair lesson: "That's the move" only for the pair itself
+  set({decision_player:0,discard:{label:'3',suit:'S'},players:[hand(['7',null,'3',null,null,null]),hand([null,'K',null,null,'9',null])]});h.run('tutor.step=6');
+  assert.equal(h.run('JSON.stringify(tutorPair(state.game))'),'{"up":2,"hidden":5}');
+  h.run('board.staged={action:"swap",extra:{index:5}}');
+  assert.match(h.run('tutorStagedText(tutorStep(),state.game)'),/^That's the move\. Tap Confirm to play it/);
+  h.run('board.staged={action:"swap",extra:{index:1}}');
+  assert.match(h.run('tutorStagedText(tutorStep(),state.game)'),/^Tap Confirm to play it, or anything else to take it back\.$/);
+  h.run('board.staged=null');
+  // after the last lesson's turn Golfbot's is waited out, and only then the last word
+  set({decision_player:1,turns:5});h.run('tutor.step=TUTOR_STEPS.length-2;tutor.turns=null');
+  assert.equal(h.run('tutorStep().kind'),'wait');assert.match(h.run('tutorStep().text()'),/^Golfbot's turn\.$/);
+  set({decision_player:0,turns:6});assert.equal(h.run('tutorStep().title'),"That's the game");
 });
 
 test("The Tutorial's coach steps through the flips, the pair, going fish and a flip, then leaves the game to the player",()=>{

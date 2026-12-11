@@ -345,6 +345,7 @@ const prefs = {
   hideTips: false,
   autoQueue: false, // join the Ranked queue as soon as the site opens (off unless chosen)
   autoAccept: true, // a match found in a queue is accepted for you while you are in the menus
+  tutorial: 0, // how far through the Tutorial you have got, in percent (100: done, and its button is gone)
   alerts: false, // notifications at all (the Notifications page's main switch)
   turnAlerts: true, // with it: a notification (and a buzz) when it's your turn while Golf is in the background
   queueAlerts: true, // with it: a notification when someone joins the Ranked queue
@@ -451,9 +452,12 @@ function accountPrefs() {
 /** Take the settings saved on the account (only ones this version knows). */
 function adoptPrefs(saved) {
   saved = unchosenEmotes({ ...saved });
+  const had = { tutorial: prefs.tutorial };
   for (const [key, value] of Object.entries(saved || {}))
     if ((key in prefs || key === "autoQueueChosen") && !DEVICE_PREFS.includes(key) && typeof value !== "object") prefs[key] = value;
   if (prefs.autoQueue && !prefs.autoQueueChosen) prefs.autoQueue = false;
+  // (the Tutorial is never undone: as far as it was got through on this device or the account, whichever is further)
+  prefs.tutorial = Math.max(Number(had.tutorial) || 0, Number(prefs.tutorial) || 0);
   storePrefs();
 }
 applyPrefs();

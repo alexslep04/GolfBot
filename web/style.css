@@ -9850,7 +9850,10 @@ button.st-status.st-watch:active {
   text-align: center;
   box-shadow: 0.3rem 0.3rem 0 var(--shadow);
   transform: translateX(-50%);
-  transition: top 0.4s var(--spring);
+}
+/* (a new thing said is put in its place at once; the same one nudged as the table settles glides) */
+.tutor-bubble.glide {
+  transition: top 0.25s ease-out;
 }
 .tutor-bubble h3 {
   margin: 0 0 0.5rem;

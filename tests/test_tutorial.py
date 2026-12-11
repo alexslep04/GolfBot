@@ -93,6 +93,19 @@ class TutorialTableTests(unittest.TestCase):
         self.assertEqual(game['discard']['label'], '3')
         self.assertEqual(sum(slot['visible'] for slot in game['players'][1]), 2)
 
+    def test_the_first_discard_is_not_shown_until_the_opening_flips_are_in(self):
+        # (it is chosen to pair one of them, so until then it stays on the go-fish pile:
+        # the table sees it turned over to start play, never one card become another)
+        state = self.start()
+        self.assertIsNone(state['game']['discard'])
+        pile = state['game']['draw_count']
+        state = self.flip(state, 1)
+        self.assertIsNone(state['game']['discard'])
+        self.assertEqual(state['game']['draw_count'], pile)
+        state = self.flip(state, 2)
+        self.assertEqual(state['game']['discard']['label'], '3')
+        self.assertEqual(state['game']['draw_count'], pile - 1)
+
     def test_golfbot_keeps_quiet_at_the_tutorial(self):
         state = self.start()
         room = self.store.rooms[state['id']]

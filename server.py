@@ -1409,6 +1409,7 @@ def snapshot(room, token, watch=False):
         last_move = room.names[0] + last_move[3:]
     elif last_move.startswith("Opponent "):
         last_move = room.names[1] + last_move[8:]
+    undealt = room.tutorial and game.phase == "setup"
     state["game"] = {
         "phase": game.phase, "current": game.current, "decision_player": game.decision_player,
         "first_player": game.first_player, "final_turn": game.is_final_turn, "ending": game.finisher is not None,
@@ -1420,7 +1421,10 @@ def snapshot(room, token, watch=False):
         "up_in": game.up_in,
         "players": [[{"visible": slot.visible,
                       "card": card_view(slot.card) if slot.visible else None} for slot in layout] for layout in game.players],
-        "draw_count": len(game.draw_pile), "discard": card_view(game.discard_pile[-1]),
+        # (the Tutorial's first discard is not chosen until the opening flips are in, see
+        # tutorial_match_discard: until then the pile is empty and the card still on the go-fish
+        # pile, so the table sees it turned over to start play, not one card become another)
+        "draw_count": len(game.draw_pile) + undealt, "discard": None if undealt else card_view(game.discard_pile[-1]),
         "held": card_view(game.held_card) if game.held_card else None,
         # (whose design the top discard wears: who put it there)
         "discard_owner": getattr(game, "discard_owner", None),

@@ -389,16 +389,35 @@ function equipSkin(card, id) {
   } catch {}
   syncDeck();
 }
-/** Players' custom designs on the table. A card is drawn in the design of the player it
- *  belongs to: in someone's hand, theirs (so a card you flip wears yours, one they flip
- *  theirs); the top discard, that of whoever put it there; a drawn card, the drawer's.
- *  (Yours from Your Deck as it stands; everyone else's as the table last said.) */
+/** Players' custom designs on the table. Your Deck is how you see every card: a card wears
+ *  the design you chose for it wherever it lies (your hand, Golfbot's, the piles). Another
+ *  player's own design for a card shows on the cards that are theirs: in their hand; the
+ *  top discard, when they put it there; a card they have drawn. (Yours from Your Deck as it
+ *  stands; everyone else's as the table last said.) */
 function tableSkin(card, owner) {
-  if (!card || owner == null) return null;
+  if (!card) return null;
   const name = card.label + card.suit;
-  if (owner === state?.viewer && !state?.spectator) return equippedSkin(name);
-  const skin = cardSkin(state?.skins?.[owner]?.[name]);
-  return skin && skin.card === name ? skin : null;
+  const mine = equippedSkin(name);
+  if (owner == null || (owner === state?.viewer && !state?.spectator)) return mine;
+  const theirs = cardSkin(state?.skins?.[owner]?.[name]);
+  return theirs && theirs.card === name ? theirs : mine;
+}
+/**
+ * The server keeps each player's designs only while it runs, and under whoever they were
+ * when they sent them: a table that does not know yours (the server restarted, you signed
+ * in since) is told them, once, so the others there see your cards as you chose them.
+ */
+let deckToldAt = "";
+function tellTableDeck() {
+  if (!state || state.spectator || state.viewer == null || !state.skins) return;
+  const wears = {};
+  for (const card of Object.keys(deckChoices)) if (equippedSkin(card)) wears[card] = deckChoices[card];
+  const known = state.skins[state.viewer] || {};
+  const same = Object.keys(wears).length === Object.keys(known).length && Object.keys(wears).every((card) => known[card] === wears[card]);
+  const told = `${state.id}|${JSON.stringify(wears)}`;
+  if (same || told === deckToldAt) return;
+  deckToldAt = told;
+  syncDeck();
 }
 /** Tell the server your designs, for the tables you are at to show. */
 function syncDeck() {
@@ -546,6 +565,7 @@ function mountBoard() {
   board.el.addEventListener("pointerleave", () => setHover(null));
   board.el.addEventListener("wheel", onBoardWheel, { passive: false });
   board.el.querySelector("[data-tutor]").addEventListener("click", onTutorTap);
+  board.el.addEventListener("pointerdown", () => state?.tutorial && !board.el.querySelector("[data-tutor]").hidden && trackTutor(), true);
   const summary = board.el.querySelector("[data-summary]");
   summary.addEventListener("pointermove", evalHover);
   summary.addEventListener("pointerdown", evalHover);
@@ -666,6 +686,7 @@ function renderBoard() {
     pending && (pending.version !== state.version || state.status !== "playing");
   if (stale(board.staged)) cancelStaged(false);
   if (stale(board.carry)) cancelCarry(false);
+  tellTableDeck();
   const view = boardView();
   syncCards(board.view, view);
   board.view = view;
@@ -799,6 +820,9 @@ function syncCards(prev, view) {
       fly(target, "discard:", after["discard:"].card, before[target].key !== "X", 60);
       handled.add(target);
     } else popSlot(board.slots.get("discard:"));
+  } else if (discardChanged && after["discard:"].key && !held.key && !after["held:"].key) {
+    // the first discard, turned over from the go-fish pile to start play (the Tutorial's)
+    fly("draw:", "discard:", after["discard:"].card, false);
   }
   const rest = handKeys.filter((key) => !handled.has(key));
   let reveal = 0;
@@ -2562,10 +2586,10 @@ function paintSelection() {
   confirm.hidden = !staged?.ready;
   if (staged) confirm.setAttribute("aria-label", `Confirm: ${staged.label}`);
   board.el.querySelector("[data-undo]").hidden = !staged?.ready;
-  if (state?.tutorial) renderTutor(); // (the coach points at Confirm while a move waits on it)
   board.el.querySelectorAll("[data-side-actions] [data-action]").forEach((button) => {
     button.hidden = !!staged || button.disabled;
   });
+  if (state?.tutorial) renderTutor(); // (the coach points at Confirm while a move waits on it, and at these buttons)
 }
 
 /* ---------- confirm step, and trigger-drag for controllers ---------- */
@@ -3381,10 +3405,12 @@ window.addEventListener?.("resize", () => renderPuzzleTip());
    The Tutorial is a plain game against Golfbot (see /api/tutorial) with a coach over the
    table. Each step dims everything but the part of the table it is about, says its piece
    in a bubble, and goes on at a tap ("tap" steps), once the player has done what it asked
-   ("do" steps), or once Golfbot has had its turn ("wait" steps). The usual prompt keeps out
-   of the way while the coach talks. Once the last step is tapped away the game goes on as
-   any game against Golfbot (the table's deal is the server's, the same every time). */
-const tutor = { key: "", step: 0, turns: null, spots: [] };
+   ("do" steps), or once Golfbot has had its turn ("wait" steps: its hand and the piles stay
+   lit, so the turn can be watched). The usual prompt keeps out of the way while the coach
+   talks. Once the last step is tapped away the Tutorial is done (see tutorReached) and the
+   game goes on as any game against Golfbot (the table's deal is the server's, the same
+   every time). */
+const tutor = { key: "", step: 0, turns: null, spot: null, scene: "", shownAt: 0, top: null, track: 0 };
 const CARD_POINTS = { A: 1, 2: -2, J: 10, Q: 10, K: 0 };
 const cardPoints = (card) => (card.label in CARD_POINTS ? CARD_POINTS[card.label] : Number(card.label));
 const RANK_WORD = { A: "an Ace", J: "a Jack", Q: "a Queen", K: "a King", 8: "an 8" };
@@ -3416,13 +3442,22 @@ const tutorEl = (selector) => board.el?.querySelector(selector) || null;
 const tutorHand = () => tutorEl('[data-hand="me"]');
 const tutorDrawPile = () => slotFor(["draw", null]);
 const tutorDiscardPile = () => slotFor(["discard", null]);
+/** Where Golfbot's turn is played: its hand and the two piles (lit while it plays, so the turn can be watched). */
+const tutorBotTurn = () => [tutorEl('[data-hand="opp"]'), tutorDrawPile(), tutorDiscardPile()];
+/** A card of a column of yours whose two cards are up and match (they cancel out), or null. */
+function tutorCancelled(g, me = state.viewer) {
+  const hand = g.players[me];
+  for (let i = 0; i < 3; i++)
+    if (hand[i].visible && hand[i + 3].visible && hand[i].card && hand[i].card.label === hand[i + 3].card?.label) return hand[i].card;
+  return null;
+}
 /** The action buttons on show: those beside the piles, and the bar's on a wide screen (the ones with nothing to do are hidden, and left out). */
 const tutorActionButtons = () => [...(board.el?.querySelectorAll("[data-side-actions] .act:not([hidden]), [data-actionbar] .act:not([disabled])") || [])];
 const TUTOR_STEPS = [
   { title: "Welcome to Golf!", text: () => "Golf is a card game where you want the lowest total you can get. Everyone starts with six cards face down, in two rows of three." },
   { title: "What the cards are worth", values: true, text: () => "Number cards are worth their number. Two cards of the same rank in one column cancel each other out to 0." },
   { kind: "do", phases: ["setup"], spot: () => [tutorHand()], text: () => "Every game starts with both players turning two of their cards face up. Double-tap any two of yours to flip them over.", done: (g) => g.phase !== "setup" },
-  { spot: () => [tutorEl('[data-score-for="me"]')], text: () => "Golfbot flipped two cards too. This tag says whose turn it is, and you're up first." },
+  { spot: () => [tutorEl('[data-score-for="me"]'), tutorEl('[data-hand="opp"]')], text: () => "Golfbot flipped two cards too. This tag says whose turn it is, and you're up first." },
   { spot: () => [tutorDrawPile()], text: () => "This is the go-fish pile: the main draw pile. On your turn you can take the top card from here…" },
   { spot: () => [tutorDiscardPile()], text: (g) => `…or the top card of the discard pile, which is ${rankWord(g.discard)} right now.` },
   {
@@ -3437,9 +3472,19 @@ const TUTOR_STEPS = [
         ? `You have ${rankWord(card)} face up, and the discard is ${rankWord(card)} too. Two of a rank in a column cancel out to 0, so take it: drag the discard onto the face-down card ${pair.hidden < 3 ? "above" : "below"} your ${card.label} (or tap the discard, then that card).${confirmNote()}`
         : `The discard is ${rankWord(card)}, worth ${pointsWord(cardPoints(card))}. Take it: drag it onto one of your face-down cards to swap it in (or tap the discard, then the card).${confirmNote()}`;
     },
+    // (the move the lesson is about: the discard onto the pair's face-down card, or onto any card when there is no pair to make)
+    right: (g, staged) => staged.action === "swap" && !g.held && (!tutorPair(g) || staged.extra?.index === tutorPair(g).hidden),
     done: tutorTurnPassed,
   },
-  { kind: "wait", text: () => "Swapping ends your turn. Now it's Golfbot's, and it plays by the same rules you do.", done: tutorMyTurn },
+  {
+    // (said of whatever was played: the pair if it was made, and never "swapping" of a turn that was not one)
+    kind: "wait", spot: tutorBotTurn,
+    text: (g) => {
+      const pair = g && tutorCancelled(g);
+      return `${pair ? `Nice! Your two ${rankName(pair)}s cancel out to 0. ` : ""}That ends your turn. Now it's Golfbot's, and it plays by the same rules you do.`;
+    },
+    done: tutorMyTurn,
+  },
   { kind: "do", phases: ["choose"], spot: () => [tutorDrawPile()], text: () => "Your turn again. This time, go fish: double-tap the pile to draw a card.", done: (g) => g.phase !== "choose" || tutorTurnPassed(g) },
   {
     // (holding the draw, a face-down card may be flipped first: then it is one or the other)
@@ -3452,20 +3497,45 @@ const TUTOR_STEPS = [
     },
     done: tutorTurnPassed,
   },
-  { kind: "wait", text: () => "Golfbot's turn again.", done: tutorMyTurn },
+  { kind: "wait", spot: tutorBotTurn, text: () => "Golfbot's turn again.", done: tutorMyTurn },
   {
     // (flipped, the turn's choices are Swap, Draw and End turn: the buttons for them are singled out)
     kind: "do", phases: ["choose", "revealed"],
-    spot: (g) => (g.phase === "revealed" ? tutorActionButtons() : [tutorHand()]),
+    spot: (g) => (g.phase === "revealed" ? [...tutorActionButtons(), g.legal?.swap?.length === 1 ? slotFor([state.viewer, g.legal.swap[0]]) : null, tutorDrawPile(), tutorDiscardPile()] : [tutorHand()]),
     text: (g) => (g.phase === "revealed" ? "Now choose: Swap the card you flipped with the discard, Draw from the go-fish pile, or End turn. These buttons do each of those, and cards can always be dragged where you want them instead." : "One more way to play a turn: double-tap one of your face-down cards to flip it. Then you can swap it with the discard, go fish, or just end your turn."),
     done: tutorTurnPassed,
   },
+  // (Golfbot's turn is watched, not talked over: the last word waits for yours)
+  { kind: "wait", spot: tutorBotTurn, text: () => "Golfbot's turn.", done: tutorMyTurn },
   { title: "That's the game", last: true, text: () => "Once someone has all six cards face up, everyone else gets one last turn, then every card is turned over. Lowest total wins. Finish this game against Golfbot. Good luck!" },
 ];
 const tutorKind = (step) => step.kind || "tap";
 /** Whether a step's doing is done (a "tap" step never is: it waits for the tap). */
 function tutorStepDone(step, g) {
   return tutorKind(step) !== "tap" && !!step.done(g);
+}
+/** How far through the Tutorial the coach is, in percent (100 once it has said its last). */
+const tutorPercent = (step = tutor.step) => Math.min(100, Math.round((step / TUTOR_STEPS.length) * 100));
+/**
+ * The coach moved on to `step`: its place is kept for this tab (a reload picks the lesson up
+ * where it was), and the furthest anyone has got here is kept with the settings (the home
+ * screen's Tutorial button says how far, and goes once it is all done).
+ */
+function tutorReached(step) {
+  Object.assign(tutor, { step, turns: null });
+  try {
+    sessionStorage.setItem("golf-tutor", JSON.stringify({ key: tutor.key, step }));
+  } catch {}
+  if (tutorPercent(step) > (prefs.tutorial || 0)) setPref("tutorial", tutorPercent(step));
+}
+/** The step this tab had reached at this table, before a reload (0 for a table not seen). */
+function tutorResume(key) {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem("golf-tutor") || "null");
+    return kept?.key === key && kept.step > 0 && kept.step <= TUTOR_STEPS.length ? kept.step : 0;
+  } catch {
+    return 0;
+  }
 }
 /**
  * The step the coach is on for this table, moving past any whose doing is already done; null
@@ -3474,90 +3544,191 @@ function tutorStepDone(step, g) {
  */
 function tutorStep() {
   const g = state?.game;
-  const on = !!state?.tutorial && !state.spectator && !!g && state.status === "playing" && g.phase !== "over";
+  const mine = !!state?.tutorial && !state.spectator && !!g;
+  // (a tutorial game played out is the Tutorial done, however its lessons went)
+  if (mine && (g.phase === "over" || state.status !== "playing") && (prefs.tutorial || 0) < 100) setPref("tutorial", 100);
+  const on = mine && state.status === "playing" && g.phase !== "over";
   const fresh = on && g.phase === "setup" && g.players[state.viewer].every((slot) => !slot.visible);
   const key = on ? state.id : "";
-  if (tutor.key !== key || (fresh && tutor.step > 2)) Object.assign(tutor, { key, step: 0, turns: null });
+  if (tutor.key !== key) {
+    // (a table come back to after a reload: on from where the coach was, unless it is a new deal)
+    const kept = on ? tutorResume(key) : 0;
+    Object.assign(tutor, { key, step: fresh && kept > 2 ? 0 : kept, turns: null });
+  } else if (fresh && tutor.step > 2) tutorReached(0);
   if (!on) return null;
   let step = TUTOR_STEPS[tutor.step];
   while (step && tutorStepDone(step, g)) {
-    tutor.step += 1;
-    tutor.turns = null;
+    tutorReached(tutor.step + 1);
     step = TUTOR_STEPS[tutor.step];
   }
   if (step && tutor.turns == null) tutor.turns = g.turns; // (where the step began: see tutorTurnPassed)
   return step || null;
 }
-/** A tap moves a "tap" step on. */
+/** A tap moves a "tap" step on (not one that came with the step itself: a double-tap would skip a lesson unread). */
+const TUTOR_TAP_GUARD_MS = 350;
 function onTutorTap() {
   const step = TUTOR_STEPS[tutor.step];
   if (!step || tutorKind(step) !== "tap") return;
-  Object.assign(tutor, { step: tutor.step + 1, turns: null });
+  if (performance.now() - tutor.shownAt < TUTOR_TAP_GUARD_MS) return;
+  tutorReached(tutor.step + 1);
   renderTutor();
 }
 function tutorValuesHtml() {
   const chips = [["A", "1"], ["2", "−2"], ["3–10", "face"], ["J", "10"], ["Q", "10"], ["K", "0"]];
   return `<div class="tutor-values">${chips.map(([label, points]) => `<span class="tv"><span class="tv-card">${label}</span><b>${points}</b></span>`).join("")}</div>`;
 }
+/** What the coach says while a move waits on Confirm: that it is the lesson's move, when it is. */
+function tutorStagedText(step, g) {
+  const right = !step.right || step.right(g, board.staged);
+  return `${right ? "That's the move. " : ""}Tap Confirm to play it, or anything else to take it back.`;
+}
 function renderTutor() {
   const layer = board.el?.querySelector("[data-tutor]");
   if (!layer) return;
   const step = tutorStep();
-  layer.hidden = !step;
-  board.el.classList.toggle("tutoring", !!step);
-  if (!step) return;
-  const g = state.game, kind = tutorKind(step);
-  // a move staged, waiting on Confirm: the coach points at that
-  const staged = kind === "do" && !!board.staged;
+  const g = state?.game, kind = step && tutorKind(step);
   // a "do" step the player has strayed from (flipped a card instead of swapping, say): the coach
   // steps aside, and the table's own small prompt says what can be done, until the turn is played
-  const strayed = kind === "do" && !staged && step.phases && !step.phases.includes(g.phase);
-  layer.hidden = !!strayed;
-  board.el.classList.toggle("tutoring", !strayed);
-  if (strayed) return;
-  const text = staged ? "That's the move. Tap Confirm to play it, or anything else to take it back." : step.text(g);
+  const strayed = kind === "do" && !!step.phases && !step.phases.includes(g.phase);
+  const showing = !!step && !strayed;
+  layer.hidden = !showing;
+  board.el.classList.toggle("tutoring", showing);
+  if (!showing) {
+    tutor.scene = "";
+    cancelAnimationFrame(tutor.track);
+    return;
+  }
+  // a move staged, waiting on Confirm: the coach points at that
+  const staged = kind === "do" && !!board.staged;
+  const text = staged ? tutorStagedText(step, g) : step.text(g);
   const foot = kind === "do" ? "" : kind === "wait" ? "Golfbot is thinking…" : step.last ? "Tap anywhere to play on" : "Tap anywhere to continue";
   layer.classList.toggle("pass", kind !== "tap"); // (the table takes the taps while there is something to do on it)
   const html = `${step.title ? `<h3>${e(step.title)}</h3>` : ""}${step.values ? tutorValuesHtml() : ""}<p>${e(text || "")}</p>${foot ? `<small>${foot}</small>` : ""}`;
   patch("tutor", layer.querySelector(".tutor-bubble"), `${tutor.step}|${html}`, html);
-  tutor.spots = staged ? [tutorEl("[data-confirm]")] : (step.spot?.(g) || []).filter(Boolean);
-  placeTutor();
-  clearTimeout(tutor.settle);
-  tutor.settle = setTimeout(placeTutor, 600); // (again once the cards have settled where they are going)
+  // (looked up afresh each time the coach is placed: buttons come and go, and cards are on the move)
+  tutor.spot = staged ? () => [tutorEl("[data-confirm]")] : () => step.spot?.(state.game) || [];
+  // what the coach says is the scene: a new one is put in its place at once, and the same
+  // one said again keeps the place it has
+  const scene = `${tutor.key}|${tutor.step}|${html}`;
+  const fresh = scene !== tutor.scene;
+  tutor.scene = scene;
+  if (fresh) tutor.shownAt = performance.now();
+  placeTutor(fresh ? "fresh" : "follow");
+  trackTutor();
 }
-/** Cut the spots out of the shade, and put the bubble (and its line) beside them. */
-function placeTutor() {
+/**
+ * The table moves under the coach (cards are dealt, flown, lifted and dragged; buttons pop
+ * in): for a moment after each update, and for as long as a card is in the hand, the holes
+ * and the line are kept on what they point at, frame by frame.
+ */
+const TUTOR_TRACK_MS = 900,
+  TUTOR_SETTLE_MS = 700;
+function trackTutor() {
+  cancelAnimationFrame(tutor.track);
+  const until = performance.now() + TUTOR_TRACK_MS;
+  const tick = () => {
+    const held = !!(board.drag || board.carry);
+    // (the bubble may still find its place while the table settles; after that, and while a card is carried, it stays put)
+    placeTutor(!held && performance.now() - tutor.shownAt < TUTOR_SETTLE_MS ? "settle" : "follow");
+    if (held || performance.now() < until) tutor.track = requestAnimationFrame(tick);
+  };
+  tutor.track = requestAnimationFrame(tick);
+}
+/**
+ * Where the bubble goes: clear of everything it points at, on the side of the first spot
+ * the old rule would pick (under it when that is in the top half of the screen, above it
+ * otherwise) when there is room there, on the other side when there is not; in the middle
+ * when it points at nothing.
+ */
+function tutorBubbleTop(rects, height, H) {
+  const edge = 12, gap = 34;
+  if (!rects.length) return Math.max(edge, (H - height) / 2);
+  // the room left between the spots, top to bottom
+  const taken = rects.map((r) => [r.top, r.bottom]).sort((a, b) => a[0] - b[0]);
+  const rooms = [];
+  let from = edge;
+  for (const [top, bottom] of taken) {
+    if (top - gap - from >= height) rooms.push([from, top - gap]);
+    from = Math.max(from, bottom + gap);
+  }
+  if (H - edge - from >= height) rooms.push([from, H - edge]);
+  const first = rects[0], middle = (first.top + first.bottom) / 2;
+  const under = middle < H / 2;
+  // (in a room: against the side nearest the first spot)
+  const place = ([start, end]) => (start >= first.bottom ? start : end <= first.top ? end - height : clamp(middle - height / 2, start, end - height));
+  const side = (top) => (top >= first.bottom ? "under" : top + height <= first.top ? "over" : "on");
+  const far = (top) => Math.abs(top + height / 2 - middle);
+  const tops = rooms.map(place).sort((a, b) => (side(b) === (under ? "under" : "over")) - (side(a) === (under ? "under" : "over")) || far(a) - far(b));
+  if (tops.length) return tops[0];
+  // no room clear of them all: beside the lot of them, as far as the screen allows
+  const box = { top: Math.min(...rects.map((r) => r.top)), bottom: Math.max(...rects.map((r) => r.bottom)) };
+  return under ? Math.max(edge, Math.min(box.bottom + gap, H - height - edge)) : Math.max(edge, box.top - gap - height);
+}
+/**
+ * Cut the spots out of the shade, and put the bubble (and its line) beside them. "fresh": a
+ * new scene, placed at once and faded in. "settle": the same scene while the table is still
+ * settling, moved only if what it points at really has (a card lifting under a finger has
+ * not). "place": put where it belongs with no fade (the window changed size). "follow":
+ * the holes and the line only.
+ */
+function placeTutor(mode = "fresh") {
   const layer = board.el?.querySelector("[data-tutor]");
   if (!layer || layer.hidden) return;
   const W = innerWidth, H = innerHeight, pad = 10;
   const svg = layer.querySelector("svg");
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  for (const rect of svg.querySelectorAll("[data-mask-all], [data-shade]")) {
-    rect.setAttribute("width", W);
-    rect.setAttribute("height", H);
+  const size = `${W}x${H}`;
+  if (svg.dataset.size !== size) {
+    svg.dataset.size = size;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    for (const rect of svg.querySelectorAll("[data-mask-all], [data-shade]")) {
+      rect.setAttribute("width", W);
+      rect.setAttribute("height", H);
+    }
   }
   // (a slot is cut out where its card is drawn: the card turns inside the slot, so a pile's lies on its side)
   const rectOf = (node) => (node.classList.contains("slot") && node.querySelector(".card")) || node;
-  const rects = tutor.spots.filter((node) => node?.isConnected).map((node) => rectOf(node).getBoundingClientRect()).filter((r) => r.width && r.height);
-  svg.querySelector("[data-holes]").innerHTML = rects.map((r) => `<rect x="${r.left - pad}" y="${r.top - pad}" width="${r.width + 2 * pad}" height="${r.height + 2 * pad}" rx="14"/>`).join("");
+  const rects = (tutor.spot?.() || [])
+    .filter((node) => node?.isConnected)
+    .map((node) => rectOf(node).getBoundingClientRect())
+    .filter((r) => r.width && r.height)
+    .map((r) => ({ left: Math.round(r.left - pad), top: Math.round(r.top - pad), right: Math.round(r.right + pad), bottom: Math.round(r.bottom + pad) }));
+  const holes = rects.map((r) => `<rect x="${r.left}" y="${r.top}" width="${r.right - r.left}" height="${r.bottom - r.top}" rx="14"/>`).join("");
+  const cut = svg.querySelector("[data-holes]");
+  if (cut.dataset.cut !== holes) {
+    cut.dataset.cut = holes;
+    cut.innerHTML = holes;
+  }
   const bubble = layer.querySelector(".tutor-bubble");
-  const box = rects.length && {
-    left: Math.min(...rects.map((r) => r.left)) - pad, top: Math.min(...rects.map((r) => r.top)) - pad,
-    right: Math.max(...rects.map((r) => r.right)) + pad, bottom: Math.max(...rects.map((r) => r.bottom)) + pad,
-  };
-  // the bubble sits under what it points at when that is in the top half of the screen,
-  // above it otherwise, and in the middle when it points at nothing
-  const gap = 34, height = bubble.offsetHeight;
-  const below = box && (box.top + box.bottom) / 2 < H / 2;
-  const top = !box ? (H - height) / 2 : below ? Math.min(box.bottom + gap, H - height - 12) : Math.max(12, box.top - gap - height);
-  bubble.style.top = `${Math.round(top)}px`;
-  // (centered on the table, which may not be the window: a narrow screen scrolls it)
-  const table = board.el.getBoundingClientRect();
-  bubble.style.left = `${Math.round(table.left + table.width / 2)}px`;
   const line = svg.querySelector("[data-line]");
-  if (!box) return line.setAttribute("d", "");
-  const b = bubble.getBoundingClientRect();
-  const x = clamp((box.left + box.right) / 2, b.left + 24, b.right - 24);
-  line.setAttribute("d", below ? `M${x} ${b.top} L${x} ${box.bottom}` : `M${x} ${b.bottom} L${x} ${box.top}`);
+  const height = bubble.offsetHeight;
+  if (mode !== "follow") {
+    const top = Math.round(tutorBubbleTop(rects, height, H));
+    if (mode !== "settle" || tutor.top == null || Math.abs(top - tutor.top) > 16) {
+      tutor.top = top;
+      bubble.classList.toggle("glide", mode === "settle");
+      bubble.style.top = `${top}px`;
+      // (centered on the table, which may not be the window: a narrow screen scrolls it)
+      const table = board.el.getBoundingClientRect();
+      bubble.style.left = `${Math.round(table.left + table.width / 2)}px`;
+      if (mode === "fresh" && bubble.animate && !reducedMotion.matches)
+        for (const el of [bubble, line]) {
+          el.getAnimations?.().forEach((animation) => animation.cancel());
+          el.animate(el === bubble ? [{ opacity: 0, translate: "0 0.8rem" }, { opacity: 1, translate: "0 0" }] : [{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease-out" });
+        }
+    }
+  }
+  // the line runs from the bubble to the nearest spot above or below it (where the bubble is
+  // laid out, mid-glide included: its fade-in's little rise is not followed)
+  const b = { top: bubble.offsetTop, bottom: bubble.offsetTop + height, left: bubble.offsetLeft - bubble.offsetWidth / 2, right: bubble.offsetLeft + bubble.offsetWidth / 2 };
+  let d = "";
+  const beside = rects
+    .map((r) => (r.top >= b.bottom ? { r, far: r.top - b.bottom, under: true } : r.bottom <= b.top ? { r, far: b.top - r.bottom, under: false } : null))
+    .filter(Boolean)
+    .sort((x, y) => x.far - y.far)[0];
+  if (beside) {
+    const x = Math.round(clamp((beside.r.left + beside.r.right) / 2, b.left + 24, b.right - 24));
+    d = beside.under ? `M${x} ${b.bottom} L${x} ${beside.r.top}` : `M${x} ${b.top} L${x} ${beside.r.bottom}`;
+  }
+  if (line.getAttribute("d") !== d) line.setAttribute("d", d);
 }
-window.addEventListener?.("resize", () => placeTutor());
+window.addEventListener?.("resize", () => placeTutor("place")); // (put where it now belongs, with no fade)
