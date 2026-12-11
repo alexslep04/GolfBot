@@ -3573,9 +3573,24 @@ function onTutorTap() {
   tutorReached(tutor.step + 1);
   renderTutor();
 }
+/**
+ * What each rank is worth, as cards like the table's with their points under them in
+ * sticker numerals: the number cards stand as a 3 and a 10 with the rest left out between.
+ * The cards are a rank alone, of no suit (a suit is worth nothing), so all on the plain face.
+ */
+const TUTOR_VALUES = [[["A"], "1"], [["2"], "−2"], [["3", "10"], "face value"], [["J"], "10"], [["Q"], "10"], [["K"], "0"]];
 function tutorValuesHtml() {
-  const chips = [["A", "1"], ["2", "−2"], ["3–10", "face"], ["J", "10"], ["Q", "10"], ["K", "0"]];
-  return `<div class="tutor-values">${chips.map(([label, points]) => `<span class="tv"><span class="tv-card">${label}</span><b>${points}</b></span>`).join("")}</div>`;
+  const face = (label) => {
+    const corner = `<span class="corner"><b>${label}</b></span>`;
+    return `<span class="example-card is-face" aria-hidden="true"><span class="card"><span class="card-flip"><span class="face front">${corner}${corner}</span><span class="face back"></span></span></span></span>`;
+  };
+  const name = (label) => ({ A: "Ace", J: "Jack", Q: "Queen", K: "King" })[label] || label;
+  return `<div class="tutor-values">${TUTOR_VALUES.map(([cards, points]) => {
+    const words = points === "face value";
+    const label = `${cards.map(name).join(" to ")}: ${words ? "their number" : points}`;
+    const worth = `<span class="tv-pts${words ? " words" : ""}">${points.split(" ").map((word) => stickerText(word, { idle: false })).join("")}</span>`;
+    return `<span class="tv${cards.length > 1 ? " span" : ""}" role="img" aria-label="${e(label)}"><span class="tv-cards">${cards.map(face).join(`<span class="tv-dots" aria-hidden="true">…</span>`)}</span>${worth}</span>`;
+  }).join("")}</div>`;
 }
 /** What the coach says while a move waits on Confirm: that it is the lesson's move, when it is. */
 function tutorStagedText(step, g) {

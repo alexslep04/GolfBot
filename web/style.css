@@ -9868,30 +9868,79 @@ button.st-status.st-watch:active {
   font-size: 1.3rem;
   opacity: 0.85;
 }
+/* What the cards are worth: cards as on the table (half size and a little under, see
+   .example-card), each with its points under it as a sticker numeral */
 .tutor-values {
   display: flex;
   justify-content: center;
-  gap: 0.7rem;
-  margin: 0.4rem 0 1rem;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0.8rem 0 1.2rem;
 }
 .tutor-values .tv {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.3rem;
-  font-size: 1.5rem;
+  gap: 0.7rem;
 }
-.tutor-values .tv-card {
+.tutor-values .tv-cards {
   display: flex;
   align-items: center;
+  gap: 0.3rem;
+}
+.tutor-values .example-card {
+  width: 3.97rem;
+  height: 5.535rem;
+}
+.tutor-values .example-card > .card {
+  transform: scale(0.45);
+}
+/* (its rank is all such a small card says: set large, to be read at a glance) */
+.tutor-values .corner {
+  align-self: flex-start;
+  width: auto;
+  min-width: 2.2rem;
+}
+.tutor-values .corner + .corner {
+  align-self: flex-end;
+}
+:root[data-theme="focus"] .tutor-values .corner {
+  align-self: center;
+}
+.tutor-values .corner b {
+  font-size: 3.6rem;
+  letter-spacing: -0.14rem;
+  -webkit-text-stroke-width: 0.7rem;
+}
+:root[data-theme="focus"] .tutor-values .corner b {
+  font-size: 2.8rem;
+}
+/* (the number cards between the 3 and the 10) */
+.tutor-values .tv-dots {
+  font: 700 2rem/1 var(--round);
+  letter-spacing: 0.05rem;
+}
+/* the points: a deep shade of the bubble's color in a white edge, like a score on the table */
+.tutor-values .tv-pts {
+  display: flex;
+  align-items: center;
+  height: 2.6rem;
+  font: 700 2.6rem/1 var(--round);
+  --fill: color-mix(in srgb, var(--c) 50%, #000);
+  --stroke: #fff;
+  --sw: 0.6rem;
+  --shx: 0.2rem;
+  --shy: 0.2rem;
+}
+/* ("face value", under the 3 to 10: the same letters, smaller, one word over the other) */
+.tutor-values .tv-pts.words {
+  flex-direction: column;
   justify-content: center;
-  width: 4.2rem;
-  height: 5.6rem;
-  border-radius: 0.6rem;
-  background: #fff;
-  color: #222;
+  gap: 0.25rem;
+  height: auto;
+  margin-top: -0.3rem;
   font-size: 1.7rem;
-  box-shadow: 0.15rem 0.15rem 0 var(--shadow);
+  --sw: 0.45rem;
 }
 /* (the coach speaks for the prompt while it is up) */
 .board.tutoring .callout {

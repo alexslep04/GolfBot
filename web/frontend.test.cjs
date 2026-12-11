@@ -1873,6 +1873,16 @@ test("The Tutorial's coach keeps clear of what it points at, leaves Golfbot's tu
   assert.equal(top([[722,884],[64,346]],115),573);
   // no room clear of everything: beside the lot, held on the screen
   assert.equal(top([[100,800]],400),12);
+  // what the cards are worth: cards like the table's, of no suit (the 3 and the 10 apart, the rest left out
+  // between them, "face value" under the two), with the points as sticker numerals
+  const values=h.run('tutorValuesHtml()');
+  assert.equal(values.match(/class="example-card is-face"/g).length,7);
+  assert.equal(values.match(/class="corner"/g).length,14);
+  assert.match(values,/<b>3<\/b>[^]*?tv-dots[^]*?<b>10<\/b>[^]*?class="tv-pts words">[^]*?data-t="face"[^]*?data-t="value"/);
+  assert.doesNotMatch(values,/suit-|front red|<svg/); // (a rank alone: no suit, so every card is the plain face)
+  assert.equal(values.match(/class="tv-dots"/g).length,1);
+  assert.deepEqual([...values.matchAll(/class="tv-pts">.*?data-t="([^"]+)"/g)].map((m)=>m[1]),['1','−2','10','10','0']);
+  assert.doesNotMatch(values,/3–10|class="stk idle/);
   // the pair made: the coach says so; a turn that made none is not called a swap
   set({});h.run('tutor.key="t";tutor.step=7');
   assert.match(h.run('tutorStep().text(state.game)'),/^Nice! Your two 7s cancel out to 0\. That ends your turn\. Now it's Golfbot's/);
