@@ -90,6 +90,23 @@ class VersionedStatic(StaticFiles):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 
+
+EMOTE_HASHES = {}  # file name -> ((modified, size), content hash): hashed again only when the file changes
+
+
+def emote_versions():
+    """Each emote picture's content hash, by emote id: the page hands these to the
+    app (boot-data), which asks for the pictures by versioned URL, so changed
+    artwork is fetched at once rather than when a browser's cached copy runs out."""
+    versions = {}
+    for picture in sorted((ROOT / "web" / "emotes").glob("*.png")):
+        stat = picture.stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        if EMOTE_HASHES.get(picture.name, (None, None))[0] != stamp:
+            EMOTE_HASHES[picture.name] = (stamp, sha256(picture.read_bytes()).hexdigest()[:16])
+        versions[picture.stem] = EMOTE_HASHES[picture.name][1]
+    return versions
+
 # Your Deck: the custom design each player has on each card ({"AS": "hole-in-one"}), by
 # player, kept while the server runs (each browser sends its own again when it opens).
 # A card in someone's hand wears their design; the top discard, the design of whoever
@@ -4980,7 +4997,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             # What the app needs for its first page, in the page itself: no round
             # trips before anything can be drawn (a blank screen on a refresh).
             data = {"session": open_session(request, cookies), "rules": rules_data(),
-                    "matchOptions": match_options_data(), "avatars": avatars_data()}
+                    "matchOptions": match_options_data(), "avatars": avatars_data(),
+                    "emoteVersions": emote_versions()}
             # the Ranked pill is drawn with the first page instead of popping
             # in once the first presence poll answers
             data["queue"] = boot_queue(request.state.golf_session)

@@ -1978,3 +1978,15 @@ test("The Tutorial's coach steps through the flips, the pair, going fish and a f
   set({});assert.equal(h.run('tutorStep().title'),'Welcome to Golf!');
   h.run('state.tutorial=false');assert.equal(h.run('tutorStep()'),null);
 });
+
+test('an emote picture is asked for by its versioned URL, so new artwork replaces the browser\'s copy at once',()=>{
+  const h=harness();
+  // no version known (a page without boot-data): the plain URL, as before
+  assert.equal(h.run('emoteSrc("laughing")'),'/golf/static/emotes/laughing.png');
+  h.run('emoteVersions.laughing="0123456789abcdef"');
+  assert.equal(h.run('emoteSrc("laughing")'),'/golf/static/emotes/laughing.png?v=0123456789abcdef');
+  assert.equal(h.run('emoteSrc("shocked")'),'/golf/static/emotes/shocked.png');
+  // every place that draws an emote goes through it
+  for(const file of ['app.js','board.js','tabs.js','tournament.js'])
+    assert.doesNotMatch(fs.readFileSync(path.join(__dirname,file),'utf8').replace(/const emoteSrc = .*/,''),/static\/emotes\//,file);
+});

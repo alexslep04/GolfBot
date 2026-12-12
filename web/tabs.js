@@ -453,7 +453,7 @@ function warmPanes() {
     warmPanes.decoded = true;
     for (const id of typeof FACE_EMOTES === "undefined" ? [] : FACE_EMOTES) {
       const picture = new Image();
-      picture.src = appPath(`/static/emotes/${id}.png`);
+      picture.src = emoteSrc(id);
       picture.decode?.().catch(() => {});
       (warmPanes.pictures ||= []).push(picture); // (kept, so the decoded pictures are not thrown away)
     }
@@ -2575,7 +2575,7 @@ function flagArtHtml({ reward: kind, theme, emote, word, skin, name }, open) {
     theme: () => `<span class="flag-art f-theme${open ? " open" : ""}">${logo.replace('<span class="logo"', `<span data-theme-art="${e(theme)}" class="logo"`)}${open ? "" : lock(name)}</span>`,
     // (the saying itself, once it is yours)
     word: () => `<span class="flag-art f-word${open ? " open" : ""}">${open ? e(emoteNames[word] || "") : lock(name)}</span>`,
-    face: () => `<span class="flag-art f-face${open ? " open" : ""}"><img src="${appPath(`/static/emotes/${emote || "cackling"}.png`)}" alt="">${open ? "" : lock(name)}</span>`,
+    face: () => `<span class="flag-art f-face${open ? " open" : ""}"><img src="${emoteSrc(emote || "cackling")}" alt="">${open ? "" : lock(name)}</span>`,
     // (the back of a card, under the lock: what it unlocks is kept face down until then;
     // then the card face up in its design)
     card: () => `<span class="flag-art f-card${open ? " open" : ""}"><span class="example-card" aria-hidden="true"><span class="card"><span class="card-flip">${open && design ? faceHtml({ label: design.label, suit: design.suit, rank: rank(design.label) }, false, design) : faceHtml(null)}</span></span></span>${open ? "" : lock(name)}</span>`,

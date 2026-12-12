@@ -373,13 +373,13 @@ function cupEmoteHtml(view, entrant, seat) {
   const age = item.age;
   const art = TEXT_EMOTES.includes(item.id)
     ? `<b class="spectator-say">${e(emoteNames[item.id])}</b>`
-    : `<img src="${appPath(`/static/emotes/${item.id}.png`)}" alt="">`;
+    : `<img src="${emoteSrc(item.id)}" alt="">`;
   const key = `${entrant.id}:${item.sequence}`;
   return `<span class="spectator-emote from-left cup-emote ${seat}" data-say="${e(key)}" role="status" aria-label="${e(entrant.name)}: ${e(emoteNames[item.id] || "")}" style="${sayStyle(key, age)}">${art}</span>`;
 }
 /** The faces and sayings on this player's bar, as buttons that send to the tournament. */
 function cupEmoteButtons() {
-  const face = (id) => `<button type="button" data-cup-emote="${id}" aria-label="Send ${e(emoteNames[id].toLowerCase())} emote"><img src="${appPath(`/static/emotes/${id}.png`)}" alt=""></button>`;
+  const face = (id) => `<button type="button" data-cup-emote="${id}" aria-label="Send ${e(emoteNames[id].toLowerCase())} emote"><img src="${emoteSrc(id)}" alt=""></button>`;
   const word = (id) => `<button type="button" class="emote-word" data-cup-emote="${id}" aria-label="Say ${e(emoteNames[id])}">${e(emoteNames[id])}</button>`;
   const said = emoteBar("words");
   const half = Math.ceil(said.length / 2);

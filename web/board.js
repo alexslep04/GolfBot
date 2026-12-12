@@ -1669,7 +1669,7 @@ function emoteButtons() {
   const faces = emoteBar("faces")
     .map(
       (id) =>
-        `<button type="button" data-emote="${id}" aria-label="Send ${emoteNames[id].toLowerCase()} emote" ${closed}><img src="${appPath(`/static/emotes/${id}.png`)}" alt=""></button>`,
+        `<button type="button" data-emote="${id}" aria-label="Send ${emoteNames[id].toLowerCase()} emote" ${closed}><img src="${emoteSrc(id)}" alt=""></button>`,
     )
     .join("");
   // ...and the sayings, in two rows that scroll sideways together: the first
@@ -1722,7 +1722,7 @@ function emoteArt(item, player) {
   const who = String(player).startsWith("spectator") ? "Spectator" : state.names[player];
   if (TEXT_EMOTES.includes(item.id))
     return `<span class="emote-say" aria-label="${e(who)}: ${e(emoteNames[item.id])}">${e(emoteNames[item.id])}</span>`;
-  return `<img src="${appPath(`/static/emotes/${item.id}.png`)}" alt="${e(who)}: ${emoteNames[item.id]} emote">`;
+  return `<img src="${emoteSrc(item.id)}" alt="${e(who)}: ${emoteNames[item.id]} emote">`;
 }
 /**
  * A spectator's emote, on behalf of the player they watch: a speech bubble in
@@ -1758,7 +1758,7 @@ function spectatorEmote(key) {
   const side = seat === state.viewer ? "from-left" : "from-right";
   const art = TEXT_EMOTES.includes(item.id)
     ? `<b class="spectator-say">${e(emoteNames[item.id])}</b>`
-    : `<img src="${appPath(`/static/emotes/${item.id}.png`)}" alt="${emoteNames[item.id]} emote">`;
+    : `<img src="${emoteSrc(item.id)}" alt="${emoteNames[item.id]} emote">`;
   // wide screens give each spectator their own row, and name them beside their emote
   const row = (Number(item.slot) || 0) % 6;
   const name = item.name ? `<span class="spectator-name">${e(item.name)}</span>` : "";

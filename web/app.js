@@ -5,6 +5,10 @@
 const basePath = new URL(document.baseURI).pathname.replace(/\/$/, "");
 const appPath = (path = "/") => `${basePath}${path}`;
 const currentPath = () => location.pathname.slice(basePath.length) || "/";
+// An emote's picture, by a versioned URL (?v=content hash, which the server puts in
+// boot-data): new artwork shows at once instead of when the browser's copy runs out.
+const emoteVersions = bootData().emoteVersions || {};
+const emoteSrc = (id) => appPath(`/static/emotes/${id}.png${emoteVersions[id] ? `?v=${emoteVersions[id]}` : ""}`);
 const root = document.getElementById("app");
 const sheetRoot = document.getElementById("sheet");
 let catalog = [],
@@ -209,7 +213,7 @@ function closeLobbyEmotes() {
 function lobbyEmoteHtml(id, who, name, color, age, key, attrs = "") {
   if (!emoteNames[id] || !(age < 4000)) return "";
   attrs = `data-say="${e(key)}"${attrs && ` ${attrs}`}`;
-  const art = TEXT_EMOTES.includes(id) ? `<b class="spectator-say">${e(emoteNames[id])}</b>` : `<img src="${appPath(`/static/emotes/${id}.png`)}" alt="">`;
+  const art = TEXT_EMOTES.includes(id) ? `<b class="spectator-say">${e(emoteNames[id])}</b>` : `<img src="${emoteSrc(id)}" alt="">`;
   return `<span class="lobby-say" ${attrs}><span class="lobby-say-gap" aria-hidden="true">${who}</span><span class="spectator-emote from-left cup-emote ${color}" role="status" aria-label="${e(name)}: ${e(emoteNames[id])}" style="${sayStyle(key, age)}">${art}</span></span>`;
 }
 /**
@@ -1688,7 +1692,7 @@ function emoteEditHtml() {
     const picked = on && emotePick?.[0] === kind && emotePick[1] === id;
     const name = emoteNames[id];
     const label = on ? `${name}${picked ? ", chosen" : ""}` : `Add ${name} to your bar`;
-    return `<span class="emote-item" data-emote-item="${kind}:${id}"><button type="button" class="emote-choice${kind === "words" ? " emote-word" : ""}" data-emote-pick="${kind}:${id}" ${on ? `aria-pressed="${picked}"` : ""} aria-label="${e(label)}">${kind === "words" ? e(name) : `<img src="${appPath(`/static/emotes/${id}.png`)}" alt="" draggable="false">`}</button>${picked ? `<button type="button" class="emote-remove" data-emote-drop="${kind}:${id}" aria-label="Take ${e(name)} off your bar">${icon("xmark.circle.fill", 26, { idle: false })}</button>` : ""}</span>`;
+    return `<span class="emote-item" data-emote-item="${kind}:${id}"><button type="button" class="emote-choice${kind === "words" ? " emote-word" : ""}" data-emote-pick="${kind}:${id}" ${on ? `aria-pressed="${picked}"` : ""} aria-label="${e(label)}">${kind === "words" ? e(name) : `<img src="${emoteSrc(id)}" alt="" draggable="false">`}</button>${picked ? `<button type="button" class="emote-remove" data-emote-drop="${kind}:${id}" aria-label="Take ${e(name)} off your bar">${icon("xmark.circle.fill", 26, { idle: false })}</button>` : ""}</span>`;
   };
   // (an emote a flag holds back shows once that flag is earned)
   const spareOf = (kind) => EMOTE_KINDS[kind][1].filter((id) => !emoteBar(kind).includes(id) && flagUnlocked("word", id));
