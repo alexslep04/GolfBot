@@ -1,8 +1,23 @@
 """Release labels stored with results; older unlabelled games stay unlabelled."""
-PATCH_VERSION = "1.5.3"
+PATCH_VERSION = "1.5.4"
 
 PATCH_NOTES = [{
     "version": PATCH_VERSION,
+    "rules": {"revisions": [], "additions": []},
+    "sections": [
+        {"title": "Rule Puzzle levels", "notes": [
+            "Level up every 10 points and track your progress after each Rule Puzzle.",
+        ]},
+        {"title": "Tournament fix", "notes": [
+            "The emote menu opens from the final standings.",
+        ]},
+        {"title": "Flags and emotes", "notes": [
+            "Five new flags and two unlockable emotes, including Study at Rule Puzzle Level 10.",
+        ]},
+    ],
+    "changes": [],
+}, {
+    "version": "1.5.3",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "Tutorial", "notes": [

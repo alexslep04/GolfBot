@@ -462,7 +462,7 @@ function tournamentDashboard(view) {
     ${tournamentPills(view)}
     ${banner}${mine}
     <section class="stack bracket-holder">${bracketHtml(view)}${roundTabs(view)}</section>
-    <section class="stack">${sectionTitle("Standings")}${standingsHtml(view)}</section>
+    <section class="stack tournament-standings">${sectionTitle("Standings")}${standingsHtml(view)}</section>
     ${stuck}
     </div></div>`;
 }

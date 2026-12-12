@@ -88,6 +88,8 @@ const emoteNames = {
   doyouknow: "Do you know?",
   gtg: "gtg!",
   goat: "GOAT",
+  shouldveknown: "I should've known",
+  study: "Study",
   // (a debug server's only: see DEBUG_EMOTES)
   freemmr: "Free MMR!",
 };

@@ -139,7 +139,8 @@ class Emote(BaseModel):
     emote: Literal["unamused", "shocked", "laughing", "cackling", "nervous",
                    "pogcat", "woah", "what", "giveheart", "crocscreech", "poop",
                    "thanks", "oops", "wow", "save", "ofc", "luck", "tempo", "ranked", "rushing", "dragging",
-                   "isit", "gg", "brb", "wellplayed", "goodswap", "locked", "doyouknow", "gtg", "goat", "freemmr"]
+                   "isit", "gg", "brb", "wellplayed", "goodswap", "locked", "doyouknow", "gtg", "goat", "freemmr",
+                   "shouldveknown", "study"]
 
 
 DEBUG_EMOTES = {"freemmr"}  # ("Free MMR!") a debug server's only: any other turns them away
@@ -410,8 +411,9 @@ class Room:
     voided: bool = False
     voided_at: float | None = None
     # the Tutorial: one plain game against Golfbot that teaches the basics, with a coach over the
-    # table (see tutorial_start and tutorial_deal); never saved, counted, or put up to watch
+    # table (see tutorial_start and tutorial_deal); only achievement milestones are saved.
     tutorial: bool = False
+    tutorial_flag_store: MatchHistory | None = None
     progression: object = None
     progression_players: list = field(default_factory=list)
     practice_account: str | None = None
@@ -745,6 +747,7 @@ class Room:
         try:
             self.puzzle_store.record(self.puzzle["player"], spec["rule"], last["best"], last["top3"], last["loss"])
             last["stats"] = self.puzzle_store.stats(self.puzzle["player"])
+            last["progress"] = rule_puzzles.level_progress(last["stats"]["all"], last)
         except Exception:
             log.exception("Could not record the rule puzzle at table %s", self.id)
         self.puzzle["last"] = last
@@ -837,6 +840,11 @@ class Room:
         try:
             if self.debug_edited:
                 pass  # cards were changed by hand: no stats, streak or history
+            elif self.tutorial_flag_store and (player := (self.participants[0] or {}).get("id")):
+                flags = [achievements.TUTORIAL_COMPLETE]
+                if winner == 1:
+                    flags.append(achievements.TUTORIAL_LOSS)
+                self.tutorial_flag_store.save_flag_milestones(player, flags, ended_at)
             elif self.progression:
                 event_id = self.match_id + ':' + str(len(self.history))
                 if self.rated:
@@ -3543,13 +3551,22 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     flag_cache = {}
 
-    def flag_standing(player):
-        """How a player stands on every flag (see flags.standing), kept until another match is saved."""
-        debug = debug_mode()
-        key = (player, store.history.saves, debug)
+    def flag_result_version():
+        return (store.history.saves, store.history.milestone_saves, store.rule_puzzles.progress_saves)
+
+    def flag_standing(player, allow_debug=True):
+        """How a player stands on every flag, cached until a qualifying result is saved."""
+        if not player:
+            return achievements.standing([], player)
+        debug = allow_debug and debug_mode()
+        key = (player, flag_result_version(), debug)
         if key not in flag_cache:
             flag_cache.clear() if len(flag_cache) > 500 else None
-            standing = achievements.standing(store.history.stats_results(), player)
+            milestones = {name: (at, 1) for name, at in store.history.flag_milestones(player).items()}
+            study = store.rule_puzzles.level_standing(achievements.RULE_PUZZLE_STUDY_LEVEL, player).get(player)
+            if study:
+                milestones[achievements.RULE_PUZZLE_STUDY] = study
+            standing = achievements.standing(store.history.stats_results(), player, milestones)
             # a debug server hands its people every flag, and with them every emote, theme and
             # card design a flag unlocks (its demo players keep only what they have earned)
             if debug and player and not str(player).startswith(('demo:', 'bot:')):
@@ -3564,11 +3581,15 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     flag_shares = {}
 
     def flag_share():
-        """What percent of the players have earned each flag (to a tenth; see flags.completion),
-        kept until another match is saved."""
-        if flag_shares.get("saves") != store.history.saves:
-            shares, _ = achievements.completion(store.history.stats_results())
-            flag_shares.update(saves=store.history.saves, share={name: round(share * 100, 1) for name, share in shares.items()})
+        """What percent of the players have earned each flag (to a tenth; see flags.completion)."""
+        saves = flag_result_version()
+        if flag_shares.get("saves") != saves:
+            milestones = {player: {name: (at, 1) for name, at in earned.items()}
+                          for player, earned in store.history.flag_milestones().items()}
+            for player, study in store.rule_puzzles.level_standing(achievements.RULE_PUZZLE_STUDY_LEVEL).items():
+                milestones.setdefault(player, {})[achievements.RULE_PUZZLE_STUDY] = study
+            shares, _ = achievements.completion(store.history.stats_results(), milestones)
+            flag_shares.update(saves=saves, share={name: round(share * 100, 1) for name, share in shares.items()})
         return flag_shares["share"]
 
     @app.get("/api/flags")
@@ -3588,9 +3609,12 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 # had their "Flag Complete!" popup claimed yet, oldest first
                 "unclaimed": await asyncio.to_thread(unclaimed_flags, player)}
 
+    def earned_flags_in_play(player):
+        return {name: at for name, (at, _) in flag_standing(player, allow_debug=False).items() if at is not None}
+
     def unclaimed_flags(player):
         """The flags a player has earned but not yet claimed (see claims.py), oldest first."""
-        earned = achievements.earned(store.history.stats_results(), player)
+        earned = earned_flags_in_play(player)
         claimed = store.flag_claims.claimed(player)
         return [name for name, _ in sorted(earned.items(), key=lambda item: (item[1], item[0])) if name not in claimed]
 
@@ -3600,7 +3624,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         reward was yours the moment the flag was earned; this adds nothing.)"""
         session = session_for(request)
         player = puzzle_player(session)
-        earned = await asyncio.to_thread(achievements.earned, store.history.stats_results(), player)
+        earned = await asyncio.to_thread(earned_flags_in_play, player)
         names = [name for name in body.flags if name in earned]
         if names:
             await asyncio.to_thread(store.flag_claims.claim, player, names)
@@ -3753,7 +3777,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     @app.post("/api/tutorial")
     async def tutorial_start(body: Join, request: Request):
         """The Tutorial: one game against Golfbot on the base rules, you first, with a coach over
-        the table (the steps are the page's: see board.js). Nothing about it is saved or counted.
+        the table (the steps are the page's: see board.js). Only its achievement milestones are saved.
         Started again from the tutorial's own table, it deals a fresh game there."""
         session = session_for(request)
         old = store.rooms.get(session.room_id)
@@ -3774,7 +3798,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         choose_avatar(session, body.avatar)
         room = Room(secrets.token_urlsafe(9), "Tutorial", Rules(), 1, 'host', True, [session.token, None], [session.username, "Golfbot"],
                     participants=[profile_for(session), {'id': 'bot:golfbot', 'kind': 'bot', 'display_name': 'Golfbot'}],
-                    avatars=[session.avatar, BOT_AVATAR], tutorial=True)
+                    avatars=[session.avatar, BOT_AVATAR], tutorial=True, tutorial_flag_store=store.history)
         room.start_round()
         room.disconnected[0] = time.time()
         store.rooms[room.id] = room

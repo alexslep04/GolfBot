@@ -1210,7 +1210,9 @@ test('Flags: each flag is locked for now, with what it would unlock; You has the
   // the kind of thing each unlocks is right under the thing itself (locked or not), before how it is earned...
   assert.match(flags,/<span class="flag-art f-word">[^]*?<\/span><p class="record-note flag-kind">Text Emote<\/p><p>Win a PvP game/);
   assert.match(flags,/<span class="flag-art f-theme">[^]*?<\/span><p class="record-note flag-kind">Theme<\/p><p>Activate Angel Numbers/);
-  assert.equal(flags.match(/class="record-note flag-kind"/g).length,h.run('FLAGS.length'));
+  assert.equal(flags.match(/class="record-note flag-kind"/g).length,h.run('FLAGS.filter(flag=>flag.reward).length'));
+  assert.match(flags,/<h3>Tutorial complete<\/h3><p>Finish the Tutorial\.<\/p>/);
+  assert.match(flags,/<h3>On the bracket<\/h3><p>Finish a game in a tournament\.<\/p>/);
   // ...and where it used to be, how many of the players have completed the flag (once that is known)
   assert.doesNotMatch(flags,/flag-share/);
   h.run('myFlags.share={"Wait for my cue...":0.4,"Let\'s go gambling!":12.5,"Adult swim":0,"Good Sport":100,"Take 5!":3};myFlags.earned=["Good Sport"];myFlags.emotes=["gg"]');
@@ -1253,7 +1255,9 @@ test('the emote bar shows the emotes chosen in Settings > Emotes, in their order
   assert.equal(h.run('emoteNames.ranked'),'Join Ranked!');assert.ok(h.run('TEXT_EMOTES.includes("ranked")'));
   // every face there is to pick starts on the bar (the newer faces are hidden for now, and
   // Heart is the Cupid's porcelain throne flag's: held back until it is earned)
-  assert.equal(h.run('FACE_EMOTES.join()'),'unamused,shocked,laughing,cackling,nervous,pogcat,giveheart,crocscreech,poop,doyouknow,goat');
+  assert.equal(h.run('FACE_EMOTES.join()'),'unamused,shocked,laughing,cackling,nervous,pogcat,giveheart,crocscreech,poop,doyouknow,goat,shouldveknown,study');
+  assert.ok(h.run('["shouldveknown","study"].every(id=>!flagUnlocked("word",id))'));
+  assert.ok(h.run('!TEXT_EMOTES.includes("bracket")'));
   assert.equal(bar('faces'),'unamused,shocked,laughing,cackling,nervous');assert.ok(h.run('!flagUnlocked("word","giveheart")'));
   assert.doesNotMatch(h.run('emoteEditHtml()'),/giveheart/);
   // (every one, that is, but those a flag holds back: Rushing. and Dragging. until earned)
@@ -1290,6 +1294,16 @@ test('the emote bar shows the emotes chosen in Settings > Emotes, in their order
   assert.doesNotMatch(h.run('prefsHtml()'),/emote/i);assert.match(h.run('youPaneHtml()'),/data-emote-edit/);
   // a saved bar with a name it doesn't know, or one twice, keeps the rest
   h.run('prefs.emoteWords="ranked,nope,ranked,luck"');assert.equal(bar('words'),'ranked,luck');
+});
+
+test('the latest flag cards are last even when earned',()=>{
+  const h=harness();
+  h.run('myFlags.earned=["Study session"];myFlags.progress={"Study session":100}');
+  const html=h.run('flagsPaneHtml()');
+  const cards=[...html.matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)]
+    .sort((a,b)=>Number(a[1])-Number(b[1]));
+  assert.deepEqual(cards.slice(-5).map(card=>card[2]),["I should&#39;ve known","Tutorial complete","Golfbot knows best","Study session","On the bracket"]);
+  assert.match(html,/<p>Reach Level 10 in Rule Puzzles\.<\/p>/);
 });
 
 test('a lobby has the chat button in your own name card, its emotes float from it, and each emote shows beside its sender\'s name',()=>{
@@ -1336,6 +1350,7 @@ test('a lobby has the chat button in your own name card, its emotes float from i
   assert.doesNotMatch(h.nodes.get('app').innerHTML,/lobby-say/);
   h.run('opponentEmotesMuted=false;clearEmotes()');
   // a tournament's lobby: the button for those who have joined, and what each sends beside their name
+  h.context.Date = class extends Date { static now() { return 100000; } };
   h.run('centerAvatar=()=>{}');
   const cup={id:'cup1',name:'Friday Cup',format:'single',format_name:'Single elimination',seeding:'mmr',fill:'ai',ranked:false,capacity:32,host:'e1',champion:null,status:'open',can_start:true,
     settings:{best_of:1,series_mode:'wins',house_rules:true,rules:{}},sitting_out:{},standings:[],matches:[],
@@ -1503,6 +1518,26 @@ test('an offline friend is greyed in its colors, not by a filter, and a wide ava
   assert.equal(widths.length,2);
   // (each is its glyph and the room its outline takes: none much wider than the column)
   assert.ok(widths.every((w)=>w<5.6),String(widths));
+});
+
+test('Rule Puzzle progress shows rollover and plays feedback once for each result',()=>{
+  const h=harness();
+  h.run(`fitSummary=()=>{}; globalThis.cues=[]; haptic=kind=>cues.push(kind);
+    globalThis.resultHolder=document.createElement('div'); board.signatures={};board.sawPlay=true;
+    state={id:'table',names:['Me','PuzzleBot']};`);
+  const draw=(count,total,earned)=>h.run(`renderRulePuzzle(resultHolder,{rule:'holdem',count:${count}},
+    {best:${earned === 3},top3:${earned > 0},score:9,bot:20,progress:{total:${total},earned:${earned},per_level:10}});
+    resultHolder.innerHTML`);
+  const gain=draw(1,9,1);
+  assert.match(gain,/Level 1<\/strong><span>9 \/ 10 to next level<\/span><b>\+1 pts/);
+  assert.match(gain,/class="pz-level-fill gain" style="--pz-from:0\.8;--pz-to:0\.9"/);
+  const rollover=draw(2,12,3);
+  assert.match(rollover,/Level 2<\/strong><span>2 \/ 10 to next level<\/span><b>\+3 pts/);
+  assert.match(rollover,/class="pz-level-fill level-up" style="--pz-from:0\.9;--pz-to:0\.2"/);
+  h.run('board.signatures={};');
+  assert.doesNotMatch(draw(2,12,3),/pz-level-fill level-up/);
+  assert.doesNotMatch(draw(3,12,0),/pz-level-fill (gain|level-up)/);
+  assert.equal(h.run('cues.join()'),'snap,win,lose');
 });
 
 test('a rule puzzle result lists the best three moves by margin against PuzzleBot (lower is better), each by its place, and marks yours',()=>{

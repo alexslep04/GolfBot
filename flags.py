@@ -5,8 +5,8 @@ move (see MOVE_CODES; the opening reveal is not counted), beside the rules each
 seat set off. A flag is earned by one game that passes its test (some count
 only games against other people: not Golfbot, not pass & play), by a number of
 games that do (a counted flag), or, for a career flag, by every game a player has
-finished, in order. Each unlocks something once earned: an emote, a theme, or a
-custom card for Your Deck.
+finished, in order. Milestone flags also use Tutorial and Rule Puzzle results.
+Some flags unlock an emote, a theme, or a custom card for Your Deck.
 How near a player is to each flag is worked out the same way, as a fraction.
 """
 import re
@@ -170,13 +170,27 @@ def under_par(match, seat):
 
 
 COMEBACK_SERIES = 10  # Do you know?: series won from behind
+LOSSES_FROM_BEHIND = 10
+TUTORIAL_COMPLETE = "Tutorial complete"
+TUTORIAL_LOSS = "Golfbot knows best"
+RULE_PUZZLE_STUDY = "Study session"
+RULE_PUZZLE_STUDY_LEVEL = 10
 
 
 def series_comeback(match, seat):
     """A series against people won from behind: going into its last game this seat had
     more points (the worse of it) than an opponent, and still took the series."""
+    return series_winner(match) == seat and behind_before_last_game(match, seat)
+
+
+def series_lost_from_behind(match, seat):
+    winner = series_winner(match)
+    return winner is not None and winner != seat and behind_before_last_game(match, seat)
+
+
+def behind_before_last_game(match, seat):
     rounds = match.get("rounds") or []
-    if len(rounds) < 2 or not against_people(match) or series_winner(match) != seat:
+    if len(rounds) < 2 or not against_people(match):
         return False
     before = rounds[:-1]
     totals = [sum((game.get("scores") or [])[p] if p < len(game.get("scores") or []) else 0 for game in before)
@@ -277,6 +291,15 @@ FLAGS["Rain check"] = (
 FLAGS["Under par"] = (
     "Finish a Ranked series with a negative total score.",
     "match count", under_par, ("emote", "goat"), 1)
+FLAGS["I should've known"] = (
+    f"Lose {LOSSES_FROM_BEHIND} PvP series after being down in overall points going into the last game.",
+    "match count", series_lost_from_behind, ("emote", "shouldveknown"), LOSSES_FROM_BEHIND)
+FLAGS[TUTORIAL_COMPLETE] = ("Finish the Tutorial.", "milestone", None, ("flag", None))
+FLAGS[TUTORIAL_LOSS] = ("Lose a Tutorial game to Golfbot.", "milestone", None, ("flag", None))
+FLAGS[RULE_PUZZLE_STUDY] = (
+    f"Reach Level {RULE_PUZZLE_STUDY_LEVEL} in Rule Puzzles.", "milestone", None, ("emote", "study"))
+FLAGS["On the bracket"] = (
+    "Finish a game in a tournament.", "tournament", lambda game, seat: not game.get("forfeit"), ("flag", None))
 COUNTED = ("count", "pvp count", "match count")  # the scopes counted up to a number of games
 # a flag's emote, or theme, is for those who have earned it
 FLAG_EMOTES = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "emote"}
@@ -292,7 +315,7 @@ def against_people(match):
     return len(seats) >= 2 and all(isinstance(seat, dict) and seat.get("kind") != "bot" for seat in seats)
 
 
-def standing(results, player):
+def standing(results, player, milestones=None):
     """How this player stands on every flag: {name: (when it was earned (the end of
     the game that earned it), or None; how far along, 0 to 1)}."""
     found = {name: [None, 0] for name in FLAGS}
@@ -322,7 +345,7 @@ def standing(results, player):
                     # (a test may count more than once in a game: JJ and QQ both set off)
                     if scope == "count" or people:
                         counted[name].extend([at] * int(test(game, seat)))
-                elif scope == "any" or (scope == "pvp" and people):
+                elif scope == "any" or (scope == "pvp" and people) or (scope == "tournament" and match.get("tournament")):
                     passed = float(test(game, seat))
                     mark = found[name]
                     mark[1] = max(mark[1], min(passed, 1))
@@ -342,10 +365,12 @@ def standing(results, player):
         elif scope in COUNTED:
             need, times = rest[1], sorted(counted[name])
             found[name] = [times[need - 1] if len(times) >= need else None, min(len(times), need) / need]
+        elif scope == "milestone" and milestones and name in milestones:
+            found[name] = milestones[name]
     return {name: (at, 1 if at is not None else progress) for name, (at, progress) in found.items()}
 
 
-def completion(results):
+def completion(results, milestones=None):
     """How many of the players have earned each flag: ({name: share, 0 to 1}, how many
     players there are). A player is anyone (not Golfbot or a CPU) who has finished a game
     that was not pass & play."""
@@ -357,16 +382,19 @@ def completion(results):
             who = seat.get("id") if isinstance(seat, dict) else None
             if who and seat.get("kind") != "bot" and not str(who).startswith("bot:"):
                 played.setdefault(who, []).append(match)
+    milestones = milestones or {}
+    for player in milestones:
+        played.setdefault(player, [])
     counts = dict.fromkeys(FLAGS, 0)
     for player, matches in played.items():
-        for name, (at, _) in standing(matches, player).items():
+        for name, (at, _) in standing(matches, player, milestones.get(player)).items():
             counts[name] += at is not None
     return {name: (count / len(played) if played else 0) for name, count in counts.items()}, len(played)
 
 
-def earned(results, player):
+def earned(results, player, milestones=None):
     """The flags this player has earned: {name: when (the end of the first game that earned it)}."""
-    return {name: at for name, (at, _) in standing(results, player).items() if at is not None}
+    return {name: at for name, (at, _) in standing(results, player, milestones).items() if at is not None}
 
 
 def everyone_earned(results):

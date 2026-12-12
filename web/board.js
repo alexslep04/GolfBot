@@ -1928,12 +1928,14 @@ function evalChart() {
 }
 const RESULTS_DELAY = 750; // ms between a game's last move and its results
 /** The big result word: sticker letters that celebrate, or droop. */
-function resultTitle(mood, sentence, sub, word = { win: "You Win!", lose: "You Lose", draw: "Draw" }[mood]) {
+function resultTitle(mood, sentence, sub, word = { win: "You Win!", lose: "You Lose", draw: "Draw" }[mood], {
+  key = `${state.id}|${state.round}|${state.status}`,
+  feedback = { win: "win", lose: "lose", draw: "tie" }[mood],
+} = {}) {
   // letters keep their place in the animation when the card redraws (someone readies up)
-  const key = `${state.id}|${state.round}|${state.status}`;
   if (board.resultShown?.key !== key) {
     board.resultShown = { key, at: performance.now() };
-    haptic({ win: "win", lose: "lose", draw: "tie" }[mood]);
+    if (feedback) haptic(feedback);
   }
   const elapsed = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
   const letters = [...word]
@@ -2106,6 +2108,7 @@ function renderRulePuzzle(holder, info, last) {
   const title = last.best ? "Correct: you found the best move" : near ? "Almost: your move was one of the best three" : "Incorrect: there was a better move";
   const sub = last.bot == null ? `You scored ${last.score} pts` : `You ${last.score} pts · ${state.names[1] || "PuzzleBot"} ${last.bot} pts`;
   const signature = JSON.stringify([info.count, last, board.summaryHidden]);
+  const key = `${state.id}|rule-puzzle|${info.count}`;
   patch("summary", holder, signature, () => {
     if (board.summaryHidden)
       return `<div class="summary mini"><button type="button" class="btn small c-p4" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
@@ -2147,11 +2150,27 @@ function renderRulePuzzle(holder, info, last) {
     // (how a move is judged: a note over the buttons, in the panel's own green)
     const judged = `<p class="hint pz-note">Judged on the average margin vs PuzzleBot (your points minus its): luck doesn't count.</p>`;
     const piece = (side) => `<span class="result-ico ${side}">${tilted("puzzlepiece.fill", 26, { key: `result-ico:${side}`, sw: 5, tilt: side === "left" ? -8 : 8, mirror: side === "right" })}</span>`;
-    const heading = resultTitle(mood, title, sub, word).replace(/<span class="word" aria-hidden="true">([^]*?)<\/span>(<small|<\/h2>)/, (_, letters, after) => `<span class="word" aria-hidden="true">${piece("left")}${letters}${piece("right")}</span>${after}`);
+    const progress = last.progress;
+    const animate = board.sawPlay && board.resultShown?.key !== key;
+    const leveledUp = progress && Math.floor(progress.total / progress.per_level) >
+      Math.floor((progress.total - progress.earned) / progress.per_level);
+    const feedback = animate ? (leveledUp || (!progress && last.best) ? "win" : progress?.earned ? "snap" : "lose") : null;
+    const heading = resultTitle(mood, title, sub, word, { key, feedback }).replace(/<span class="word" aria-hidden="true">([^]*?)<\/span>(<small|<\/h2>)/, (_, letters, after) => `<span class="word" aria-hidden="true">${piece("left")}${letters}${piece("right")}</span>${after}`);
+    const level = progress ? puzzleLevelHtml(progress, animate, leveledUp) : "";
     const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
-    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle ${info.count} · Your scores</p><div class="ready-tiles">${tiles}</div>${judged}<div class="stack">${action}</div></div></section>`;
+    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle ${info.count} · Your scores</p><div class="ready-tiles">${tiles}</div>${judged}${level}<div class="stack">${action}</div></div></section>`;
   });
   fitSummary();
+}
+function puzzleLevelHtml({ total, earned, per_level: perLevel }, animate, leveledUp) {
+  const level = Math.floor(total / perLevel) + 1;
+  const current = total % perLevel;
+  const start = ((total - earned) % perLevel) / perLevel;
+  const fillClass = animate && earned ? (leveledUp ? " level-up" : " gain") : "";
+  return `<div class="pz-level">
+    <div class="pz-level-label"><strong>Level ${level}</strong><span>${current} / ${perLevel} to next level</span><b>${earned ? "+" : ""}${earned} pts</b></div>
+    <div class="pz-level-track" role="progressbar" aria-label="Rule Puzzle level ${level}" aria-valuemin="0" aria-valuemax="${perLevel}" aria-valuenow="${current}"><span class="pz-level-fill${fillClass}" style="--pz-from:${start};--pz-to:${current / perLevel}"></span></div>
+  </div>`;
 }
 function renderSummary() {
   if (state.puzzle) return renderPuzzle(); // (its result is told in its own panel)

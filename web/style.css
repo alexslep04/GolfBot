@@ -9417,6 +9417,12 @@ button.deck-card:not(.selected):active {
   animation: spectator-in-left 4s both;
 }
 /* the quick emotes under the standings, dropping down as at the end of a game */
+.tournament-standings {
+  isolation: isolate; /* keep the tucked drawer above the page background */
+}
+.tournament-standings .standings-card {
+  position: relative;
+}
 .cup-emote-anchor {
   display: flex;
   flex-direction: column;
@@ -9774,6 +9780,56 @@ button.deck-card:not(.selected):active {
   gap: 0.6rem;
   padding-inline: 1rem;
   font-size: 2rem;
+}
+.pz-level {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.8rem 0 1.2rem;
+  color: var(--ct);
+  font: 700 1.4rem/1.2 var(--text);
+}
+.pz-level-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.7rem;
+}
+.pz-level-track {
+  overflow: hidden;
+  height: 1.2rem;
+  border: 0.2rem solid var(--c);
+  border-radius: 1rem;
+  background: var(--c2);
+}
+.pz-level-fill {
+  display: block;
+  height: 100%;
+  background: var(--c);
+  transform-origin: left center;
+  transform: scaleX(var(--pz-to));
+}
+.pz-level-fill.gain {
+  animation: pz-level-gain 0.5s ease-out both;
+}
+.pz-level-fill.level-up {
+  animation: pz-level-up 0.85s ease-out both;
+}
+@keyframes pz-level-gain {
+  from { transform: scaleX(var(--pz-from)); }
+  to { transform: scaleX(var(--pz-to)); }
+}
+@keyframes pz-level-up {
+  0% { transform: scaleX(var(--pz-from)); }
+  42%, 60% { transform: scaleX(1); }
+  61% { transform: scaleX(0); }
+  100% { transform: scaleX(var(--pz-to)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pz-level-fill.gain,
+  .pz-level-fill.level-up {
+    animation: none;
+  }
 }
 .rules-in-play + p {
   margin-top: 0.8rem;

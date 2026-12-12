@@ -817,11 +817,26 @@ def grade(spec, steps):
             "expected": told(spec["best_value"] + loss), "best_expected": told(spec["best_value"])}
 
 
+POINTS_PER_LEVEL = 10
+BEST_MOVE_POINTS = 3
+OTHER_TOP_THREE_POINTS = 1
+
+
+def level_progress(totals, result):
+    """Rule Puzzle points from saved grades, including the result just recorded."""
+    best = totals["best"]
+    other_top_three = totals["top3"] - best
+    total = best * BEST_MOVE_POINTS + other_top_three * OTHER_TOP_THREE_POINTS
+    earned = BEST_MOVE_POINTS if result["best"] else OTHER_TOP_THREE_POINTS if result["top3"] else 0
+    return {"total": total, "earned": earned, "per_level": POINTS_PER_LEVEL}
+
+
 class PuzzleResults:
     """Every rule puzzle each player has finished: when, its rule, and how well they played it."""
 
     def __init__(self, history):
         self.db, self.lock = history.connection, history.lock
+        self.progress_saves = 0
         with self.lock, self.db:
             self.db.execute('CREATE TABLE IF NOT EXISTS rule_puzzle_results (id INTEGER PRIMARY KEY, player TEXT NOT NULL, '
                             'at REAL NOT NULL, rule TEXT NOT NULL, accuracy REAL NOT NULL, best INTEGER NOT NULL, loss REAL NOT NULL)')
@@ -839,6 +854,26 @@ class PuzzleResults:
             self.db.execute('INSERT INTO rule_puzzle_results (player, at, rule, accuracy, best, top3, loss) VALUES (?, ?, ?, ?, ?, ?, ?)',
                             (player, time.time() if now is None else now, rule, 100.0 if best else 0.0,
                              int(bool(best)), int(bool(best or top3)), loss))
+            if best or top3:
+                self.progress_saves += 1
+
+    def level_standing(self, level, player=None):
+        """Each player's first time reaching this level and progress toward it."""
+        target = (level - 1) * POINTS_PER_LEVEL
+        where, params = (" AND player=?", (player,)) if player is not None else ("", ())
+        with self.lock:
+            rows = self.db.execute(f"""
+                SELECT player, MIN(CASE WHEN points>=? THEN at END), MAX(points)
+                FROM (
+                    SELECT player, at,
+                           SUM(CASE WHEN best=1 THEN ? ELSE ? END) OVER (
+                               PARTITION BY player ORDER BY at, id ROWS UNBOUNDED PRECEDING
+                           ) AS points
+                    FROM rule_puzzle_results WHERE (best=1 OR top3=1){where}
+                )
+                GROUP BY player
+            """, (target, BEST_MOVE_POINTS, OTHER_TOP_THREE_POINTS, *params)).fetchall()
+        return {owner: (at, min(points / target, 1)) for owner, at, points in rows}
 
     def stats(self, player, now=None):
         """A player's scores over every puzzle and over the last seven days: {"all": {...},

@@ -26,6 +26,7 @@ class MatchHistory:
         self.connection = sqlite3.connect(str(path), check_same_thread=False)
         self.lock = threading.Lock()
         self.saves = 0  # matches saved (or cleared) since opening: a key for what is worked out from them
+        self.milestone_saves = 0
         with self.connection:
             self.connection.execute("CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, host TEXT NOT NULL, guest TEXT, updated REAL NOT NULL, payload TEXT NOT NULL)")
             self.connection.execute("CREATE INDEX IF NOT EXISTS matches_host ON matches(host)")
@@ -33,6 +34,8 @@ class MatchHistory:
             self.connection.execute('CREATE TABLE IF NOT EXISTS match_seats (match_id TEXT NOT NULL, seat INTEGER NOT NULL, browser TEXT NOT NULL, PRIMARY KEY(match_id, seat))')
             self.connection.execute('CREATE TABLE IF NOT EXISTS history_meta (key TEXT PRIMARY KEY, value REAL NOT NULL)')
             self.connection.execute('CREATE TABLE IF NOT EXISTS tournaments (id TEXT PRIMARY KEY, finished_at REAL, payload TEXT NOT NULL)')
+            self.connection.execute('''CREATE TABLE IF NOT EXISTS flag_milestones (
+                player TEXT NOT NULL, flag TEXT NOT NULL, earned_at REAL NOT NULL, PRIMARY KEY(player, flag))''')
             # Older hosts may still have a pre-reset series in memory. Prevent
             # those summaries from repopulating the database after a reset.
             for event in ('INSERT', 'UPDATE'):
@@ -182,6 +185,25 @@ class MatchHistory:
 
     def stats_results(self):
         return self.results()
+
+    def save_flag_milestones(self, player, flags, earned_at):
+        with self.lock, self.connection:
+            before = self.connection.total_changes
+            self.connection.executemany('INSERT OR IGNORE INTO flag_milestones VALUES (?, ?, ?)',
+                                        ((player, flag, earned_at) for flag in flags))
+            if self.connection.total_changes != before:
+                self.milestone_saves += 1
+
+    def flag_milestones(self, player=None):
+        with self.lock:
+            if player is not None:
+                rows = self.connection.execute('SELECT flag, earned_at FROM flag_milestones WHERE player=?', (player,))
+                return dict(rows)
+            rows = self.connection.execute('SELECT player, flag, earned_at FROM flag_milestones')
+            earned = {}
+            for owner, flag, at in rows:
+                earned.setdefault(owner, {})[flag] = at
+            return earned
 
     def clear_history(self):
         """Explicit local maintenance only; never exposed as a public endpoint."""

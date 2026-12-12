@@ -223,6 +223,31 @@ class FlagTests(unittest.TestCase):
         rounds = [game(['', ''], 1, scores=[20, 10]), game(['', ''], 2, scores=[5, 25], series_winner=0)]
         self.assertEqual(flags.standing([match(rounds, rated=True, winner=None)], 'account:me')[know], (None, 0.1))
 
+    def test_ten_pvp_losses_from_behind_unlock_the_emote(self):
+        name = "I should've known"
+        rounds = [game(['', ''], 1, scores=[20, 10]), game(['', ''], 2, scores=[4, 10])]
+        lost = match(rounds, winner=1)
+        self.assertEqual(flags.standing([lost] * 9, 'account:me')[name], (None, 0.9))
+        self.assertEqual(flags.earned([lost] * 10, 'account:me')[name], 2)
+        self.assertEqual(flags.unlocked_emotes([name]), ['shouldveknown'])
+        self.assertNotIn(name, flags.earned([lost] * 10, 'account:them'))
+        exclusions = [
+            match(rounds[-1:], winner=1),
+            match([rounds[0] | {'scores': [10, 10]}, rounds[1]], winner=1),
+            match([rounds[0], rounds[1] | {'series_forfeit': 0}], winner=1),
+            match(rounds, winner=None),
+            match(rounds, (ME, BOT), solo=True, winner=1),
+        ]
+        self.assertEqual(flags.standing(exclusions, 'account:me')[name], (None, 0))
+
+    def test_tournament_flag_counts_the_first_game_played(self):
+        name = "On the bracket"
+        rounds = [game(['', ''], 3), game(['', ''], 7)]
+        self.assertNotIn(name, flags.earned([match(rounds)], 'account:me'))
+        cup = match(rounds, tournament={'id': 'cup'})
+        self.assertEqual(flags.earned([cup], 'account:me')[name], 3)
+        self.assertEqual(flags.unlocked_emotes([name]), [])
+
     def test_how_many_of_the_players_have_each_flag(self):
         cue = game(['fefefefe', 'dxdx'], 7, winner=0)
         results = [match([cue]),  # me (earns Wait for my cue...) against them
@@ -251,8 +276,9 @@ class FlagTests(unittest.TestCase):
 
     def test_what_each_flag_unlocks(self):
         names = list(flags.FLAGS)
-        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'doyouknow', 'dragging', 'gg', 'giveheart', 'goat', 'goodswap', 'gtg', 'isit',
-                                                        'locked', 'pogcat', 'poop', 'ranked', 'rushing', 'save'])
+        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'doyouknow', 'dragging', 'gg', 'giveheart', 'goat',
+                                                        'goodswap', 'gtg', 'isit', 'locked', 'pogcat', 'poop', 'ranked', 'rushing',
+                                                        'save', 'shouldveknown', 'study'])
         self.assertEqual(flags.unlocked(names, 'theme'), ['focus', 'night', 'poker', 'pool'])
         self.assertEqual(flags.FLAG_THEMES, {'poker': "Let's go gambling!", 'pool': 'Adult swim', 'focus': 'Black out!',
                                              'night': 'Just one more game'})
@@ -533,6 +559,28 @@ class FlagServerTests(unittest.TestCase):
         self.assertEqual(claims.claimed(self.room.participants[0]['id']), {"Wait for my cue..."})
         self.assertEqual(claims.claimed(self.room.participants[1]['id']), set())
         self.assertFalse(FlagClaims(store.history).fresh)
+
+    def test_study_emote_unlocks_at_rule_puzzle_level_ten(self):
+        player = self.room.participants[0]['id']
+        path = f'/api/lobbies/{self.id}/emote'
+        name = flags.RULE_PUZZLE_STUDY
+        for at in range(29):
+            self.store.rule_puzzles.record(player, 'royal_pairs', True, True, 0, now=at)
+        for at in (29, 30):
+            self.store.rule_puzzles.record(player, 'royal_pairs', False, True, 1, now=at)
+        self.assertEqual(self.host.get('/api/flags').json()['progress'][name], 98)
+        self.store.rule_puzzles.record(player, 'royal_pairs', False, False, 1, now=31)
+        self.assertEqual(self.host.get('/api/flags').json()['progress'][name], 98)
+        self.assertEqual(self.host.post(path, json={'emote': 'study'}).status_code, 403)
+        self.store.rule_puzzles.record(player, 'royal_pairs', False, True, 1, now=32)
+        result = self.host.get('/api/flags').json()
+        self.assertEqual(result['progress'][name], 100)
+        self.assertIn(name, result['unclaimed'])
+        self.assertIn('study', result['emotes'])
+        self.assertEqual(self.host.post(path, json={'emote': 'study'}).status_code, 200)
+        self.assertNotIn('study', self.guest.get('/api/flags').json()['emotes'])
+        self.store.rule_puzzles.record(player, 'royal_pairs', True, True, 0, now=33)
+        self.assertEqual(self.store.rule_puzzles.level_standing(10)[player], (32, 1))
 
 
 if __name__ == '__main__':

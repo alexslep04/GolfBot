@@ -132,6 +132,22 @@ class TutorialTableTests(unittest.TestCase):
         self.assertGreater(again['version'], state['version'])
         self.assertFalse(any(slot['visible'] for slot in again['game']['players'][0]))
 
+    def test_a_finished_tutorial_awards_flags_without_saving_a_match(self):
+        from flags import TUTORIAL_COMPLETE, TUTORIAL_LOSS
+        from unittest.mock import patch
+
+        self.assertNotIn(TUTORIAL_COMPLETE, self.client.get('/api/flags').json()['earned'])
+        room = self.store.rooms[self.start()['id']]
+        room.game.phase = 'over'
+        with patch.object(GolfGame, 'score', side_effect=lambda seat: [20, 10][seat]):
+            room.record_result()
+        result = self.client.get('/api/flags').json()
+        self.assertEqual(set(result['earned']), {TUTORIAL_COMPLETE, TUTORIAL_LOSS})
+        self.assertEqual(set(result['unclaimed']), {TUTORIAL_COMPLETE, TUTORIAL_LOSS})
+        claimed = self.client.post('/api/flags/claim', json={'flags': [TUTORIAL_LOSS]}).json()
+        self.assertEqual(claimed['unclaimed'], [TUTORIAL_COMPLETE])
+        self.assertEqual(self.store.history.results(), [])
+
     def test_leaving_the_tutorial_closes_it_with_nothing_lost(self):
         state = self.start()
         response = self.client.post(f"/api/lobbies/{state['id']}/leave", json={})

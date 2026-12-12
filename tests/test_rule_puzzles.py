@@ -374,6 +374,8 @@ class PuzzleTests(unittest.TestCase):
         stats = results.stats("me", now)
         self.assertEqual(stats["all"], {"puzzles": 4, "best": 1, "best_score": 25.0, "top3": 3, "top3_of": 4, "top3_score": 75.0})
         self.assertEqual(stats["week"], {"puzzles": 3, "best": 1, "best_score": 33.3, "top3": 2, "top3_of": 3, "top3_score": 66.7})
+        self.assertEqual(rp.level_progress(stats["all"], {"best": False, "top3": True}),
+                         {"total": 5, "earned": 1, "per_level": 10})
         # (the best move is always one of the three, whatever it is recorded with)
         results.record("them", "v10", True, False, 0.0, now)
         self.assertEqual(results.stats("them", now)["all"]["top3_score"], 100.0)
@@ -394,6 +396,8 @@ class PuzzleTests(unittest.TestCase):
         self.assertEqual(results.stats("me", now)["all"], {"puzzles": 4, "best": 1, "best_score": 25.0, "top3": 1, "top3_of": 2, "top3_score": 50.0})
         rp.PuzzleResults(history)  # (opened again: nothing to change)
         self.assertEqual(results.stats("me", now)["all"]["top3_of"], 2)
+        self.assertEqual(rp.level_progress(results.stats("me", now)["all"], {"best": False, "top3": False}),
+                         {"total": 3, "earned": 0, "per_level": 10})
 
 
 class TableTests(unittest.TestCase):
@@ -434,6 +438,7 @@ class TableTests(unittest.TestCase):
         self.assertNotIn("accuracy", last)
         self.assertEqual(last["stats"]["all"], {"puzzles": 1, "best": 1, "best_score": 100.0, "top3": 1, "top3_of": 1, "top3_score": 100.0})
         self.assertEqual(last["stats"]["week"]["puzzles"], 1)
+        self.assertEqual(last["progress"], {"total": 3, "earned": 3, "per_level": 10})
         self.assertIsNone(last["better"])
         self.assertTrue(last["played"])
         # the margin over PuzzleBot, and the best three moves with yours first among them
