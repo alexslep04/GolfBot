@@ -6196,21 +6196,17 @@ button:disabled > .haptic-switch {
   flex-direction: column;
   align-items: flex-end;
 }
-/* (the number is drawn over its unit, where the two overlap) */
 .lead-num {
-  position: relative;
-  z-index: 1;
   display: flex;
   align-items: baseline;
 }
+/* (the unit is drawn over the foot of its number, where the two overlap) */
 .lead-stack > .stk.pts {
   position: relative;
-  z-index: 0;
+  z-index: 1;
   font: 700 1.4rem/1 var(--round);
   --sw: 0.4rem;
-  /* (just under the number's box: the number's edge and shadow, which hang past its box,
-     cross the tops of the letters and no more) */
-  margin: 0.15rem 0.1rem 0 0;
+  margin: -0.45rem 0.1rem 0 0;
 }
 
 .board-row .rate.lead-rate > .ico {
@@ -6230,7 +6226,7 @@ button:disabled > .haptic-switch {
 .board-row:not(.leader-row) .lead-stack > .stk.pts {
   font-size: 1.2rem;
   --sw: 0.35rem;
-  margin-top: 0.15rem;
+  margin-top: -0.35rem;
 }
 .board-row:not(.leader-row) .pz-level-word {
   font-size: 1.35rem;
