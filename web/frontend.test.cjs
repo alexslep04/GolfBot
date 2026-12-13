@@ -1211,6 +1211,8 @@ test('Friends: a guest is asked to sign in; friends show what they are up to, wi
 
 test('Flags: each flag is locked for now, with what it would unlock; You has the emote editor in one Emote Bar box',()=>{
   const h=harness();
+  // (a day when no flag is new: see the test of the new ones below)
+  const day=Date.parse('2027-02-01');h.context.Date=class extends Date{static now(){return day;}};
   const flags=h.run('flagsPaneHtml()');
   assert.equal(flags.match(/class="panel c-fw record-card flag-card"/g).length,h.run('FLAGS.length'));assert.equal(flags.match(/class="record-slot c-fw"/g).length,h.run('FLAGS.length'));assert.match(flags,/<h3>Wait for my cue\.\.\.<\/h3>/);assert.doesNotMatch(flags,/5, 6, 7/);assert.match(flags,/Adult swim/);assert.doesNotMatch(flags,/Rushing\.|Theme: Pool/);
   assert.equal(flags.match(/Not earned yet/g).length,h.run('FLAGS.length'));
@@ -1312,8 +1314,36 @@ test('the emote bar shows the emotes chosen in Settings > Emotes, in their order
   h.run('prefs.emoteWords="ranked,nope,ranked,luck"');assert.equal(bar('words'),'ranked,luck');
 });
 
-test('the latest flag cards are last among those still to do, and one of them earned is last of all (the completed ones are at the bottom)',()=>{
+test('a flag is new for a week: still to do it heads the list, and it wears a NEW pill; completed ones are at the bottom',()=>{
   const h=harness();
+  let day=Date.parse('2026-12-13T12:00:00Z');
+  h.context.Date=class extends Date{static now(){return day;}};
+  const names=()=>[...h.run('flagsPaneHtml()').matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)].sort((a,b)=>Number(a[1])-Number(b[1])).map(card=>card[2]);
+  const added=["I should&#39;ve known","Tutorial complete","Golfbot knows best","Study session","On the bracket","Silly Goose"];
+  // the six added on the 11th and 12th of December are new on the 13th: first, the nearest to done leading
+  // (the rest of them as they are listed), then every other flag by how far along it is
+  h.run('myFlags.earned=[];myFlags.progress={"Silly Goose":40,"On the bracket":0,"Black out!":80,"Good Sport":10}');
+  let order=names();
+  assert.deepEqual(order.slice(0,6),["Silly Goose","I should&#39;ve known","Tutorial complete","Golfbot knows best","Study session","On the bracket"]);
+  assert.deepEqual(order.slice(6,8),["Black out!","Good Sport"]);
+  // each wears the pill, on its card before its name; no other flag does
+  let pane=h.run('flagsPaneHtml()');
+  assert.equal(pane.match(/<span class="flag-new c-s4">NEW<\/span>/g).length,6);
+  for(const name of added) assert.match(pane,new RegExp(`<span class="flag-new c-s4">NEW</span><h3>${name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}</h3>`));
+  assert.doesNotMatch(pane,/flag-new c-s4">NEW<\/span><h3>Black out!/);
+  // a new one completed goes to the bottom with the other completed ones (still wearing its pill)
+  h.run('myFlags.earned=["Silly Goose","Good Sport"]');
+  order=names();
+  assert.equal(order[0],"I should&#39;ve known");assert.deepEqual(order.slice(-2).sort(),["Good Sport","Silly Goose"]);
+  assert.match(h.run('flagsPaneHtml()'),/earned record-card flag-card">[^]*?<span class="flag-new c-s4">NEW<\/span><h3>Silly Goose<\/h3>/);
+  // (new for a week from the day it was added, to the hour: the 11th's are done with at the start of the 18th)
+  assert.equal(h.run('flagIsNew({added:"2026-12-11"})'),true);assert.equal(h.run('flagIsNew({})'),false);
+  day=Date.parse('2026-12-18T00:00:00Z');
+  assert.equal(h.run('flagIsNew({added:"2026-12-11"})'),false);assert.equal(h.run('flagIsNew({added:"2026-12-12"})'),true);
+  day=Date.parse('2026-12-10T00:00:00Z');assert.equal(h.run('flagIsNew({added:"2026-12-11"})'),false); // (not before its day)
+  // once the week is over there is no pill, and the latest additions are listed last among those still to do
+  day=Date.parse('2027-02-01');
+  assert.doesNotMatch(h.run('flagsPaneHtml()'),/flag-new/);
   h.run('myFlags.earned=["Study session"];myFlags.progress={"Study session":100}');
   const html=h.run('flagsPaneHtml()');
   const cards=[...html.matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)]

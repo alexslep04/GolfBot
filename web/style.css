@@ -7822,6 +7822,23 @@ button:disabled > .haptic-switch {
   align-items: center;
   gap: 1.2rem;
 }
+/* a flag added within the week: a NEW pill on the card's top right corner, as a sticker */
+.flag-new {
+  position: absolute;
+  top: -1.5rem;
+  right: -1rem;
+  z-index: 1;
+  padding: 0.25rem 0.9rem 0.15rem;
+  border: 0.3rem solid var(--paper);
+  border-radius: 1.4rem;
+  background: var(--c);
+  color: #fff;
+  font: 700 1.5rem/1.2 var(--round);
+  letter-spacing: 0.06em;
+  box-shadow: 0.2rem 0.2rem 0 var(--shadow);
+  rotate: 8deg;
+  pointer-events: none;
+}
 /* (the note under the flags, on which games count) */
 .flags-note {
   margin-top: 0.4rem;

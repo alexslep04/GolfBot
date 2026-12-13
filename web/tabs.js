@@ -2372,14 +2372,24 @@ const FLAGS = [
   { name: "Under par", reward: "face", emote: "goat", detail: "Finish a Ranked series with a negative total score." },
   // (a secret: how it is earned stays hidden until it is)
   { name: "Chat disabled for 3s.", reward: "word", word: "save", secret: true, detail: "Send the same emote 3 times in a row within 2 seconds while a game is being played." },
-  { name: "I should've known", atEnd: true, reward: "face", emote: "shouldveknown", detail: "Lose 10 PvP series after being down in overall points going into the last game." },
-  { name: "Tutorial complete", atEnd: true, detail: "Finish the Tutorial." },
-  { name: "Golfbot knows best", atEnd: true, detail: "Lose a Tutorial game to Golfbot." },
-  { name: "Study session", atEnd: true, reward: "face", emote: "study", detail: "Reach Level 10 in Rule Puzzles." },
-  { name: "On the bracket", atEnd: true, detail: "Finish a game in a tournament." },
+  { name: "I should've known", atEnd: true, added: "2026-12-11", reward: "face", emote: "shouldveknown", detail: "Lose 10 PvP series after being down in overall points going into the last game." },
+  { name: "Tutorial complete", atEnd: true, added: "2026-12-11", detail: "Finish the Tutorial." },
+  { name: "Golfbot knows best", atEnd: true, added: "2026-12-11", detail: "Lose a Tutorial game to Golfbot." },
+  { name: "Study session", atEnd: true, added: "2026-12-11", reward: "face", emote: "study", detail: "Reach Level 10 in Rule Puzzles." },
+  { name: "On the bracket", atEnd: true, added: "2026-12-11", detail: "Finish a game in a tournament." },
   // (its card stands for all four it unlocks: the Queens as geese, in Your Deck)
-  { name: "Silly Goose", atEnd: true, reward: "card", skin: "goose-qh", rewardName: "4 Queen Card Skins", detail: "Finish 20 PvP games with a Queen in your final hand without activating Q-Q." },
+  { name: "Silly Goose", atEnd: true, added: "2026-12-12", reward: "card", skin: "goose-qh", rewardName: "4 Queen Card Skins", detail: "Finish 20 PvP games with a Queen in your final hand without activating Q-Q." },
 ];
+/*
+ * A flag is new for a week from the day it was added (`added`, above: the day it shipped).
+ * A new one that is still to do heads the list, and every new one wears a NEW pill on its
+ * top right corner. (After its week it is listed as the rest are.)
+ */
+const FLAG_NEW_MS = 7 * 24 * 60 * 60 * 1000;
+function flagIsNew(flag) {
+  const since = flag.added ? Date.now() - Date.parse(flag.added) : NaN;
+  return since >= 0 && since < FLAG_NEW_MS;
+}
 /** The flags you have earned, and what they have unlocked (myFlags, in ui.js), as the server has them. */
 async function loadMyFlags() {
   try {
@@ -2606,16 +2616,21 @@ function flagCardsHtml({ rewards = true, earned = new Set(), only = false, earne
   // each flag is a card exactly as a record's is (only green): its badge on the corner,
   // its name, what it unlocks where a record's number would be with the kind of thing it
   // is right under it, how to earn it, and how many of the players have
-  // (with your progress known, what is left to do comes first, the nearest to done at the
-  // top and down to the ones not started, with the latest additions (atEnd) kept after
-  // those in their own order; the completed ones are at the bottom)
+  // (with your progress known, what is left to do comes first: the new flags (added within
+  // the week: flagIsNew) at the very top, then the rest, each lot with the nearest to done
+  // first and down to the ones not started; once their week is over the latest additions
+  // (atEnd) are kept after the others in their own order; the completed ones are at the
+  // bottom, new or not)
   const pct = (flag) => progress?.[flag.name] || 0;
   const shown = FLAGS.filter((flag) => (!only || earned.has(flag.name)) && (!pick || pick(flag)));
   const done = (flag) => Number(earned.has(flag.name));
-  if (progress) shown.sort((a, b) => done(a) - done(b) || (done(a) ? 0 : Number(!!a.atEnd) - Number(!!b.atEnd) || (a.atEnd ? 0 : pct(b) - pct(a))));
+  const fresh = (flag) => Number(flagIsNew(flag));
+  const last = (flag) => Number(!!flag.atEnd && !flagIsNew(flag));
+  if (progress)
+    shown.sort((a, b) => done(a) - done(b) || (done(a) ? 0 : fresh(b) - fresh(a) || last(a) - last(b) || (last(a) ? 0 : pct(b) - pct(a))));
   const cards = shown.map(
     (flag, i) =>
-      `<div class="record-slot ${earned.has(flag.name) ? earnedColor : color}" style="--i:${i}"><section class="panel ${earned.has(flag.name) ? `${earnedColor} earned` : color} record-card flag-card"><span class="record-ico" role="img" aria-label="${earned.has(flag.name) ? "Earned" : "Not earned yet"}">${tilted(earned.has(flag.name) ? "checkmark.seal.fill" : "hourglass", 40, { key: `flag:${i}` })}${!earned.has(flag.name) && progress ? `<span class="flag-pct">${stickerText(`${progress[flag.name] || 0}%`, { key: `flag-pct:${i}` })}</span>` : ""}</span><h3>${e(flag.name)}</h3>${rewards && flag.reward ? `${art(flag, earned.has(flag.name))}<p class="record-note flag-kind">${flag.rewardName || FLAG_REWARDS[flag.reward]}</p>` : ""}<p${flag.secret && !earned.has(flag.name) ? ' class="flag-secret"' : ""}>${flag.secret && !earned.has(flag.name) ? "???" : e(flag.detail)}</p>${share(flag)}</section></div>`,
+      `<div class="record-slot ${earned.has(flag.name) ? earnedColor : color}" style="--i:${i}"><section class="panel ${earned.has(flag.name) ? `${earnedColor} earned` : color} record-card flag-card"><span class="record-ico" role="img" aria-label="${earned.has(flag.name) ? "Earned" : "Not earned yet"}">${tilted(earned.has(flag.name) ? "checkmark.seal.fill" : "hourglass", 40, { key: `flag:${i}` })}${!earned.has(flag.name) && progress ? `<span class="flag-pct">${stickerText(`${progress[flag.name] || 0}%`, { key: `flag-pct:${i}` })}</span>` : ""}</span>${flagIsNew(flag) ? `<span class="flag-new c-s4">NEW</span>` : ""}<h3>${e(flag.name)}</h3>${rewards && flag.reward ? `${art(flag, earned.has(flag.name))}<p class="record-note flag-kind">${flag.rewardName || FLAG_REWARDS[flag.reward]}</p>` : ""}<p${flag.secret && !earned.has(flag.name) ? ' class="flag-secret"' : ""}>${flag.secret && !earned.has(flag.name) ? "???" : e(flag.detail)}</p>${share(flag)}</section></div>`,
   );
   // two columns, each card only as tall as what is on it, laid out so the columns never
   // end far apart (see balanceColumns)
