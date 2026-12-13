@@ -62,13 +62,13 @@ test('Aces PvP ranks by MMR, escapes names, formats fractional win rate; it load
   // (yellow, with a trophy where the rest, which are green, have their place: no "1")
   assert.equal(html.match(/board-row c-p3/g).length,1);assert.doesNotMatch(html,/leader-trophy|<span class="rank"><span class="stk[^"]*" data-t="1"/);
   assert.match(html,/<span class="rank"><span class="stk[^"]*" data-t="2"[^>]*>2<\/span><\/span>/);
-  assert.match(html,/leader-row"[^>]*>\s*<span class="rank"><span class="tilt"[^>]*><svg[\s\S]*?<\/svg><\/span><\/span>\s*<div class="grow"><strong class="lb-name">[\s\S]*?Alice &lt;admin&gt;<\/span><\/strong><small>Series 3–2–1<\/small><small>Games 11–9–2<\/small><\/div>\s*<b class="rate lead-rate c-p3">/);
+  assert.match(html,/leader-row"[^>]*>\s*<span class="rank"><span class="tilt"[^>]*><svg[\s\S]*?<\/svg><\/span><\/span>\s*<div class="grow"><strong class="lb-name">[\s\S]*?Alice &lt;admin&gt;<\/span><\/strong><small>Series 3W–2L–1D<\/small><small>Games 11W–9L–2D<\/small><\/div>\s*<b class="rate lead-rate c-p3">/);
   assert.equal((html.match(/board-row/g)||[]).length,2);
   assert.match(html,/<button type="button" data-stats-player="account:2" class="list-item board-row c-fw" style="--i:1" aria-label="2\. Bob, 990 MMR, series 1–3–0, games 5–9–0"/);
   // (every row's MMR is in the same big sticker numerals, MMR under it: green in the rows under the leader's)
-  assert.match(html,/<b class="rate lead-rate c-fw"><span class="lead-stack under"><span class="lead-num"><span class="stk[^"]*" data-t="9"[^>]*>9<\/span><span class="stk[^"]*" data-t="9"[^>]*>9<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><\/span><span class="stk[^"]*pts[^"]*" data-t="MMR"[^>]*>MMR<\/span><\/span><\/b>/);assert.match(html,/Series 1–3–0/);assert.match(html,/Games 5–9–0/);
+  assert.match(html,/<b class="rate lead-rate c-fw"><span class="lead-stack under"><span class="lead-num"><span class="stk[^"]*" data-t="9"[^>]*>9<\/span><span class="stk[^"]*" data-t="9"[^>]*>9<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><\/span><span class="stk[^"]*pts[^"]*" data-t="MMR"[^>]*>MMR<\/span><\/span><\/b>/);assert.match(html,/Series 1W–3L–0D/);assert.match(html,/Games 5W–9L–0D/);
   // (the series record on one line, the games record under it)
-  assert.match(html,/<small>Series 1–3–0<\/small><small>Games 5–9–0<\/small>/);
+  assert.match(html,/<small>Series 1W–3L–0D<\/small><small>Games 5W–9L–0D<\/small>/);
   assert.doesNotMatch(html,/still settling|leader-foot/);assert.doesNotMatch(html,/Elo/);
   assert.doesNotMatch(html,/50%|25%|win rate/);
   h.run('acesView="solo"');assert.match(h.run('acesPaneHtml()'),/No solo streaks yet/);
@@ -98,8 +98,8 @@ test('PVP ranks by MMR from series, with games counted apart; Solo is all time',
   const pvp=h.run('leaderboardBody("pvp",{patch:"1.4.0",pvp:[{id:"account:1",label:"Ann",mmr:1040,provisional:false,wins:7,draws:1,losses:4,win_rate:.58,game_rating:1090,games:{wins:30,draws:2,losses:21}},{id:"account:2",label:"Bob",mmr:1012,provisional:true,wins:2,draws:0,losses:5,games:{wins:8,draws:1,losses:19}}]})');
   // (the leader's row is a button to their profile, as any signed-in player's is: their MMR big, in sticker numerals)
   assert.match(pvp,/<button type="button" data-stats-player="account:1" class="list-item board-row c-p3 leader-row" style="--i:0" aria-label="1\. Ann, 1040 MMR, series 7–4–1, games 30–21–2">/);
-  assert.match(pvp,/<small>Series 7–4–1<\/small><small>Games 30–21–2<\/small><\/div>\s*<b class="rate lead-rate c-p3"><span class="lead-stack under"><span class="lead-num"><span class="stk[^"]*" data-t="1"[^>]*>1<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><span class="stk[^"]*" data-t="4"[^>]*>4<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><\/span><span class="stk[^"]*pts[^"]*" data-t="MMR"[^>]*>MMR<\/span><\/span><\/b><svg/); // (MMR under it)
-  assert.match(pvp,/Series 2–5–0/);assert.match(pvp,/Games 8–19–1/);assert.match(pvp,/<b class="rate lead-rate c-fw"><span class="lead-stack under"><span class="lead-num"><span class="stk[^"]*" data-t="1"[^>]*>1<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><span class="stk[^"]*" data-t="1"[^>]*>1<\/span><span class="stk[^"]*" data-t="2"[^>]*>2<\/span><\/span><span class="stk[^"]*pts[^"]*" data-t="MMR"[^>]*>MMR<\/span><\/span><\/b>/);
+  assert.match(pvp,/<small>Series 7W–4L–1D<\/small><small>Games 30W–21L–2D<\/small><\/div>\s*<b class="rate lead-rate c-p3"><span class="lead-stack under"><span class="lead-num"><span class="stk[^"]*" data-t="1"[^>]*>1<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><span class="stk[^"]*" data-t="4"[^>]*>4<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><\/span><span class="stk[^"]*pts[^"]*" data-t="MMR"[^>]*>MMR<\/span><\/span><\/b><svg/); // (MMR under it)
+  assert.match(pvp,/Series 2W–5L–0D/);assert.match(pvp,/Games 8W–19L–1D/);assert.match(pvp,/<b class="rate lead-rate c-fw"><span class="lead-stack under"><span class="lead-num"><span class="stk[^"]*" data-t="1"[^>]*>1<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><span class="stk[^"]*" data-t="1"[^>]*>1<\/span><span class="stk[^"]*" data-t="2"[^>]*>2<\/span><\/span><span class="stk[^"]*pts[^"]*" data-t="MMR"[^>]*>MMR<\/span><\/span><\/b>/);
   // (a rating still settling has no "?" on this board, the leader's or a row's)
   assert.doesNotMatch(pvp,/data-t="\?"|\?<\/span>/);assert.doesNotMatch(h.run('leaderboardBody("pvp",{pvp:[{id:"account:9",label:"Zed",mmr:1500,provisional:true,wins:1,draws:0,losses:0}]})'),/data-t="\?"/);
   // the game rating is not on the board (it is in Advanced stats), and MMR is not tied to a patch
@@ -754,7 +754,7 @@ test('Solo shows best streak with W-L-D (no win rate), and not the current strea
   assert.match(html,/Solo Streaks/);
   assert.match(html,/aria-label="1\. Alice, best streak 8, 6–2–2"/);assert.match(html,/aria-label="2\. Bob, best streak 5, 4–3–0"/);
   assert.doesNotMatch(html,/win rate|60%|57%/);
-  assert.match(html,/<small>6–2–2<\/small>/);
+  assert.match(html,/<small>6W–2L–2D<\/small>/);
   assert.doesNotMatch(html,/Current streak|Best reached|currently|best streak<\/p>/);
   // each row's best streak, by its flame, and no more: the run on now is not on this board
   // (nothing in parentheses after a best streak, in the rows or on the leader's); every one of

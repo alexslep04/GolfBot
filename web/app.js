@@ -4037,6 +4037,8 @@ function leaderboardBody(tab, result) {
   const value = (row) => (puzzles ? row.level : solo ? row.best_streak : row.mmr);
   const record = (row) => `${statNumber(row.wins)}–${statNumber(row.losses)}–${statNumber(row.draws)}`;
   // PVP: W–L–D counts series; the games inside them are counted apart
+  // (as a row shows a record: each number with what it counts, "12W–4L–1D")
+  const tally = (of) => `${statNumber(of.wins)}W–${statNumber(of.losses)}L–${statNumber(of.draws)}D`;
   const gameRecord = (row) => (row.games ? `${statNumber(row.games.wins)}–${statNumber(row.games.losses)}–${statNumber(row.games.draws)}` : "—");
   // Puzzles: how many they have played, and how often their move was the best one
   const played = (row) => `${statNumber(row.puzzles)} ${row.puzzles === 1 ? "puzzle" : "puzzles"}`;
@@ -4054,8 +4056,8 @@ function leaderboardBody(tab, result) {
     puzzles
       ? `<small>${played(row)}</small><small>Best move ${share(row.best_score)}</small>`
       : solo
-        ? `<small>${record(row)}</small>`
-        : `<small>Series ${record(row)}</small><small>Games ${gameRecord(row)}</small>`;
+        ? `<small>${tally(row)}</small>`
+        : `<small>Series ${tally(row)}</small><small>Games ${row.games ? tally(row.games) : "—"}</small>`;
   // The leader's row is a row like the rest (their place, their name, what is under it, and a
   // tap opens them), but yellow, with a trophy where the others have their place, and what they
   // lead with is big, in sticker numerals: the best streak beside its flame, the level beside its puzzle piece, or the MMR.
