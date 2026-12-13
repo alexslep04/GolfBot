@@ -1630,24 +1630,41 @@ test('an offline friend is greyed in its colors, not by a filter, and a wide ava
   assert.ok(widths.every((w)=>w<5.6),String(widths));
 });
 
-test('Rule Puzzle progress shows rollover and plays feedback once for each result',()=>{
+test('Rule Puzzle progress: the points earned take the verdict\'s place, the level and its bar are drawn as they stand, and each result plays once',()=>{
   const h=harness();
-  h.run(`fitSummary=()=>{}; globalThis.cues=[]; haptic=kind=>cues.push(kind);
+  h.run(`fitSummary=()=>{}; globalThis.cues=[]; haptic=kind=>cues.push(kind); globalThis.played=[]; playPuzzleLevel=(meter,progress)=>played.push(progress.total+':'+progress.earned);
     globalThis.resultHolder=document.createElement('div'); board.signatures={};board.sawPlay=true;
     state={id:'table',names:['Me','PuzzleBot']};`);
+  // (the harness's elements find nothing: the meter is looked for by what was drawn)
+  h.run(`resultHolder.querySelector=(selector)=>selector==='[data-pz-level]'&&/data-play="1"/.test(resultHolder.innerHTML)?{dataset:{play:'1'}}:null`);
   const draw=(count,total,earned)=>h.run(`renderRulePuzzle(resultHolder,{rule:'holdem',count:${count}},
     {best:${earned === 3},top3:${earned > 0},score:9,bot:20,progress:{total:${total},earned:${earned},per_level:10}});
     resultHolder.innerHTML`);
+  const text=(html)=>html.replace(/<[^>]+>/g,'');
   const gain=draw(1,9,1);
-  assert.match(gain,/Level 1<\/strong><span>9 \/ 10 to next level<\/span><b>\+1 pts/);
-  assert.match(gain,/class="pz-level-fill gain" style="--pz-from:0\.8;--pz-to:0\.9"/);
+  // what this puzzle earned, where "Incorrect" was; then the level, above the note on how a move is judged
+  assert.match(gain,/<div class="ready-tiles"><div class="ready-tile c-p4 pz-earned" data-pz-earned><span class="tile-points">[^]*?data-t="\+"[^]*?data-t="1"[^]*?class="stk pts" data-t="pts"[^]*?<span class="name">Earned<\/span><\/span><small class="tile-tally">This puzzle<\/small><\/div>/);
+  assert.doesNotMatch(gain,/pz-verdict/);
+  assert.ok(gain.indexOf('data-pz-level')<gain.indexOf('pz-note'));assert.ok(gain.indexOf('class="ready-tiles"')<gain.indexOf('data-pz-level'));
+  // the bar as it stands, with how far the next level is over it and the level at its end
+  assert.match(gain,/<div class="pz-level" data-play="1" data-pz-level>\s*<div class="pz-level-bar">\s*<p class="pz-level-label" data-pz-left>1 more point to level up!<\/p>\s*<div class="pz-level-track" role="progressbar" aria-label="Rule Puzzle level 1" aria-valuemin="0" aria-valuemax="10" aria-valuenow="9"><span class="pz-level-fill" style="--pz-to:0\.9"><\/span><\/div>/);
+  assert.match(gain,/<div class="pz-level-badge c-p3" role="img" aria-label="Level 1"><span class="pz-level-word">[^]*?data-t="level"[^]*?<span class="pz-level-num" data-pz-num>[^]*?data-t="1"/);
   const rollover=draw(2,12,3);
-  assert.match(rollover,/Level 2<\/strong><span>2 \/ 10 to next level<\/span><b>\+3 pts/);
-  assert.match(rollover,/class="pz-level-fill level-up" style="--pz-from:0\.9;--pz-to:0\.2"/);
+  assert.match(rollover,/data-pz-left>8 more points to level up!</);assert.match(rollover,/aria-label="Level 2"/);assert.match(rollover,/class="pz-level-fill" style="--pz-to:0\.2"/);
+  assert.match(text(rollover.match(/pz-earned[^]*?<\/div>/)[0]),/\+3pts/);
+  // the same result drawn again is not played again; one with no points is not played at all (and says 0, in red)
   h.run('board.signatures={};');
-  assert.doesNotMatch(draw(2,12,3),/pz-level-fill level-up/);
-  assert.doesNotMatch(draw(3,12,0),/pz-level-fill (gain|level-up)/);
-  assert.equal(h.run('cues.join()'),'snap,win,lose');
+  assert.doesNotMatch(draw(2,12,3),/data-play/);
+  const none=draw(3,12,0);
+  assert.doesNotMatch(none,/data-play/);assert.match(none,/<div class="ready-tile c-p2 pz-earned" data-pz-earned>/);assert.match(text(none.match(/pz-earned[^]*?<\/div>/)[0]),/^[^+]*0pts/);
+  // (a bar with nothing in it yet has no filling drawn)
+  assert.match(draw(4,20,1),/class="pz-level-fill empty" style="--pz-to:0"[^]*?/);assert.match(h.run('resultHolder.innerHTML'),/data-pz-left>10 more points to level up!</);
+  assert.equal(h.run('cues.join()'),'snap,win,lose,win');
+  assert.deepEqual([...h.run('played')],['9:1','12:3','20:1']);
+  // without points kept (no progress told), the verdict stands as it did
+  h.run('board.signatures={};');
+  const plain=h.run(`renderRulePuzzle(resultHolder,{rule:'holdem',count:9},{best:false,top3:false,score:9,bot:20});resultHolder.innerHTML`);
+  assert.match(plain,/pz-verdict[^]*?<span class="name">Incorrect<\/span>/);assert.doesNotMatch(plain,/pz-earned|data-pz-level/);
 });
 
 test('a rule puzzle result lists the best three moves by margin against PuzzleBot (lower is better), each by its place, and marks yours',()=>{

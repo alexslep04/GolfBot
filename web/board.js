@@ -2154,8 +2154,12 @@ function renderRulePuzzle(holder, info, last) {
     // this puzzle is right, almost right (a gray dash) or wrong; then the two scores, the share of your puzzles
     // where you made the best move and the share where your move was among the best three
     const verdict = `<div class="ready-tile ${last.best ? "c-p4" : "c-p2"} pz-verdict${near ? " near" : ""}"><span class="tile-points">${tilted(last.best ? "checkmark.circle.fill" : near ? "minus.circle.fill" : "xmark.circle.fill", 34, { key: "pz-verdict", idle: false })}</span><span class="who"><span class="name">${last.best ? "Correct" : near ? "Almost" : "Incorrect"}</span></span><small class="tile-tally">This puzzle</small></div>`;
+    // (with points kept for the player: what this puzzle earned takes the verdict's place, in its
+    // color: these are the points that fly into the level's bar below)
+    const got = last.progress?.earned;
+    const earnedTile = got == null ? "" : `<div class="ready-tile ${got ? "c-p4" : "c-p2"} pz-earned" data-pz-earned><span class="tile-points">${stickerText(`${got ? "+" : ""}${got}`, { split: true, idle: false })}${stickerText("pts", { cls: "pts", idle: false })}</span><span class="who"><span class="name">Earned</span></span><small class="tile-tally">This puzzle</small></div>`;
     const tiles =
-      verdict +
+      (earnedTile || verdict) +
       tile("c-p1", percent(stats.all?.best_score), "Best move", week(stats.week?.best_score)) +
       tile("c-p3", percent(stats.all?.top3_score), "Top 3 move", week(stats.week?.top3_score));
     const sticker = (attrs, color, symbol, label, size = 30) =>
@@ -2191,21 +2195,211 @@ function renderRulePuzzle(holder, info, last) {
       Math.floor((progress.total - progress.earned) / progress.per_level);
     const feedback = animate ? (leveledUp || (!progress && last.best) ? "win" : progress?.earned ? "snap" : "lose") : null;
     const heading = resultTitle(mood, title, sub, word, { key, feedback }).replace(/<span class="word" aria-hidden="true">([^]*?)<\/span>(<small|<\/h2>)/, (_, letters, after) => `<span class="word" aria-hidden="true">${piece("left")}${letters}${piece("right")}</span>${after}`);
-    const level = progress ? puzzleLevelHtml(progress, animate, leveledUp) : "";
+    const level = progress ? puzzleLevelHtml(progress, animate) : "";
     const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
-    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle ${info.count} · Your scores</p><div class="ready-tiles">${tiles}</div>${judged}${level}<div class="stack">${action}</div></div></section>`;
+    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle ${info.count} · Your scores</p><div class="ready-tiles">${tiles}</div>${level}${judged}<div class="stack">${action}</div></div></section>`;
   });
   fitSummary();
+  // (the points just earned fly into the bar, once, the first time this result is shown)
+  const meter = holder.querySelector?.("[data-pz-level]");
+  if (meter?.dataset.play) {
+    delete meter.dataset.play;
+    playPuzzleLevel(meter, last.progress);
+  }
 }
-function puzzleLevelHtml({ total, earned, per_level: perLevel }, animate, leveledUp) {
+/** "5 more points to level up!": how far the next level is. */
+const puzzleLevelLeft = (left) => `${left} more ${left === 1 ? "point" : "points"} to level up!`;
+/**
+ * A player's Rule Puzzle level: how far the next one is, over a bar filled that far, and
+ * the level itself at the bar's end, in sticker letters. Drawn as it stands; the first
+ * time a result is shown (`animate`) with points earned, playPuzzleLevel then winds it
+ * back to how it stood before them and plays them in.
+ */
+function puzzleLevelHtml({ total, earned, per_level: perLevel }, animate) {
   const level = Math.floor(total / perLevel) + 1;
   const current = total % perLevel;
-  const start = ((total - earned) % perLevel) / perLevel;
-  const fillClass = animate && earned ? (leveledUp ? " level-up" : " gain") : "";
-  return `<div class="pz-level">
-    <div class="pz-level-label"><strong>Level ${level}</strong><span>${current} / ${perLevel} to next level</span><b>${earned ? "+" : ""}${earned} pts</b></div>
-    <div class="pz-level-track" role="progressbar" aria-label="Rule Puzzle level ${level}" aria-valuemin="0" aria-valuemax="${perLevel}" aria-valuenow="${current}"><span class="pz-level-fill${fillClass}" style="--pz-from:${start};--pz-to:${current / perLevel}"></span></div>
+  return `<div class="pz-level"${animate && earned ? ' data-play="1"' : ""} data-pz-level>
+    <div class="pz-level-bar">
+      <p class="pz-level-label" data-pz-left>${puzzleLevelLeft(perLevel - current)}</p>
+      <div class="pz-level-track" role="progressbar" aria-label="Rule Puzzle level ${level}" aria-valuemin="0" aria-valuemax="${perLevel}" aria-valuenow="${current}"><span class="pz-level-fill${current ? "" : " empty"}" style="--pz-to:${current / perLevel}"></span></div>
+    </div>
+    <div class="pz-level-badge c-p3" role="img" aria-label="Level ${level}"><span class="pz-level-word">${stickerText("level", { idle: false })}</span><span class="pz-level-num" data-pz-num>${stickerText(String(level), { idle: false })}</span></div>
   </div>`;
+}
+/*
+ * The points a puzzle earned, played into the level's bar: each point leaves the Earned
+ * tile as a small sticker, is tossed over to the end of the bar's filling, and on
+ * landing there the filling grows by a point (the bar gives a little under it, a few
+ * sparks fly, the words above count down). A point that fills the bar is a level up: the
+ * filling glows and empties, the old level leaves upward as the new one drops into its
+ * place with a burst round it, and any points left go into the new bar.
+ * Everything is drawn in its final state first (puzzleLevelHtml), so with motion reduced,
+ * or should any of this fail, the bar simply stands as it should.
+ */
+const PZ_LEVEL = { wait: 620, gap: 190, flight: 620, levelUp: 760 };
+function playPuzzleLevel(meter, progress) {
+  const { total, earned, per_level: perLevel } = progress || {};
+  if (!earned || !perLevel || reducedMotion.matches || !meter.animate) return;
+  const panel = meter.closest(".summary-panel") || meter.parentElement;
+  const tile = panel.querySelector("[data-pz-earned]"),
+    fill = meter.querySelector(".pz-level-fill"),
+    track = meter.querySelector(".pz-level-track"),
+    words = meter.querySelector("[data-pz-left]"),
+    badge = meter.querySelector(".pz-level-badge"),
+    num = meter.querySelector("[data-pz-num]");
+  if (!tile || !fill || !track || !words || !badge || !num) return;
+  const before = total - earned;
+  const levelOf = (points) => Math.floor(points / perLevel) + 1;
+  const setFill = (points, glide = true) => {
+    const at = points % perLevel;
+    fill.classList.toggle("live", glide);
+    fill.classList.toggle("empty", at === 0);
+    fill.style.setProperty("--pz-to", at / perLevel);
+  };
+  const setWords = (text) => {
+    words.textContent = text;
+    words.animate([{ scale: "1" }, { scale: "1.1" }, { scale: "1" }], { duration: 260, easing: "ease-out" });
+  };
+  // wound back to how it stood before these points
+  setFill(before, false);
+  words.textContent = puzzleLevelLeft(perLevel - (before % perLevel));
+  const climbing = levelOf(total) > levelOf(before);
+  let old = null;
+  if (climbing) {
+    old = document.createElement("span");
+    old.className = "pz-level-num old";
+    old.innerHTML = stickerText(String(levelOf(before)), { idle: false });
+    badge.append(old);
+    num.style.opacity = "0";
+  }
+  const alive = () => meter.isConnected;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+  // what flies (the points, their sparks, the level's ring) is laid over the panel on a layer
+  // of its own, which cuts it off at the panel's edges: nothing of it adds to what scrolls
+  const fx = document.createElement("span");
+  fx.className = "pz-fx";
+  panel.append(fx);
+  /** Where something is, within that layer. */
+  const spot = (el) => {
+    const box = fx.getBoundingClientRect(),
+      r = el.getBoundingClientRect();
+    return { x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height };
+  };
+  /** A few sparks thrown out from a point, in the given colors. */
+  const sparks = (x, y, colors, count, reach) => {
+    for (let i = 0; i < count; i++) {
+      const dot = document.createElement("span");
+      dot.className = "pz-spark";
+      dot.style.cssText = `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;background:${colors[i % colors.length]}`;
+      fx.append(dot);
+      // (evenly round, each a little off its place, so no two bursts look alike)
+      const turn = (i / count) * Math.PI * 2 + ((i * 7) % 5) * 0.21,
+        far = reach * rem * (0.65 + ((i * 3) % 4) * 0.14);
+      dot.animate(
+        [
+          { transform: "translate(-50%, -50%) scale(1)", opacity: 1 },
+          { transform: `translate(calc(-50% + ${(Math.cos(turn) * far).toFixed(1)}px), calc(-50% + ${(Math.sin(turn) * far).toFixed(1)}px)) scale(0.2)`, opacity: 0 },
+        ],
+        { duration: 460 + (i % 3) * 70, easing: "cubic-bezier(0.15, 0.7, 0.3, 1)", fill: "forwards" },
+      ).finished.then(() => dot.remove(), () => dot.remove());
+    }
+  };
+  /** The bar gives under a point landing on it, and springs back. */
+  const bump = (much = 1) =>
+    track.animate(
+      [{ transform: "none" }, { transform: `translateY(${0.14 * much}rem) scale(${1 + 0.012 * much}, ${1 - 0.16 * much})`, offset: 0.28 }, { transform: `translateY(${-0.05 * much}rem) scale(1, ${1 + 0.07 * much})`, offset: 0.62 }, { transform: "none" }],
+      { duration: 420, easing: "ease-out" },
+    );
+  /** The level changes: the old number leaves upward, the new one drops in with a burst. */
+  const levelUp = () => {
+    haptic("win");
+    setWords("Level up!");
+    fill.animate([{ filter: "brightness(1)" }, { filter: "brightness(1.35)", offset: 0.4 }, { filter: "brightness(1)", opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 520, easing: "ease-out" }).finished.then(() => alive() && setFill(0, false), () => {});
+    bump(1.6);
+    old?.animate([{ transform: "none", opacity: 1 }, { transform: "translateY(-75%) rotate(-10deg) scale(0.6)", opacity: 0 }], { duration: 300, easing: "cubic-bezier(0.5, 0, 0.9, 0.5)", fill: "forwards" }).finished.then(() => old.remove(), () => old.remove());
+    num.style.opacity = "";
+    num.animate(
+      [
+        { transform: "translateY(70%) rotate(8deg) scale(0.3)", opacity: 0 },
+        { transform: "translateY(-14%) rotate(-5deg) scale(1.28)", opacity: 1, offset: 0.5 },
+        { transform: "translateY(4%) rotate(2deg) scale(0.95)", offset: 0.74 },
+        { transform: "none" },
+      ],
+      { duration: 700, delay: 140, easing: "cubic-bezier(0.3, 0.7, 0.3, 1)", fill: "backwards" },
+    );
+    meter.querySelector(".pz-level-word")?.animate([{ transform: "none" }, { transform: "translateY(-0.5rem) rotate(-4deg)", offset: 0.4 }, { transform: "none" }], { duration: 520, delay: 180, easing: "ease-out" });
+    const at = spot(badge);
+    const ring = document.createElement("span");
+    ring.className = "pz-ring";
+    ring.style.cssText = `left:${(at.x + at.w / 2).toFixed(1)}px;top:${(at.y + at.h / 2).toFixed(1)}px`;
+    fx.append(ring);
+    ring.animate([{ transform: "translate(-50%, -50%) scale(0.3)", opacity: 0.9 }, { transform: "translate(-50%, -50%) scale(1.5)", opacity: 0 }], { duration: 620, delay: 200, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)", fill: "both" }).finished.then(() => ring.remove(), () => ring.remove());
+    setTimeout(() => alive() && sparks(at.x + at.w / 2, at.y + at.h / 2, ["var(--p3)", "var(--paper)", "var(--p3)", "var(--p4)"], 12, 4.2), 260);
+  };
+  /** Point `i` of those earned (from 1) lands: the filling takes it in. */
+  const land = (i, x, y) => {
+    if (!alive()) return;
+    const points = before + i;
+    haptic("tap");
+    sparks(x, y, ["var(--paper)", "var(--c)"], 5, 1.7);
+    if (points % perLevel === 0) {
+      // (the bar's last point: full, and so a level up)
+      fill.classList.add("live");
+      fill.classList.remove("empty");
+      fill.style.setProperty("--pz-to", 1);
+      setTimeout(() => alive() && levelUp(), 240);
+      // (the words for the new bar, once the level has had its moment)
+      setTimeout(() => alive() && i === earned && setWords(puzzleLevelLeft(perLevel)), 240 + PZ_LEVEL.levelUp);
+    } else {
+      setFill(points);
+      bump();
+      setWords(puzzleLevelLeft(perLevel - (points % perLevel)));
+    }
+    track.setAttribute("aria-valuenow", points % perLevel);
+  };
+  /** Point `i` is tossed from the tile to the end of the bar's filling. */
+  const toss = (i) => {
+    if (!alive()) return;
+    const from = spot(tile.querySelector(".tile-points") || tile),
+      bar = spot(track),
+      height = fill.offsetHeight || bar.h,
+      over = (height - bar.h) / 2;
+    // (where the filling will end once this point is in it; the last of a bar lands at its far end)
+    const share = (((before + i - 1) % perLevel) + 1) / perLevel;
+    const x1 = bar.x - over + height + share * (bar.w + over * 2 - height) - height / 2,
+      y1 = bar.y + bar.h / 2;
+    const x0 = from.x + from.w / 2,
+      y0 = from.y + from.h / 2;
+    const orb = document.createElement("span");
+    orb.className = `pz-orb ${tile.classList.contains("c-p2") ? "c-p2" : "c-p4"}`;
+    orb.innerHTML = `<span>+1</span>`;
+    orb.style.cssText = `left:${x0.toFixed(1)}px;top:${y0.toFixed(1)}px`;
+    fx.append(orb);
+    const timing = { duration: PZ_LEVEL.flight, fill: "forwards" };
+    // across at an even pace, and up then down on its own: together, a toss
+    orb.animate([{ transform: "translateX(0)" }, { transform: `translateX(${(x1 - x0).toFixed(1)}px)` }], { ...timing, easing: "cubic-bezier(0.4, 0, 0.6, 1)" });
+    const lift = Math.max(1.8 * rem, Math.abs(y1 - y0) * 0.28);
+    orb.firstElementChild.animate(
+      [
+        { transform: "translate(-50%, -50%) translateY(0) scale(0.3)", opacity: 0, easing: "cubic-bezier(0.2, 0.7, 0.4, 1)" },
+        { transform: `translate(-50%, -50%) translateY(${(-lift).toFixed(1)}px) scale(1.15)`, opacity: 1, offset: 0.38, easing: "cubic-bezier(0.6, 0, 0.9, 0.6)" },
+        { transform: `translate(-50%, -50%) translateY(${(y1 - y0).toFixed(1)}px) scale(0.75)`, opacity: 1 },
+      ],
+      timing,
+    ).finished.then(() => {
+      orb.remove();
+      land(i, x1, y1);
+    }, () => orb.remove());
+  };
+  // the tile's number jumps as its points leave it, one after another (those after a level up wait for it)
+  tile.querySelector(".tile-points")?.animate([{ transform: "none" }, { transform: "scale(1.22) rotate(-4deg)", offset: 0.35 }, { transform: "none" }], { duration: 420, delay: PZ_LEVEL.wait - 120, easing: "cubic-bezier(0.34, 1.5, 0.64, 1)" });
+  let at = PZ_LEVEL.wait;
+  for (let i = 1; i <= earned; i++) {
+    setTimeout(toss, at, i);
+    at += PZ_LEVEL.gap + ((before + i) % perLevel === 0 ? PZ_LEVEL.levelUp : 0);
+  }
+  // (the layer goes once the last of it has landed and settled)
+  setTimeout(() => fx.remove(), at + PZ_LEVEL.flight + PZ_LEVEL.levelUp + 900);
 }
 function renderSummary() {
   if (state.puzzle) return renderPuzzle(); // (its result is told in its own panel)

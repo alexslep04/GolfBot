@@ -10056,58 +10056,140 @@ button.deck-card:not(.selected):active {
   padding-inline: 1rem;
   font-size: 2rem;
 }
+/* A player's Rule Puzzle level, under their scores: how far the next level is, over a bar
+   filled that far, with the level itself at the bar's end in sticker letters (as in Figma).
+   The bar is an outline; its filling is a pill of the panel's color in a white edge, a
+   little taller than the bar, so it stands proud of it. */
 .pz-level {
+  position: relative;
   display: grid;
-  gap: 0.5rem;
-  margin: 0.8rem 0 1.2rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 1rem;
+  margin: 0.6rem 0.2rem 1rem;
   color: var(--ct);
-  font: 700 1.4rem/1.2 var(--text);
+}
+.pz-level-bar {
+  display: grid;
+  gap: 0.7rem;
+  padding-bottom: 0.9rem;
 }
 .pz-level-label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.25rem 0.7rem;
+  margin: 0;
+  text-align: center;
+  font: 700 1.5rem/1.2 var(--text);
 }
 .pz-level-track {
-  overflow: hidden;
-  height: 1.2rem;
-  border: 0.2rem solid var(--c);
-  border-radius: 1rem;
-  background: var(--c2);
+  --edge: 0.35rem; /* the bar's outline */
+  --proud: 0.35rem; /* how far the filling stands past it, all round */
+  --fill-h: calc(1.5rem + var(--proud) * 2);
+  position: relative;
+  box-sizing: border-box;
+  height: 1.5rem;
+  border: var(--edge) solid color-mix(in srgb, var(--c) 60%, var(--c2));
+  border-radius: 99rem;
 }
+/* (--pz-to: how full, 0 to 1. Never narrower than it is tall, so it is always a whole pill;
+   with nothing in it, it is not drawn. `live` while points are played in: it grows with a spring.) */
 .pz-level-fill {
-  display: block;
-  height: 100%;
+  position: absolute;
+  left: calc(-1 * (var(--edge) + var(--proud)));
+  top: 50%;
+  box-sizing: border-box;
+  height: var(--fill-h);
+  width: calc(var(--fill-h) + var(--pz-to, 0) * (100% + 2 * (var(--edge) + var(--proud)) - var(--fill-h)));
+  translate: 0 -50%;
+  border: 0.4rem solid var(--paper);
+  border-radius: 99rem;
   background: var(--c);
-  transform-origin: left center;
-  transform: scaleX(var(--pz-to));
+  box-shadow: 0.15rem 0.15rem 0 var(--shadow);
 }
-.pz-level-fill.gain {
-  animation: pz-level-gain 0.5s ease-out both;
+.pz-level-fill.live {
+  transition: width 0.5s cubic-bezier(0.34, 1.45, 0.5, 1);
 }
-.pz-level-fill.level-up {
-  animation: pz-level-up 0.85s ease-out both;
+.pz-level-fill.empty {
+  opacity: 0;
 }
-@keyframes pz-level-gain {
-  from { transform: scaleX(var(--pz-from)); }
-  to { transform: scaleX(var(--pz-to)); }
+/* the level: "level" over its number, yellow sticker letters, the number the bigger */
+.pz-level-badge {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  --fill: var(--c);
+  --stroke: var(--paper);
+  rotate: -3deg;
 }
-@keyframes pz-level-up {
-  0% { transform: scaleX(var(--pz-from)); }
-  42%, 60% { transform: scaleX(1); }
-  61% { transform: scaleX(0); }
-  100% { transform: scaleX(var(--pz-to)); }
+.pz-level-word {
+  font: 700 1.7rem/1 var(--round);
+  --sw: 0.5rem;
 }
-@media (prefers-reduced-motion: reduce) {
-  .pz-level-fill.gain,
-  .pz-level-fill.level-up {
-    animation: none;
-  }
+/* (the number overlaps the foot of the word, and is drawn over it) */
+.pz-level-num {
+  position: relative;
+  z-index: 1;
+  margin-top: -0.5rem;
+  font: 700 4rem/0.95 var(--round);
+  --sw: 0.75rem;
+}
+/* (the level being left, while the new one comes in: in its place, over it) */
+.pz-level-num.old {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  translate: -50% 0;
+}
+/* A point on its way from the Earned tile to the bar (playPuzzleLevel, board.js): a small
+   sticker, laid over the panel; and what its landing throws up. */
+.rule-puzzle-result .summary-panel {
+  position: relative;
+}
+.pz-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.pz-orb,
+.pz-spark,
+.pz-ring {
+  position: absolute;
+  pointer-events: none;
+}
+.pz-orb > span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  min-width: 2.6rem;
+  height: 2.6rem;
+  padding: 0 0.5rem;
+  box-sizing: border-box;
+  border: 0.3rem solid var(--paper);
+  border-radius: 99rem;
+  background: var(--c);
+  color: var(--paper);
+  font: 700 1.4rem/1 var(--round);
+  box-shadow: 0.2rem 0.2rem 0 var(--shadow);
+  white-space: nowrap;
+}
+.pz-spark {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+}
+.pz-ring {
+  width: 7rem;
+  height: 7rem;
+  border: 0.5rem solid var(--p3);
+  border-radius: 50%;
 }
 .rules-in-play + p {
   margin-top: 0.8rem;
+}
+/* this puzzle's points, where the others have their percentage (its number jumps as they leave it) */
+.pz-earned .tile-points {
+  transform-origin: 50% 70%;
 }
 /* this puzzle: a check or a cross where the others have their percentage */
 .pz-verdict .tile-points {
