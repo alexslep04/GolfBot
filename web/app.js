@@ -808,7 +808,7 @@ function closeSocial() {
   socialSignature = "";
 }
 function queueLabel() {
-  const queue = presenceState.queue;
+  const queue = shownQueue();
   if (queue?.status === "waiting") return "In queue… tap to leave";
   if (queue?.status === "offer") return "Match found!";
   return ""; // how many are waiting shows as the count on the button's corner
@@ -869,7 +869,8 @@ function renderHomeLive() {
 }
 function renderQueueBanner() {
   const banner = document.getElementById("queue-banner");
-  const queue = presenceState.queue;
+  // (a match being accepted for the player shows as the queue still does: see quietOffer)
+  const queue = shownQueue();
   const onBoard = page === "room" && !!state?.game;
   const offering = queue?.status === "offer";
   // at the table the waiting pill only drops in when its sparkle is tapped (an offer always shows)
@@ -1204,9 +1205,19 @@ async function answerQueueOffer(accept, offer = presenceState.queue.id) {
  * table (playing Golfbot, on a puzzle, watching a game) is asked as ever: accepting
  * would take them from it. Each offer is answered for once, so one that could not be
  * accepted is left for its Accept button.
+ *
+ * Such a match is never put to the player: no "Match found!", no Accept, no "Waiting for
+ * …". The pill and Start a Game go on saying they are in the queue (quietOffer,
+ * shownQueue), and the table opens once the other player has accepted too. Should that
+ * player decline instead, they are simply still in the queue.
  */
-let autoAccepted = null; // the offer last accepted this way
+let autoAccepted = null, // the offer last accepted this way
+  autoAcceptFailed = null; // one that could not be: it is shown, for its Accept button
 const inMenus = () => page !== "room";
+/** Whether `queue` holds a match that is accepted for the player, and so is not shown to them. */
+const quietOffer = (queue = presenceState.queue) => !!prefs.autoAccept && queue?.status === "offer" && inMenus() && queue.id !== autoAcceptFailed;
+/** The queue as the player is shown it: a match being accepted for them is still "In queue". */
+const shownQueue = (queue = presenceState.queue) => (quietOffer(queue) ? { ...queue, status: "waiting" } : queue);
 async function autoAcceptOffer() {
   const queue = presenceState.queue;
   if (!prefs.autoAccept || queue?.status !== "offer" || queue.accepted || queue.id === autoAccepted) return;
@@ -1214,10 +1225,12 @@ async function autoAcceptOffer() {
   autoAccepted = queue.id;
   try {
     await answerQueueOffer(true, queue.id);
-    socialSignature = "";
-    renderQueueBanner();
-    renderSocial();
-  } catch {}
+  } catch {
+    autoAcceptFailed = queue.id;
+  }
+  socialSignature = "";
+  renderQueueBanner();
+  renderSocial();
 }
 async function enterQueueMatch() {
   if (queueEntering) return;
@@ -1331,6 +1344,7 @@ async function pollPresence() {
   presenceBusy = true;
   try {
     const queued = queueSizeSeen;
+    const quiet = quietOffer();
     presenceState = await api("/api/presence", "POST", {
       username: name(),
       avatar: session.avatar,
@@ -1345,7 +1359,10 @@ async function pollPresence() {
     renderQueueBanner();
     // a tournament match that is ready takes its players to their table
     await followTournament();
-    if (presenceState.queue?.notice) toast(presenceState.queue.notice);
+    // (a match the player was never shown, called off or declined: they are still in the queue,
+    // as far as they knew they always were, so there is nothing to tell them)
+    const notice = presenceState.queue?.notice;
+    if (notice && !(quiet && presenceState.queue.status === "waiting")) toast(notice);
     if (
       presenceState.queue?.status === "matched" &&
       presenceState.queue.room_id !== session.room_id
@@ -3212,7 +3229,7 @@ function cardGallery() {
     Array.from({ length: 13 }, (_, i) => {
       const card = { rank: i + 1, label: labels[i + 1] || String(i + 1), suit };
       const tilt = HAND_TILT[0][(row * 13 + i) % 6];
-      return `<button type="button" class="slot gallery-slot is-face" style="--rot:${tilt}deg" aria-label="${e(cardName(card))}"><span class="shadow"></span><span class="card"><span class="card-flip">${faceHtml(card, true)}</span></span></button>`;
+      return `<button type="button" class="slot gallery-slot is-face" style="--rot:${tilt}deg" aria-label="${e(cardName(card))}"><span class="shadow"></span><span class="card"><span class="card-flip">${faceHtml(card)}</span></span></button>`;
     }),
   );
   show(
@@ -3902,7 +3919,7 @@ const RULE_EXAMPLES = {
 function exampleHand(cards) {
   return `<div class="example-hand" role="img" aria-label="${e(cards.map(value => value || "face down").join(", "))}">${cards.map(value => {
     const card = value ? {suit:value.slice(-1), label:value.slice(0,-1)} : null;
-    return `<span class="example-card${card ? " is-face" : ""}" aria-hidden="true"><span class="card"><span class="card-flip">${faceHtml(card, undefined, false)}</span></span></span>`;
+    return `<span class="example-card${card ? " is-face" : ""}" aria-hidden="true"><span class="card"><span class="card-flip">${faceHtml(card, false)}</span></span></span>`;
   }).join("")}</div>`;
 }
 const matchRuleExampleOpen = new Set();
@@ -4358,7 +4375,7 @@ document.addEventListener("click", async (event) => {
       // Play Ranked or Quick Play: in that queue already, it leaves; with a match found
       // there, it shows the offer; otherwise it joins (leaving the other queue, if in it)
       const mode = data.queueToggle || "ranked";
-      if (queuedIn(mode) && presenceState.queue.status === "waiting") {
+      if (queuedIn(mode) && shownQueue().status === "waiting") {
         presenceState.queue = await api("/api/queue/leave", "POST");
         renderHomeLive();
         return renderQueueBanner();

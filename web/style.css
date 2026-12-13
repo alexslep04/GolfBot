@@ -2722,18 +2722,18 @@ button.tag-rules:active > .tag-in {
   background-image: url(assets/card-back-focus.png);
 }
 /* A card's face is drawn in two colors: its primary one (--card-1: the border, and the
-   edge of its rank and suit) and its secondary one (--card-2: the paper, and the inside
-   of its rank and suit). The faces themselves are made in the same colors by
-   tools/design/make_card_faces.py, from the Figma card base: change them in both. */
+   inside of its rank and suit) and its secondary one (--card-2: the paper, and the edge
+   of its rank and suit, overlaid on the card). The faces themselves are made in the
+   same colors by tools/design/make_card_faces.py, from the Figma card base: change them
+   in both. */
 .face.front {
   background-image: url(assets/card-face-black.png?v=2);
   --rim: url(assets/card-rim-black.png);
   --card-1: #333333;
   --card-2: #e8e8e8;
-  /* (the inside of the rank and suit: the card's own paper, whatever its colors) */
-  --mark-fill: var(--card-2);
   color: var(--card-1);
-  /* (the noise over it is blended with what is on the card, and nothing under the card) */
+  /* (the noise over it, and the edges of the rank and suit, are blended with what is on the
+     card, and nothing under the card) */
   isolation: isolate;
 }
 .face.front.red {
@@ -2902,12 +2902,13 @@ button.tag-rules:active > .tag-in {
     rotate: -1.4deg;
   }
 }
-/* Everything drawn on a card (its rank and suit in two corners, and any picture a card
-   of its own may have) is one layer, .marks, and the layer casts one shadow: the drop
-   shadow is the whole layer's, not each thing's, so whatever is added to the layer is
-   lit the same way with nothing more to do. Light comes from the top left of the screen
-   however the card lies (--rot: the discards are on their side), so the shadow's offset
-   is turned back by the card's own turn (as shadowVars does for the stickers). */
+/* A card's rank and suit, in two corners, are drawn twice, as two layers one over the other:
+   their edges (.marks.edge: each shape with a thick edge round it, all in the card's paper
+   color, and the whole layer blended onto what is under it as an overlay: light paper a
+   shade lighter, dark paper a shade darker, and a card's own picture tinted, where an edge
+   crosses it), and over that their insides
+   (.marks: the shapes alone, in the border's color, as they are). One layer for all the
+   edges, so two that touch are not blended twice where they overlap. They cast no shadow. */
 .marks {
   position: absolute;
   inset: 0;
@@ -2915,6 +2916,103 @@ button.tag-rules:active > .tag-in {
   flex-direction: column;
   justify-content: space-between;
   padding: 1.31rem 0.82rem;
+  pointer-events: none;
+}
+.marks.edge {
+  mix-blend-mode: overlay;
+}
+.corner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  width: 2.2rem;
+  transform: rotate(1.4deg);
+}
+/* (the far corner: the near one turned about the card's middle, so each is as far in
+   from its own two edges as the other) */
+.corner + .corner {
+  align-self: flex-end;
+  transform: rotate(181.4deg);
+}
+/* the rank and the suit: the border's color, inside a thick edge of the card's paper
+   (the rank in the rough cut of its font for its size: see roughCuts) */
+.corner b {
+  font: 700 1.94rem/0.72 var(--round);
+  letter-spacing: -0.06rem;
+  margin-left: -0.1rem;
+  color: var(--card-1);
+}
+.marks.edge .corner b {
+  color: var(--card-2);
+  -webkit-text-stroke: 0.8rem var(--card-2);
+  paint-order: stroke fill;
+}
+/* A 6 and a 9 stand on a line, which says which way up they are: a bar of the number's
+   color under it, inside the same thick edge, with the same rough cut as the suit
+   (board.js, rankLineHtml). It is drawn twice: the edge, as wide as the number's own,
+   behind the number, so the two run together (on the edges' layer alone); the bar over
+   it. The suit moves down by as much as the line takes. */
+.corner b.lined {
+  position: relative;
+  isolation: isolate;
+  margin-bottom: 0.28rem;
+}
+.rank-line {
+  position: absolute;
+  left: 0.2rem;
+  top: calc(100% + 0.1rem);
+  width: calc(100% - 0.36rem);
+  height: 0.18rem;
+  overflow: visible;
+}
+.rank-line path {
+  fill: var(--card-1);
+}
+.rank-line.edge {
+  z-index: -1;
+}
+.marks:not(.edge) .rank-line.edge {
+  display: none;
+}
+.marks.edge .rank-line path {
+  fill: var(--card-2);
+}
+.marks.edge .rank-line.edge path {
+  stroke: var(--card-2);
+  stroke-width: 0.8rem;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+/* (the suit has the stickers' rough edge, and no shadow) */
+.corner > .ico {
+  filter: none;
+  translate: 0.04rem 0;
+}
+.corner > .ico path {
+  fill: var(--card-1);
+  stroke: none;
+}
+.corner > .ico path.cut {
+  fill: var(--card-2);
+}
+.marks.edge .corner > .ico path,
+.marks.edge .corner > .ico path.cut {
+  fill: var(--card-2);
+  stroke: var(--card-2);
+}
+/* A card with a picture of its own (the geese on the Queens): the picture lies on the
+   paper, under the rank and suit, and casts the card's one shadow (the rank and suit have
+   none). Light comes from the top left of the screen however the card lies (--rot: the
+   discards are on their side), so the shadow's offset is turned back by the card's own
+   turn (as shadowVars does for the stickers; see --turn, above). It is an image the size
+   of the face, already in its place and cut off a little way under the border, which is
+   laid back over it (.rim, below), so the picture and its shadow end at the border's own
+   rough edge. From tools/design/make_card_faces.py. */
+.face > .art {
+  position: absolute;
+  inset: 0;
+  background: center / 100% 100% no-repeat;
   pointer-events: none;
   --sh: 0.33rem;
   --shx: var(--sh);
@@ -2933,98 +3031,21 @@ button.tag-rules:active > .tag-in {
      --lean: a discard taken into a hand is turned upright by its lean alone, and would
      otherwise keep the shadow of a card on its side, as if it were upside down; and, for
      a card flying from one place to another, how far its flight has turned it, --fly) */
-  .marks {
+  .face > .art {
     --turn: calc(var(--rot, 0deg) + var(--lean, 0deg) + var(--fly, 0deg));
     --shx: calc(var(--sh) * (cos(var(--turn)) + sin(var(--turn))));
     --shy: calc(var(--sh) * (cos(var(--turn)) - sin(var(--turn))));
   }
 }
-.corner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1rem;
-  width: 2.2rem;
-  transform: rotate(1.4deg);
-}
-/* (the far corner: the near one turned about the card's middle, so each is as far in
-   from its own two edges as the other) */
-.corner + .corner {
-  align-self: flex-end;
-  transform: rotate(181.4deg);
-}
-/* the rank and the suit: the card's paper inside a thick edge of its border's color
-   (the rank in the rough cut of its font for its size: see roughCuts) */
-.corner b {
-  font: 700 1.94rem/0.72 var(--round);
-  letter-spacing: -0.06rem;
-  margin-left: -0.1rem;
-  color: var(--mark-fill);
-  -webkit-text-stroke: 0.8rem var(--card-1);
-  paint-order: stroke fill;
-}
-/* A 6 and a 9 stand on a line, which says which way up they are: a bar of the card's
-   paper under the number, inside the same thick edge, with the same rough cut as the
-   suit (board.js, rankLineHtml). It is drawn twice: the edge, as wide as the number's
-   own, behind the number, so the two run together; the paper over it. The suit moves
-   down by as much as the line takes. */
-.corner b.lined {
-  position: relative;
-  isolation: isolate;
-  margin-bottom: 0.28rem;
-}
-.rank-line {
-  position: absolute;
-  left: 0.2rem;
-  top: calc(100% + 0.1rem);
-  width: calc(100% - 0.36rem);
-  height: 0.18rem;
-  overflow: visible;
-}
-.rank-line path {
-  fill: var(--mark-fill);
-}
-.rank-line.edge {
-  z-index: -1;
-}
-.rank-line.edge path {
-  fill: var(--card-1);
-  stroke: var(--card-1);
-  stroke-width: 0.8rem;
-  stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
-}
-/* (the suit has the stickers' rough edge, and no shadow of its own: the layer's is its) */
-.corner > .ico {
-  filter: none;
-  translate: 0.04rem 0;
-}
-.corner > .ico path {
-  fill: var(--mark-fill);
-  stroke: var(--card-1);
-}
-.corner > .ico path.cut {
-  fill: var(--card-1);
-}
-/* A card with a picture of its own (the geese on the Queens): the picture is on the
-   marks' layer, under the rank and suit, so the one shadow is cast by all of it together.
-   It is an image the size of the face, already in its place and cut off a little way
-   under the border, which is laid back over it (.rim, below), so the picture ends at
-   the border's own rough edge. From tools/design/make_card_faces.py. */
-.marks > .art {
-  position: absolute;
-  inset: 0;
-  background: center / 100% 100% no-repeat;
-}
-.marks > .art.goose {
+.face > .art.goose {
   background-image: url(assets/card-art-goose.png);
 }
-.marks > .art.canada-goose {
+.face > .art.canada-goose {
   background-image: url(assets/card-art-canada-goose.png);
 }
 /* The card's border again, over the marks (--rim: the border alone, of the face's own
-   image, set beside each face above): what is drawn on a card, and the shadow it casts,
-   never shows on the border, however near the edge it comes. */
+   image, set beside each face above): what is drawn on a card, and the shadow its picture
+   casts, never shows on the border, however near the edge it comes. */
 .rim {
   position: absolute;
   inset: 0;
@@ -6914,6 +6935,7 @@ button:disabled > .haptic-switch {
 }
 /* (sizes change on `transform`, which every browser animates on the GPU) */
 .tab-btn .tab-ico {
+  position: relative;
   display: grid;
   place-items: center;
   height: 4.4rem;
@@ -6986,10 +7008,12 @@ button:disabled > .haptic-switch {
   pointer-events: none;
   will-change: opacity;
 }
+/* A count on an icon's corner. It is part of the icon (inside .tab-ico), so it grows, moves and
+   is pressed with it: on the tab showing it is on the same corner, a fifth bigger like the icon. */
 .tab-btn .badge {
   position: absolute;
-  top: 0;
-  right: calc(50% - 3.4rem);
+  top: -0.95rem;
+  right: calc(50% - 2.9rem);
   min-width: 2.2rem;
   height: 2.2rem;
   padding: 0 0.5rem;
@@ -7003,18 +7027,33 @@ button:disabled > .haptic-switch {
 /* (on Play, friend requests sit on the other side of the icon from the Ranked queue's count) */
 .tab-btn .badge.left {
   right: auto;
-  left: calc(50% - 3.4rem);
-}
-/* (on the tab showing, the icon is bigger and has an arrow either side: its counts ride higher, clear of them) */
-.tab-btn.on .badge {
-  top: -0.9rem;
-  right: calc(50% - 3rem);
-}
-.tab-btn.on .badge.left {
-  right: auto;
-  left: calc(50% - 3rem);
+  left: calc(50% - 2.9rem);
 }
 .tab-btn .badge[hidden] {
+  display: none;
+}
+/* (You and Play side by side, neither showing, with friend requests on Play's near corner: there
+   is no room between the two icons for both counts, so You's stands on its other corner) */
+.tab-bar:has(.tab-btn[data-home-tab="play"]:not(.on) #friend-requests:not([hidden])) .tab-btn[data-home-tab="you"]:not(.on) .badge {
+  right: auto;
+  left: calc(50% - 2.9rem);
+}
+/* (Your Deck's button, on the strip at the top of You, counts new card designs the same way) */
+.aces-tab .badge {
+  position: absolute;
+  top: -0.3rem;
+  right: calc(50% - 3.6rem);
+  min-width: 2.2rem;
+  height: 2.2rem;
+  padding: 0 0.5rem;
+  border-radius: 1.1rem;
+  display: grid;
+  place-items: center;
+  background: var(--c);
+  color: var(--c2);
+  font: 700 1.3rem/1 var(--text);
+}
+.aces-tab .badge[hidden] {
   display: none;
 }
 
@@ -7603,7 +7642,15 @@ button:disabled > .haptic-switch {
 }
 .aces-pointer {
   position: absolute;
-  top: -0.9rem;
+  /* Its box holds everything it draws. A sticker is laid out as its shape alone, its outline
+     and shadow hanging past that (0.44rem above and below this one, the shadow 0.3rem more
+     down and right); the arrow is on a layer of its own, and Safari on iPhone makes that
+     layer the size of its box, so on a box the size of the shape the outline was cut off
+     above and below. Hence the padding, taken back off where it stands. */
+  --pad-y: 0.44rem;
+  --pad-shadow: 0.4rem;
+  padding: var(--pad-y) var(--pad-shadow) calc(var(--pad-y) + var(--pad-shadow));
+  top: calc(-0.9rem - var(--pad-y));
   left: calc(0.4rem + (100% - 0.8rem) * (var(--at, 0) + 0.5) / 3);
   transform: translateX(-50%);
   z-index: 1;
@@ -7838,6 +7885,18 @@ button:disabled > .haptic-switch {
   box-shadow: 0.2rem 0.2rem 0 var(--shadow);
   rotate: 8deg;
   pointer-events: none;
+}
+/* (the same pill, smaller, on a card design just unlocked, in Your Deck: it rides with its card
+   when that is picked up, and goes when the card is tapped) */
+.flag-new.deck-new {
+  top: -0.8rem;
+  right: -0.9rem;
+  z-index: 5;
+  padding: 0.15rem 0.5rem 0.05rem;
+  border-width: 0.2rem;
+  font-size: 1rem;
+  box-shadow: 0.15rem 0.15rem 0 var(--shadow);
+  translate: var(--dx, 0px) var(--dy, 0px);
 }
 /* (the note under the flags, on which games count) */
 .flags-note {
@@ -9564,7 +9623,7 @@ button.deck-card:not(.selected):active {
 /* (its arrow under the view showing, pointing up at it, half over the card's edge) */
 .aces-tabs.top-tabs .aces-pointer {
   top: auto;
-  bottom: -0.45rem;
+  bottom: calc(-0.45rem - var(--pad-y) - var(--pad-shadow));
 }
 
 /* a patch's opening line, above its headings */
@@ -10182,6 +10241,8 @@ button.st-status.st-watch:active {
 .tutor-values .corner b {
   font-size: 3.4rem;
   letter-spacing: -0.14rem;
+}
+.tutor-values .marks.edge .corner b {
   -webkit-text-stroke-width: 1.2rem;
 }
 :root[data-theme="focus"] .tutor-values .corner b {

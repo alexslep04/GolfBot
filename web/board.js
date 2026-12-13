@@ -351,8 +351,8 @@ function stackCycleName(holder) {
    tools/design/make_card_faces.py), drawn on the card with its rank and suit.
    (The colored ones are for trying out: debug servers only.) */
 const CARD_SKINS = [
-  // the 5 of diamonds torn across, as the Ripped 5 rule draws it, at any table (the
-  // Tear it up! flag's to unlock)
+  // the 5 of diamonds torn across (the Tear it up! flag's to unlock): the only thing that
+  // tears it, whether or not the Ripped 5 rule is in play
   { id: "ripped-5d", card: "5D", name: "Ripped", ripped: true },
   // the Queens as geese: a Canada goose on the black ones, a white goose on the red (all
   // four are the Silly Goose flag's to unlock)
@@ -438,32 +438,31 @@ function syncDeck() {
 }
 
 /* ---------- card markup ---------- */
-/** `rippedFive`: whether the 5 of diamonds wears its torn skin (only with the rule in play at the table).
- *  `skin`: the custom design to draw it in (null: the one it wears in Your Deck; false: the ordinary face). */
-function faceHtml(card, rippedFive = !!state?.rules?.ripped_five, skin = null) {
+/** `skin`: the custom design to draw it in (null: the one it wears in Your Deck; false: the ordinary face).
+ *  (The 5 of diamonds is torn only in its Ripped design: the Ripped 5 rule alone leaves it whole.) */
+function faceHtml(card, skin = null) {
   if (!card)
     return `<span class="face front"></span><span class="face back"></span>`;
   const red = card.suit === "H" || card.suit === "D";
-  // (everything on the card is one layer, .marks, under one shadow; the card's border, .rim, is laid
-  // back over that, so nothing on the card shades it; the noise, .grain, lies over it all)
+  // (a card's own picture, .art, with its shadow; over it the rank and suit, twice: their edges, .marks.edge,
+  // which are overlaid on what is under them, and their insides, .marks, drawn as they are; the card's
+  // border, .rim, laid back over that, so nothing on the card covers it; the noise, .grain, over it all)
   // (a 6 and a 9 are underlined: one corner of every card is upside down, where each reads as the other)
   const lined = card.label === "6" || card.label === "9";
   const corner = `<span class="corner"><b${lined ? ' class="lined"' : ""}>${e(card.label)}${lined ? rankLineHtml() : ""}</b>${icon(SUIT_ICON[card.suit], 15.5, { idle: false, sw: 4 })}</span>`;
   // (your own design for this card, from Your Deck: `skin` false for the ordinary face, or a design to show)
-  const rule = rippedFive && card.suit === "D" && card.rank === 5;
-  let worn = rule || skin === false ? null : skin || equippedSkin(card.label + card.suit);
-  // the 5 of diamonds is the ripped 5: torn across the middle, when that rule is on (or
-  // when it wears the Ripped design)
-  const ripped = rule || worn?.ripped ? " ripped" : "";
-  if (worn?.ripped) worn = null;
-  // (its two halves are drawn apart, so they can tear open as it turns over)
+  let worn = skin === false ? null : skin || equippedSkin(card.label + card.suit);
+  // the Ripped design: the card torn across the middle
+  const ripped = worn?.ripped ? " ripped" : "";
+  if (ripped) worn = null;
+  // (its two halves are drawn apart, so they can tear open as it turns over: motion.js, tearOpen)
   const halves = ripped ? `<span class="rip-half top"></span><span class="rip-half bottom"></span>` : "";
-  // (a custom card is its color: the face tinted, inside its drawn border; or its picture:
-  // on the same layer as the rank and suit, under them, so the layer's one shadow is its too)
+  // (a custom card is its color: the face tinted, inside its drawn border; or its picture,
+  // under the rank and suit)
   const pictured = !!worn?.art;
   const custom = pictured ? " pictured" : worn ? ` skin${worn.ink ? " inked" : ""}" style="--skin-tint:${worn.tint}${worn.ink ? `;--skin-ink:${worn.ink}` : ""}` : "";
   const art = pictured ? `<span class="art ${worn.art}"></span>` : "";
-  return `<span class="face front${red ? " red" : ""} suit-${card.suit}${ripped}${custom}">${halves}<span class="marks">${art}${corner}${corner}</span><span class="rim"></span><span class="grain"></span></span><span class="face back"></span>`;
+  return `<span class="face front${red ? " red" : ""} suit-${card.suit}${ripped}${custom}">${halves}${art}<span class="marks edge">${corner}${corner}</span><span class="marks">${corner}${corner}</span><span class="rim"></span><span class="grain"></span></span><span class="face back"></span>`;
 }
 /**
  * The line a 6 and a 9 stand on: a bar with the stickers' rough edge (roughened as the
@@ -678,7 +677,7 @@ function applySlot(slot, entry, ref) {
   if (slot.dataset.key !== key || (slot.dataset.skin || "") !== skin) {
     slot.dataset.key = key;
     slot.dataset.skin = skin;
-    slot.querySelector(".card-flip").innerHTML = faceHtml(entry.card, undefined, entry.skin || false);
+    slot.querySelector(".card-flip").innerHTML = faceHtml(entry.card, entry.skin || false);
   }
   const faceUp = key !== "" && key !== "X";
   slot.classList.toggle("is-face", faceUp);
@@ -822,7 +821,7 @@ function syncCards(prev, view) {
   }
   const fly = (fromKey, toKey, card, faceFrom, delay = 0) =>
     flyCard({
-      html: faceHtml(card, undefined, after[toKey]?.skin || false),
+      html: faceHtml(card, after[toKey]?.skin || false),
       from: poses[fromKey],
       to: board.slots.get(toKey),
       faceFrom,
@@ -900,7 +899,7 @@ function dealIn(view) {
     keys.forEach((key, order) => {
       const entry = view.table[key];
       flyCard({
-        html: faceHtml(entry.card, undefined, entry.skin || false),
+        html: faceHtml(entry.card, entry.skin || false),
         from,
         to: board.slots.get(key),
         faceFrom: false,
@@ -3642,7 +3641,7 @@ const TUTOR_VALUES = [[["A"], "1"], [["2"], "−2"], [["3", "10"], "face value"]
 function tutorValuesHtml() {
   const face = (label) => {
     const corner = `<span class="corner"><b>${label}</b></span>`;
-    return `<span class="example-card is-face" aria-hidden="true"><span class="card"><span class="card-flip"><span class="face front"><span class="marks">${corner}${corner}</span><span class="rim"></span><span class="grain"></span></span><span class="face back"></span></span></span></span>`;
+    return `<span class="example-card is-face" aria-hidden="true"><span class="card"><span class="card-flip"><span class="face front"><span class="marks edge">${corner}${corner}</span><span class="marks">${corner}${corner}</span><span class="rim"></span><span class="grain"></span></span><span class="face back"></span></span></span></span>`;
   };
   const name = (label) => ({ A: "Ace", J: "Jack", Q: "Queen", K: "King" })[label] || label;
   return `<div class="tutor-values">${TUTOR_VALUES.map(([cards, points]) => {

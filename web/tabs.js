@@ -540,7 +540,7 @@ function navBarHtml(items, at, { kind, label, noun = "tab", badges = () => "" })
   };
   return `<nav class="tab-bar c-fw" data-nav-bar="${kind}" aria-label="${e(label)}">${items.map((item, i) => {
     const on = i === at;
-    return `<button type="button" class="tab-btn ${item.color}${on ? " on" : ""}" data-${kind}-tab="${item.key}" aria-current="${on ? "page" : "false"}"><span class="tab-ico">${tilted(item.symbol, 34, { key: `${kind}:${item.key}`, tilt: tabTilt(i, at), sw: 3.6 })}</span><span class="tab-label">${item.label}</span>${badges(item)}</button>`;
+    return `<button type="button" class="tab-btn ${item.color}${on ? " on" : ""}" data-${kind}-tab="${item.key}" aria-current="${on ? "page" : "false"}"><span class="tab-ico">${tilted(item.symbol, 34, { key: `${kind}:${item.key}`, tilt: tabTilt(i, at), sw: 3.6 })}${badges(item)}</span><span class="tab-label">${item.label}</span></button>`;
   }).join("")}${arrow(-1)}${arrow(1)}</nav>`;
 }
 /** The home screen's tab bar. */
@@ -548,7 +548,7 @@ function tabBarHtml(tab) {
   return navBarHtml(HOME_TABS, tabIndex(tab), {
     kind: "home",
     label: "Golf",
-    badges: (item) => (item.key === "watch" ? `<span id="spectate-count" class="badge" hidden></span>` : item.key === "play" ? `<span id="friend-requests" class="badge left" hidden></span><span id="queue-count-tab" class="badge" hidden></span>` : ""),
+    badges: (item) => (item.key === "watch" ? `<span id="spectate-count" class="badge" hidden></span>` : item.key === "play" ? `<span id="friend-requests" class="badge left" hidden></span><span id="queue-count-tab" class="badge" hidden></span>` : item.key === "you" ? deckNewHtml() : ""),
   });
 }
 /** Stand a bar's arrows either side of the icon of the item showing (where its layout has it). */
@@ -2074,7 +2074,64 @@ const YOU_VIEWS = [
 let youView = "profile";
 function youTabsHtml() {
   const at = Math.max(0, YOU_VIEWS.findIndex((view) => view.key === youView));
-  return `<nav class="aces-tabs top-tabs you-tabs c-fw" aria-label="You" style="--at:${at}"><span class="aces-pointer c-p1" aria-hidden="true">${icon("chevron.up", 15, { idle: false, sw: 4.2 })}</span>${YOU_VIEWS.map((view, i) => `<button type="button" class="aces-tab${view.key === youView ? " on c-p1" : ""}" data-you-view="${view.key}" aria-pressed="${view.key === youView}">${tilted(view.symbol, 26, { key: `you:${view.key}`, tilt: [-6, 6][i] })}<span>${view.label}</span></button>`).join("")}</nav>`;
+  return `<nav class="aces-tabs top-tabs you-tabs c-fw" aria-label="You" style="--at:${at}"><span class="aces-pointer c-p1" aria-hidden="true">${icon("chevron.up", 15, { idle: false, sw: 4.2 })}</span>${YOU_VIEWS.map((view, i) => `<button type="button" class="aces-tab${view.key === youView ? " on c-p1" : ""}" data-you-view="${view.key}" aria-pressed="${view.key === youView}">${tilted(view.symbol, 26, { key: `you:${view.key}`, tilt: [-6, 6][i] })}<span>${view.label}</span>${view.key === "deck" ? deckNewHtml() : ""}</button>`).join("")}</nav>`;
+}
+/* ---------- newly unlocked card designs ----------
+   A design a flag has just unlocked is counted on the You tab's corner, as friend requests
+   are on Play's, and on Your Deck's button on the strip at the top of You; in Your Deck
+   its card has a small NEW pill on its corner. Each is new until its card is tapped there:
+   the pill goes, and the counts are one fewer. What has been seen is kept on this device
+   (a set of designs' ids). A device with nothing kept starts from what is unlocked
+   already, so only what is earned from then on is new; a design whose flag's Flag
+   Complete! popup is still waiting is new all the same. */
+let deckSeen = null; // (null: not yet settled, so nothing is counted)
+try {
+  const kept = JSON.parse(localStorage.getItem("golf-deck-seen") || "null");
+  if (Array.isArray(kept)) deckSeen = new Set(kept);
+} catch {}
+/** The designs a flag unlocks that are yours (never a debug server's own, which no flag gives). */
+const unlockedSkins = () => CARD_SKINS.filter((skin) => FLAG_LOCKED.card.includes(skin.id) && flagUnlocked("card", skin.id)).map((skin) => skin.id);
+/** The designs unlocked and not yet seen in Your Deck. */
+const newSkins = () => (deckSeen ? unlockedSkins().filter((id) => !deckSeen.has(id)) : []);
+function keepDeckSeen() {
+  try {
+    localStorage.setItem("golf-deck-seen", JSON.stringify([...deckSeen]));
+  } catch {}
+}
+/** With the flags as the server has them: a device that has kept nothing starts from here. */
+function settleDeckSeen() {
+  if (deckSeen) return;
+  const waiting = new Set((myFlags.unclaimed || []).flatMap((name) => flagSkins(FLAGS.find((flag) => flag.name === name))));
+  deckSeen = new Set(unlockedSkins().filter((id) => !waiting.has(id)));
+  keepDeckSeen();
+}
+const deckNewLabel = (count) => `${count} new card ${count === 1 ? "skin" : "skins"}`;
+/** The count's badge (on the You tab, and on Your Deck's button), as it stands. */
+function deckNewHtml() {
+  const count = newSkins().length;
+  return `<span class="badge c-p1" data-deck-new aria-label="${deckNewLabel(count)}"${count ? "" : " hidden"}>${count || ""}</span>`;
+}
+/** Bring the counts up to date. */
+function renderDeckNew() {
+  const count = newSkins().length;
+  for (const badge of document.querySelectorAll("[data-deck-new]")) {
+    badge.hidden = !count;
+    badge.textContent = count || "";
+    badge.setAttribute("aria-label", deckNewLabel(count));
+  }
+}
+/** The card `el` in Your Deck has been tapped: a new design on it has now been seen (its pill goes). */
+function seeDeckCard(el) {
+  const id = el.dataset.deckKey;
+  if (!newSkins().includes(id)) return;
+  deckSeen.add(id);
+  keepDeckSeen();
+  renderDeckNew();
+  for (const pill of el.querySelectorAll(".deck-new")) {
+    const gone = () => pill.remove();
+    if (!pill.animate || reducedMotion.matches) gone();
+    else pill.animate([{ scale: "1", opacity: 1 }, { scale: "0.4", opacity: 0 }], { duration: 220, easing: "ease-in", fill: "forwards" }).finished.then(gone, gone);
+  }
 }
 function youPaneHtml() {
   return `<div class="tab-body you-body">${youTabsHtml()}<div class="you-view" data-you-shown="${youView}">${youView === "deck" ? deckHtml() : youProfileHtml()}</div></div>`;
@@ -2115,7 +2172,7 @@ const DECK_SUITS = ["S", "H", "D", "C"];
 const DECK_LABELS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
 function deckCardHtml(label, suit, skin, { button = false, key, swappable = button } = {}) {
   const card = { label, suit };
-  const face = `<span class="card"><span class="card-flip">${faceHtml(card, false, skin || false)}</span></span>`;
+  const face = `<span class="card"><span class="card-flip">${faceHtml(card, skin || false)}</span></span>`;
   const name = `${cardName(card)}${skin ? `, ${skin.name}` : ""}`;
   // (a card that can swap with its other designs, or they with it: where it lies, the deck or the box)
   const slot = button ? "box" : "deck";
@@ -2123,11 +2180,13 @@ function deckCardHtml(label, suit, skin, { button = false, key, swappable = butt
   // (picked up, or one the card picked up can swap with: drawn so, whenever the page is drawn)
   const [pickCard, pickSlot] = deckPickedAs();
   const mark = !swappable || !pickCard ? "" : key === deckPick ? " selected" : pickCard === label + suit && pickSlot !== slot ? " target" : "";
+  // (a design just unlocked, until its card is tapped: a small NEW pill on its corner)
+  const pill = skin && newSkins().includes(skin.id) ? `<span class="flag-new deck-new c-s4" aria-hidden="true">NEW</span>` : "";
   // (a card that can be swapped is picked up with a tap, as at the table)
   return button
-    ? `<button type="button" class="example-card deck-card is-face${mark}" data-deck-pick data-deck-equip="${label + suit}:${skin ? skin.id : ""}" data-deck-key="${key}"${drag} aria-label="${e(skin ? skin.name : "Classic")} ${e(cardName(card))}, collected">${face}${skin ? `<span class="deck-name">${e(skin.name)}</span>` : `<span class="deck-name">Classic</span>`}</button>`
+    ? `<button type="button" class="example-card deck-card is-face${mark}" data-deck-pick data-deck-equip="${label + suit}:${skin ? skin.id : ""}" data-deck-key="${key}"${drag} aria-label="${e(skin ? skin.name : "Classic")} ${e(cardName(card))}, collected">${face}${skin ? `<span class="deck-name">${e(skin.name)}</span>` : `<span class="deck-name">Classic</span>`}${pill}</button>`
     : swappable
-      ? `<button type="button" class="example-card deck-card is-face${mark}" data-deck-pick data-deck-key="${key}"${drag} aria-label="${e(name)}, in your deck">${face}</button>`
+      ? `<button type="button" class="example-card deck-card is-face${mark}" data-deck-pick data-deck-key="${key}"${drag} aria-label="${e(name)}, in your deck">${face}${pill}</button>`
       : `<span class="example-card deck-card is-face" role="img" data-deck-key="${key}" aria-label="${e(name)}">${face}</span>`;
 }
 function deckHtml() {
@@ -2216,6 +2275,7 @@ function paintDeckPick() {
 function deckTap(el) {
   const scope = deckScope();
   if (!scope?.contains(el)) return;
+  seeDeckCard(el);
   const picked = deckPick ? scope.querySelector(`[data-deck-key="${deckPick}"]`) : null;
   if (picked === el) {
     deckPick = null;
@@ -2378,7 +2438,7 @@ const FLAGS = [
   { name: "Study session", atEnd: true, added: "2026-12-11", reward: "face", emote: "study", detail: "Reach Level 10 in Rule Puzzles." },
   { name: "On the bracket", atEnd: true, added: "2026-12-11", detail: "Finish a game in a tournament." },
   // (its card stands for all four it unlocks: the Queens as geese, in Your Deck)
-  { name: "Silly Goose", atEnd: true, added: "2026-12-12", reward: "card", skin: "goose-qh", rewardName: "4 Queen Card Skins", detail: "Finish 20 PvP games with a Queen in your final hand without activating Q-Q." },
+  { name: "Silly Goose", atEnd: true, added: "2026-12-12", reward: "card", skin: "goose-qh", skins: ["goose-qs", "goose-qc", "goose-qh", "goose-qd"], rewardName: "4 Queen Card Skins", detail: "Finish 20 PvP games with a Queen in your final hand without activating Q-Q." },
 ];
 /*
  * A flag is new for a week from the day it was added (`added`, above: the day it shipped).
@@ -2390,6 +2450,8 @@ function flagIsNew(flag) {
   const since = flag.added ? Date.now() - Date.parse(flag.added) : NaN;
   return since >= 0 && since < FLAG_NEW_MS;
 }
+/** The card designs `flag` unlocks (`skins` where it gives several, else its one `skin`). */
+const flagSkins = (flag) => (flag?.reward === "card" ? flag.skins || [flag.skin] : []);
 /** The flags you have earned, and what they have unlocked (myFlags, in ui.js), as the server has them. */
 async function loadMyFlags() {
   try {
@@ -2401,6 +2463,9 @@ async function loadMyFlags() {
     localStorage.setItem("golf-flags", JSON.stringify(myFlags));
   } catch {}
   applyPrefs(); // (a theme earned, or no longer: shown as it should be)
+  // (a card design earned: counted on the You tab and on Your Deck's button)
+  settleDeckSeen();
+  renderDeckNew();
   if (page === "home" && homeTab === "flags") redrawPane("flags");
   // (a flag earned and not yet claimed: its popup, once on the home screen)
   offerFlagClaims();
@@ -2592,7 +2657,7 @@ function flagArtHtml({ reward: kind, theme, emote, word, skin, name }, open) {
     face: () => `<span class="flag-art f-face${open ? " open" : ""}"><img src="${emoteSrc(emote || "cackling")}" alt="">${open ? "" : lock(name)}</span>`,
     // (the back of a card, under the lock: what it unlocks is kept face down until then;
     // then the card face up in its design)
-    card: () => `<span class="flag-art f-card${open ? " open" : ""}"><span class="example-card" aria-hidden="true"><span class="card"><span class="card-flip">${open && design ? faceHtml({ label: design.label, suit: design.suit, rank: rank(design.label) }, false, design) : faceHtml(null)}</span></span></span>${open ? "" : lock(name)}</span>`,
+    card: () => `<span class="flag-art f-card${open ? " open" : ""}"><span class="example-card" aria-hidden="true"><span class="card"><span class="card-flip">${open && design ? faceHtml({ label: design.label, suit: design.suit, rank: rank(design.label) }, design) : faceHtml(null)}</span></span></span>${open ? "" : lock(name)}</span>`,
   }[kind]?.() ?? "";
 }
 /**

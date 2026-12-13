@@ -1361,7 +1361,7 @@ test('a flag is new for a week: still to do it heads the list, and it wears a NE
   h.run('deckChoices={"QH":"goose-qh"}');assert.equal(h.run('equippedSkin("QH")'),null);assert.equal(h.run('flagUnlocked("card","goose-qs")'),false);
   // earned: the Queen of hearts as a goose stands for the four, which are then yours to wear
   h.run('myFlags.earned=["Silly Goose"];myFlags.cards=["goose-qc","goose-qd","goose-qh","goose-qs"]');
-  assert.match(h.run('flagsPaneHtml()'),/<h3>Silly Goose<\/h3><span class="flag-art f-card open">[^]*?class="face front red suit-H pictured"><span class="marks"><span class="art goose">/);
+  assert.match(h.run('flagsPaneHtml()'),/<h3>Silly Goose<\/h3><span class="flag-art f-card open">[^]*?class="face front red suit-H pictured"><span class="art goose"><\/span><span class="marks edge">/);
   assert.equal(h.run('equippedSkin("QH").id'),'goose-qh');
   for(const id of ['goose-qs','goose-qc','goose-qh','goose-qd']) assert.equal(h.run(`flagUnlocked("card","${id}")`),true);
   assert.deepEqual([...h.run('CARD_SKINS.filter((skin)=>skin.art).map((skin)=>skin.card+":"+skin.art)')],['QS:canada-goose','QC:canada-goose','QH:goose','QD:goose']);
@@ -1950,10 +1950,12 @@ test("A hand shows its owner's designs on every screen, the piles show the desig
   // my design: in my hand and on the piles (null), not in the other hand (Golfbot's, or a player with none for it)
   assert.equal(skin(0),'ripped-5d');assert.equal(skin('null'),'ripped-5d');assert.equal(skin(1),null);
   assert.equal(skin(0,'{label:"6",suit:"D"}'),null);assert.equal(skin(0,'null'),null);
-  // drawn that way on the board: the face torn, with no rule doing it
-  h.run('state.rules={ripped_five:false}');
-  assert.match(h.run('faceHtml({label:"5",suit:"D",rank:5},undefined,tableSkin({label:"5",suit:"D"},0)||false)'),/class="face front red suit-D ripped"/);
-  assert.doesNotMatch(h.run('faceHtml({label:"5",suit:"D",rank:5},undefined,tableSkin({label:"5",suit:"D"},1)||false)'),/ripped/);
+  // drawn that way on the board: torn in my hand, whole in theirs, with the Ripped 5 rule in play or not
+  for(const rule of [false,true]){
+    h.run(`state.rules={ripped_five:${rule}}`);
+    assert.match(h.run('faceHtml({label:"5",suit:"D",rank:5},tableSkin({label:"5",suit:"D"},0)||false)'),/class="face front red suit-D ripped"/);
+    assert.doesNotMatch(h.run('faceHtml({label:"5",suit:"D",rank:5},tableSkin({label:"5",suit:"D"},1)||false)'),/ripped/);
+  }
   // none of my own: theirs in their hand, the ordinary face in mine and on the piles (their discards are plain to me)
   h.run('deckChoices={};state.skins=[{},{"5D":"ripped-5d"}]');
   assert.equal(skin(1),'ripped-5d');assert.equal(skin(0),null);assert.equal(skin('null'),null);
@@ -2035,31 +2037,35 @@ test("The Tutorial's coach keeps clear of what it points at, leaves Golfbot's tu
   assert.equal(top([[722,884],[64,346]],115),573);
   // no room clear of everything: beside the lot, held on the screen
   assert.equal(top([[100,800]],400),12);
-  // a card's face: everything drawn on it (its rank and suit, in two corners) is one layer, .marks, which
-  // casts one shadow for all of it; the card's border, .rim, is laid back over that (no shadow on the
-  // border); and the noise, .grain, is the last thing on the face, over everything
-  const face=h.run('faceHtml({label:"5",suit:"S",rank:5},false,false)');
-  assert.match(face,/^<span class="face front suit-S"><span class="marks">(<span class="corner"><b>5<\/b><svg [^]*?<\/svg><\/span>){2}<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span><span class="face back"><\/span>$/);
+  // a card's face: its rank and suit, in two corners, drawn twice: their edges on one layer (.marks.edge,
+  // overlaid on the card) and their insides on another over it (.marks); the card's border, .rim, is
+  // laid back over that; and the noise, .grain, is the last thing on the face, over everything
+  const face=h.run('faceHtml({label:"5",suit:"S",rank:5},false)');
+  assert.match(face,/^<span class="face front suit-S"><span class="marks edge">(<span class="corner"><b>5<\/b><svg [^]*?<\/svg><\/span>){2}<\/span><span class="marks">(?:<span class="corner"><b>5<\/b><svg [^]*?<\/svg><\/span>){2}<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span><span class="face back"><\/span>$/);
   assert.doesNotMatch(face,/class="ico[^"]*\bflat\b/); // (the suit has the stickers' rough edge)
-  const torn=h.run('faceHtml({label:"5",suit:"D",rank:5},true,false)');
-  assert.match(torn,/ripped"><span class="rip-half top"><\/span><span class="rip-half bottom"><\/span><span class="marks">[^]*<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span><span class="face back">/);
+  // the 5 of diamonds is torn in its Ripped design alone: the Ripped 5 rule in play does not tear it
+  h.run('state={rules:{ripped_five:true}}');
+  assert.doesNotMatch(h.run('faceHtml({label:"5",suit:"D",rank:5},false)'),/ripped|rip-half/);
+  assert.doesNotMatch(h.run('faceHtml({label:"5",suit:"D",rank:5})'),/ripped|rip-half/);
+  const torn=h.run('faceHtml({label:"5",suit:"D",rank:5},CARD_SKINS.find((skin)=>skin.id==="ripped-5d"))');
+  assert.match(torn,/ripped"><span class="rip-half top"><\/span><span class="rip-half bottom"><\/span><span class="marks edge">[^]*<\/span><span class="marks">[^]*<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span><span class="face back">/);
   // a 6 and a 9 are underlined, in both corners; no other rank is
   // (the line has the stickers' rough edge: its edge and its inside are the same roughened bar, drawn twice)
-  for(const label of ['6','9']) assert.equal(h.run(`faceHtml({label:"${label}",suit:"H",rank:${label}},false,false)`).match(new RegExp(`<b class="lined">${label}<svg class="rank-line edge"[^>]*><path d="(M[^"]+z)"/></svg><svg class="rank-line"[^>]*><path d="\\1"/></svg></b>`,'g')).length,2);
+  for(const label of ['6','9']) assert.equal(h.run(`faceHtml({label:"${label}",suit:"H",rank:${label}},false)`).match(new RegExp(`<b class="lined">${label}<svg class="rank-line edge"[^>]*><path d="(M[^"]+z)"/></svg><svg class="rank-line"[^>]*><path d="\\1"/></svg></b>`,'g')).length,4);
   assert.doesNotMatch(h.run('rankLineHtml()'),/d="M0 0H/);assert.match(h.run('rankLineHtml()'),/d="M-?[\d.]+ -?[\d.]+l( -?[\d.]+){20,}z"/);
-  for(const [label,rank] of [['5',5],['8',8],['10',10],['Q',12]]) assert.doesNotMatch(h.run(`faceHtml({label:"${label}",suit:"H",rank:${rank}},false,false)`),/lined/);
-  // a card with a picture of its own (a goose on a Queen): the picture is on the marks' layer, under the rank
-  // and suit, so the layer's one shadow is its too; the border is laid back over it, under the noise
-  const goose=h.run('faceHtml({label:"Q",suit:"S",rank:12},false,{art:"canada-goose"})');
-  assert.match(goose,/^<span class="face front suit-S pictured"><span class="marks"><span class="art canada-goose"><\/span>(<span class="corner"><b>Q<\/b><svg [^]*?<\/svg><\/span>){2}<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span><span class="face back"><\/span>$/);
+  for(const [label,rank] of [['5',5],['8',8],['10',10],['Q',12]]) assert.doesNotMatch(h.run(`faceHtml({label:"${label}",suit:"H",rank:${rank}},false)`),/lined/);
+  // a card with a picture of its own (a goose on a Queen): the picture is under the rank and suit (it has
+  // the card's one shadow: they have none); the border is laid back over it, under the noise
+  const goose=h.run('faceHtml({label:"Q",suit:"S",rank:12},{art:"canada-goose"})');
+  assert.match(goose,/^<span class="face front suit-S pictured"><span class="art canada-goose"><\/span><span class="marks edge">(<span class="corner"><b>Q<\/b><svg [^]*?<\/svg><\/span>){2}<\/span><span class="marks">(?:<span class="corner"><b>Q<\/b><svg [^]*?<\/svg><\/span>){2}<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span><span class="face back"><\/span>$/);
   assert.doesNotMatch(goose,/skin|style="--skin/);
   assert.doesNotMatch(face,/class="art|pictured/); // (an ordinary card has no picture)
   // what the cards are worth: cards like the table's, of no suit (the 3 and the 10 apart, the rest left out
   // between them, "face value" under the two), with the points as sticker numerals
   const values=h.run('tutorValuesHtml()');
   assert.equal(values.match(/class="example-card is-face"/g).length,7);
-  assert.equal(values.match(/class="corner"/g).length,14);
-  assert.equal(values.match(/<span class="face front"><span class="marks">[^]*?<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span>/g).length,7); // (built as the table's are)
+  assert.equal(values.match(/class="corner"/g).length,28);
+  assert.equal(values.match(/<span class="face front"><span class="marks edge">[^]*?<\/span><span class="marks">[^]*?<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span>/g).length,7); // (built as the table's are)
   assert.match(values,/<b>3<\/b>[^]*?tv-dots[^]*?<b>10<\/b>[^]*?class="tv-pts words">[^]*?data-t="face"[^]*?data-t="value"/);
   assert.doesNotMatch(values,/suit-|front red|<svg/); // (a rank alone: no suit, so every card is the plain face)
   assert.equal(values.match(/class="tv-dots"/g).length,1);
@@ -2136,4 +2142,99 @@ test('an emote picture is asked for by its versioned URL, so new artwork replace
   // every place that draws an emote goes through it
   for(const file of ['app.js','board.js','tabs.js','tournament.js'])
     assert.doesNotMatch(fs.readFileSync(path.join(__dirname,file),'utf8').replace(/const emoteSrc = .*/,''),/static\/emotes\//,file);
+});
+
+test("A newly unlocked card skin is counted on the You tab and on Your Deck's button, and has a NEW pill in Your Deck, until its card is tapped",async()=>{
+  const h=harness();
+  const stored={};
+  h.context.localStorage.setItem=(key,value)=>{stored[key]=value;};
+  const badges=[0,1].map(()=>({hidden:true,textContent:'',label:'',setAttribute(name,value){this.label=value;}}));
+  h.context.document.querySelectorAll=(selector)=>selector==='[data-deck-new]'?badges:[];
+  const fresh=()=>[...h.run('newSkins()')];
+  // nothing kept on this device yet: nothing is counted until the flags are known
+  h.run('deckSeen=null;page="home";deck="home";homeTab="play";youView="profile";myFlags.cards=["ripped-5d"];myFlags.unclaimed=[]');
+  assert.deepEqual(fresh(),[]);assert.match(h.run('deckNewHtml()'),/^<span class="badge c-p1" data-deck-new aria-label="0 new card skins" hidden><\/span>$/);
+  // then it starts from what is unlocked already: a design earned before is not new
+  h.run('settleDeckSeen();renderDeckNew()');
+  assert.deepEqual(fresh(),[]);assert.deepEqual(JSON.parse(stored['golf-deck-seen']),['ripped-5d']);assert.equal(badges[0].hidden,true);
+  assert.doesNotMatch(h.run('deckHtml()'),/deck-new/);
+  // a flag earned: its four designs are counted on both badges, and in a bar drawn afresh
+  h.run('myFlags.cards=["ripped-5d","goose-qs","goose-qc","goose-qh","goose-qd"];renderDeckNew()');
+  assert.deepEqual(fresh(),['goose-qs','goose-qc','goose-qh','goose-qd']);
+  for(const badge of badges){assert.equal(badge.hidden,false);assert.equal(badge.textContent,4);assert.equal(badge.label,'4 new card skins');}
+  assert.match(h.run('tabBarHtml("play")'),/data-home-tab="you"[^>]*><span class="tab-ico">(?:(?!<\/button>)[^])*?<\/svg><\/span><span class="badge c-p1" data-deck-new aria-label="4 new card skins">4<\/span><\/span><span class="tab-label">You<\/span><\/button>/);
+  assert.match(h.run('youTabsHtml()'),/data-you-view="deck"[^]*?<span>Your Deck<\/span><span class="badge c-p1" data-deck-new aria-label="4 new card skins">4<\/span><\/button>/);
+  assert.doesNotMatch(h.run('youTabsHtml()'),/data-you-view="profile"[^]*?data-deck-new[^]*?data-you-view="deck"/);
+  // in Your Deck each of the four has a small NEW pill, in the box and worn alike; nothing else does
+  const pills=()=>h.run('deckHtml()').split('data-deck-key="').slice(1).filter((part)=>part.includes('<span class="flag-new deck-new c-s4" aria-hidden="true">NEW</span></button>')).map((part)=>part.slice(0,part.indexOf('"')));
+  assert.deepEqual(pills().sort(),['goose-qc','goose-qd','goose-qh','goose-qs']);
+  h.run('deckChoices={"QH":"goose-qh"}');assert.deepEqual(pills().sort(),['goose-qc','goose-qd','goose-qh','goose-qs']);h.run('deckChoices={}');
+  // opening Your Deck alone leaves them new
+  h.run('homeTab="you";youView="deck";renderDeckNew()');assert.equal(fresh().length,4);assert.equal(badges[1].hidden,false);
+  // a card tapped has been seen: its pill goes, and the counts are one fewer
+  const removed=[];
+  const card=(key)=>({dataset:{deckKey:key},querySelectorAll:(selector)=>selector==='.deck-new'?[{remove(){removed.push(key);}}]:[]});
+  h.run('reducedMotion={matches:true}');
+  h.context.tapped=card('goose-qh');h.run('seeDeckCard(tapped)');
+  assert.deepEqual(fresh(),['goose-qs','goose-qc','goose-qd']);assert.deepEqual(removed,['goose-qh']);
+  for(const badge of badges){assert.equal(badge.hidden,false);assert.equal(badge.textContent,3);assert.equal(badge.label,'3 new card skins');}
+  assert.deepEqual(pills().sort(),['goose-qc','goose-qd','goose-qs']);
+  assert.deepEqual(JSON.parse(stored['golf-deck-seen']).sort(),['goose-qh','ripped-5d']);
+  // (a card that is not new: nothing changes)
+  h.context.tapped=card('classic:AS');h.run('seeDeckCard(tapped)');h.context.tapped=card('goose-qh');h.run('seeDeckCard(tapped)');
+  assert.equal(fresh().length,3);assert.deepEqual(removed,['goose-qh']);
+  // the last of them tapped: the counts go
+  for(const key of ['goose-qs','goose-qc','goose-qd']){h.context.tapped=card(key);h.run('seeDeckCard(tapped)');}
+  assert.deepEqual(fresh(),[]);for(const badge of badges){assert.equal(badge.hidden,true);assert.equal(badge.label,'0 new card skins');}
+  assert.doesNotMatch(h.run('deckHtml()'),/deck-new/);
+  // a device with nothing kept, and a flag's Flag Complete! popup still waiting: that flag's designs are new
+  h.run('deckSeen=null;youView="profile";myFlags.unclaimed=["Silly Goose"];settleDeckSeen()');
+  assert.deepEqual(fresh(),['goose-qs','goose-qc','goose-qh','goose-qd']);
+  assert.deepEqual([...h.run('flagSkins(FLAGS.find((flag)=>flag.name==="Tear it up!"))')],['ripped-5d']);
+  assert.deepEqual([...h.run('flagSkins(FLAGS.find((flag)=>flag.name==="Good Sport"))')],[]);
+});
+
+test('with auto-accept on, a match found is never put to a player in the menus: they stay "In queue" until the table opens',async()=>{
+  const h=harness();
+  h.run('renderSocial=()=>{};renderHomeLive=()=>{};toast=(text)=>{(globalThis.toasts||=[]).push(text);};page="home"');
+  const offer=(more='')=>`presenceState.queue={status:"offer",id:"o1",mode:"quick",opponent:"Bo",accepted:false${more}}`;
+  const pill=()=>h.run('queuePillHtml(shownQueue())');
+  // found, and accepted for them: the pill, Start a Game and Quick Play's line all say the queue still
+  for(const more of ['',',accepted:true']){
+    h.run(offer(more));
+    assert.equal(h.run('quietOffer()'),true);assert.equal(h.run('shownQueue().status'),'waiting');
+    assert.match(pill(),/^<div class="queue-pill quick"><span class="queue-info" role="status" aria-label="Quick Play: In queue">/);
+    assert.doesNotMatch(pill(),/Match found|Accept|Waiting for|data-queue-reply/);assert.match(pill(),/data-queue-leave/);
+    assert.equal(h.run('queueLabel()'),'In queue… tap to leave');assert.equal(h.run('queueStartLabel()'),'Quick Play · In queue… tap to leave');
+  }
+  // (the queue itself is as the server has it)
+  assert.equal(h.run('presenceState.queue.status'),'offer');
+  // at a table, or with the setting off: put to them as ever
+  for(const how of ['page="room"','prefs.autoAccept=false']){
+    h.run(`page="home";prefs.autoAccept=true;${how};${offer()}`);
+    assert.equal(h.run('quietOffer()'),false);assert.match(pill(),/<b>Match found!<\/b>[^]*data-queue-reply="decline"[^]*data-queue-reply="accept"/);
+    assert.equal(h.run('queueLabel()'),'Match found!');
+    h.run(offer(',accepted:true'));assert.match(pill(),/Waiting for Bo…/);
+  }
+  // one that could not be accepted for them is shown, for its Accept button
+  h.run('page="home";prefs.autoAccept=true;renderQueueBanner=()=>{globalThis.drawn=(globalThis.drawn||0)+1;}');
+  h.context.fetch=async()=>({ok:false,status:500,json:async()=>({detail:'no'})});
+  h.run('document.visibilityState="visible"');h.run(offer());await h.run('autoAcceptOffer()');
+  assert.equal(h.run('quietOffer()'),false);assert.match(pill(),/data-queue-reply="accept"/);assert.ok(h.run('drawn')>=1);
+  // (the next offer is quiet again)
+  h.run('presenceState.queue={status:"offer",id:"o2",mode:"ranked",opponent:"Cy",accepted:false}');assert.equal(h.run('quietOffer()'),true);
+  // Play Ranked tapped meanwhile leaves the queue, as it does while waiting
+  assert.match(fs.readFileSync(path.join(__dirname,'app.js'),'utf8'),/if \(queuedIn\(mode\) && shownQueue\(\)\.status === "waiting"\) \{\s*presenceState\.queue = await api\("\/api\/queue\/leave", "POST"\);/);
+  // the other player declined: nothing is said (they were in the queue all along); an offer that ran out is
+  h.run('followTournament=async()=>{};presenceBusy=false;toasts=[]');
+  let next={queue:{status:'waiting',mode:'ranked',notice:'Your opponent declined. Still looking for another player.'},queue_size:1,players:[],invitations:[],invited:[]};
+  h.context.fetch=async()=>({ok:true,json:async()=>next});
+  await h.run('pollPresence()');assert.deepEqual([...h.run('toasts')],[]);
+  h.run('presenceState.queue={status:"offer",id:"o3",mode:"ranked",opponent:"Cy",accepted:true}');
+  next={...next,queue:{status:'off',notice:'The queue offer expired. Join again when you are ready.'}};
+  await h.run('pollPresence()');assert.deepEqual([...h.run('toasts')],['The queue offer expired. Join again when you are ready.']);
+  // (a notice to someone who was shown the offer is passed on as ever)
+  h.run('prefs.autoAccept=false;toasts=[];presenceState.queue={status:"offer",id:"o4",mode:"ranked",opponent:"Cy",accepted:false}');
+  next={...next,queue:{status:'waiting',mode:'ranked',notice:'Your opponent declined. Still looking for another player.'}};
+  await h.run('pollPresence()');assert.deepEqual([...h.run('toasts')],['Your opponent declined. Still looking for another player.']);
 });
