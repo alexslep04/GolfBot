@@ -2206,11 +2206,12 @@ function renderRulePuzzle(holder, info, last) {
   }
 }
 /** A Rule Puzzle level as it is written everywhere: "level" over its number, in sticker letters,
- *  the number the bigger and drawn over the foot of the word. On a puzzle's result, at the end
+ *  the number the bigger and drawn over the foot of the word, each of its numerals a sticker of
+ *  its own (they drift apart from one another, as a score's do). On a puzzle's result, at the end
  *  of the level's bar, and on the Puzzles board in Aces (`color`: yellow, but for the rows under
  *  the leader's there, which are green). */
 function puzzleLevelBadgeHtml(level, { color = "c-p3", live = false } = {}) {
-  return `<span class="pz-level-badge ${color}" role="img" aria-label="Level ${level}"><span class="pz-level-word">${stickerText("level", { key: "pz-level-word" })}</span><span class="pz-level-num"${live ? " data-pz-num" : ""}>${stickerText(String(level), { key: "pz-level-num" })}</span></span>`;
+  return `<span class="pz-level-badge ${color}" role="img" aria-label="Level ${level}"><span class="pz-level-word">${stickerText("level", { key: "pz-level-word" })}</span><span class="pz-level-num"${live ? " data-pz-num" : ""}>${stickerText(String(level), { split: true, key: "pz-level-num" })}</span></span>`;
 }
 /** "5 more points to level up!": how far the next level is. */
 const puzzleLevelLeft = (left) => `${left} more ${left === 1 ? "point" : "points"} to level up!`;
@@ -2272,7 +2273,7 @@ function playPuzzleLevel(meter, progress) {
   if (climbing) {
     old = document.createElement("span");
     old.className = "pz-level-num old";
-    old.innerHTML = stickerText(String(levelOf(before)), { key: "pz-level-num" });
+    old.innerHTML = stickerText(String(levelOf(before)), { split: true, key: "pz-level-num" });
     badge.append(old);
     num.style.opacity = "0";
   }
