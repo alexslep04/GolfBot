@@ -117,6 +117,59 @@ function emoteBar(kind) {
     .split(",")
     .filter((id, i, list) => all.includes(id) && list.indexOf(id) === i && flagUnlocked("word", id));
 }
+/*
+ * Emote pictures are fetched and decoded before they are wanted: a face shown for the
+ * first time otherwise appears a moment after its bubble (or its place on the bar) does,
+ * while the picture is still on its way. Each is kept here once warmed, so the browser
+ * keeps it ready. The faces on your own bar are warmed as soon as the page is up; at a
+ * table, where anyone may send any of them, the rest follow a few at a time while
+ * nothing else is going on (a picture's address never changes, so this is once a device).
+ */
+const warmedEmotes = new Map();
+function warmEmotes(ids) {
+  if (typeof Image !== "function") return;
+  for (const id of ids) {
+    if (warmedEmotes.has(id) || !emoteNames[id] || TEXT_EMOTES.includes(id)) continue;
+    const picture = new Image();
+    picture.decoding = "async";
+    picture.src = emoteSrc(id);
+    warmedEmotes.set(id, picture);
+    picture.decode?.().catch(() => {});
+  }
+}
+// (the faces on your own bar: ready by the time a bar is first opened)
+if (typeof Image === "function") setTimeout(() => warmEmotes(emoteBar("faces")), 1500);
+let warmingAllEmotes = false;
+function warmAllEmotes() {
+  if (warmingAllEmotes || typeof Image !== "function") return;
+  warmingAllEmotes = true;
+  warmEmotes(emoteBar("faces"));
+  const rest = Object.keys(emoteNames).filter((id) => !TEXT_EMOTES.includes(id) && !warmedEmotes.has(id));
+  const later = typeof requestIdleCallback === "function" ? (run) => requestIdleCallback(run, { timeout: 2500 }) : (run) => setTimeout(run, 400);
+  const some = () => {
+    warmEmotes(rest.splice(0, 3));
+    if (rest.length) later(some);
+  };
+  later(some);
+}
+/**
+ * A drawer of quick emotes under a card (the results', a finished tournament's standings):
+ * opened or closed where it is, by its tab. Nothing else on the screen is drawn again for
+ * it: redrawing the whole of the results, or of a tournament's page, to turn one chevron
+ * made the drawer hitch, and start its drop again whenever anything else changed.
+ */
+function setEmoteDrawer(anchor, open) {
+  const tab = anchor?.querySelector?.(".emote-tab"),
+    menu = anchor?.querySelector?.(".emote-pop");
+  if (!tab || !menu) return false;
+  tab.setAttribute("aria-expanded", String(open));
+  tab.setAttribute("aria-label", `${open ? "Hide" : "Show"} quick emotes`);
+  tab.innerHTML = `${icon("text.bubble.fill", 22, { idle: false })}${glyph(open ? "chevron.up" : "chevron.down", 14)}`;
+  menu.classList.toggle("tucked", !open);
+  menu.classList.toggle("dropping", open); // (it drops down now, and is not dropped again by a redraw)
+  menu.toggleAttribute("inert", !open);
+  return true;
+}
 let activeEmotes = {},
   emoteSeen = {},
   emoteTimers = {},
@@ -159,25 +212,51 @@ function syncEmotes(next) {
       continue;
     }
     const remaining = Math.max(0, Math.min(4000, item.remaining_ms));
-    activeEmotes[item.player] = { ...item, ends: Date.now() + remaining };
+    // (the table's word for the emote this player put up here a moment ago: it carries on
+    // from when it went up, not from when the table heard of it)
+    const sent = activeEmotes[item.player];
+    const ends = sent?.local && sent.id === item.id ? sent.ends : Date.now() + remaining;
+    activeEmotes[item.player] = { ...item, ends };
     emoteTimers[item.player] = setTimeout(() => {
       if (activeEmotes[item.player]?.sequence !== item.sequence) return;
       delete activeEmotes[item.player];
       document
         .querySelectorAll(`[data-emote-player='${item.player}']`)
         .forEach((element) => element.remove());
-    }, remaining);
+    }, Math.max(0, ends - Date.now()));
   }
 }
 async function sendEmote(id) {
   if (!state?.game && state?.status !== "waiting") return;
   const roomId = state.id;
+  // At a table your own emote is up the moment it is sent, not once the table has answered
+  // (a wait that grows with the connection): the table's word for it then takes its place,
+  // picking the bubble up where it had got to. (Not for a spectator, whose place in the
+  // rows the table gives; nor in a waiting room, which lists only what the table lists.)
+  const mine = state.game && !state.spectator && state.viewer != null && emoteNames[id] ? state.viewer : null;
+  const local = mine == null ? null : { player: mine, id, sequence: (emoteSeen[mine] || 0) + 0.5, ends: Date.now() + 4000, local: true };
+  if (local) {
+    clearTimeout(emoteTimers[mine]);
+    activeEmotes[mine] = local;
+    emoteTimers[mine] = setTimeout(() => {
+      if (activeEmotes[mine] !== local) return;
+      delete activeEmotes[mine];
+      document.querySelectorAll(`[data-emote-player='${mine}']`).forEach((element) => element.remove());
+    }, 4000);
+    if (typeof renderEmotes === "function" && board.el) renderEmotes();
+  }
   try {
     const next = await api(`/api/lobbies/${roomId}/emote`, "POST", {
       emote: id,
     });
     if (state?.id === roomId) accept(next);
   } catch (error) {
+    // (not sent after all: it comes down again)
+    if (local && activeEmotes[mine] === local) {
+      clearTimeout(emoteTimers[mine]);
+      delete activeEmotes[mine];
+      if (typeof renderEmotes === "function" && board.el && state?.id === roomId) renderEmotes();
+    }
     toast(error.message);
   }
 }
@@ -1557,7 +1636,8 @@ function howToPlayButton(puzzle = false, color = "c-p1") {
     : `<button type="button" class="btn ${color}" data-nav="rules">${tilted("list.bullet.clipboard.fill", 26)} How to play</button>`;
 }
 /**
- * What Settings offers: the pages, the preferences, the controller's buttons and the note
+ * What Settings offers: the pages (and the Tutorial, to play again: its button on the home
+ * screen goes once it is done), the preferences, the controller's buttons and the note
  * at the end. A table's menu (see gameMenuSheet) has its own actions and How to play above
  * the preferences and none of the other pages (pages: false): they are a tap away from the
  * home screen, and only crowd a menu opened in the middle of a game.
@@ -1569,6 +1649,7 @@ function settingsBodyHtml({ resume = true, pages = true } = {}) {
       <button type="button" class="btn c-p3" data-nav="history">${tilted("clock.arrow.circlepath", 26)} Match history</button>
       <button type="button" class="btn c-p2" data-nav="notifications">${tilted("bell.fill", 26)} Notifications</button>
       <button type="button" class="btn c-p4" data-nav="patches">${tilted("newspaper.fill", 26)} Patch notes</button>
+      <button type="button" class="btn c-s4" data-tutorial-start>${tilted("hand.tap.fill", 26)} ${(prefs.tutorial || 0) > 0 ? "Replay tutorial" : "Play tutorial"}</button>
       <a class="btn c-fw" href="privacy">${tilted("lock.fill", 26)} Privacy</a>
     </div>` : ""}
     ${prefsHtml()}
@@ -4230,8 +4311,10 @@ document.addEventListener("click", async (event) => {
       return;
     }
     if ("summaryEmotes" in data) {
+      // (opened where it is: the results are not drawn again for it)
       board.summaryEmotes = !board.summaryEmotes;
-      return renderSummary();
+      if (!setEmoteDrawer(button.closest(".summary-emote-anchor"), board.summaryEmotes)) renderSummary();
+      return;
     }
     if ("chartCycle" in data) {
       const views = chartViews();

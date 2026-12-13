@@ -93,6 +93,26 @@ class FlagTests(unittest.TestCase):
         self.assertNotIn("Tear it up!", flags.earned([match([torn(i, False) for i in range(10)])], 'account:me'))
         self.assertEqual(flags.unlocked(["Tear it up!"], 'card'), ['ripped-5d'])
 
+    def test_twenty_pvp_games_ended_holding_a_queen_with_no_pair_made_earn_silly_goose(self):
+        name = "Silly Goose"
+        held = lambda at, parts=('royal_pairs:queen_kept',): game(['', ''], at, subrule_activations=[list(parts), []])
+        self.assertEqual(flags.earned([match([held(i) for i in range(20)])], 'account:me')[name], 19)
+        self.assertEqual(flags.standing([match([held(i) for i in range(5)])], 'account:me')[name], (None, 5 / 20))
+        # (a pair of Queens made in the game: not one; nor a game with no Queen left in the hand)
+        paired = [held(i, ('royal_pairs:queen_kept', 'royal_pairs:queens')) for i in range(30)]
+        self.assertEqual(flags.standing([match(paired)], 'account:me')[name], (None, 0))
+        self.assertEqual(flags.standing([match([held(i, ('royal_pairs:queens',)) for i in range(30)])], 'account:me')[name], (None, 0))
+        self.assertEqual(flags.standing([match([held(i, ()) for i in range(30)])], 'account:me')[name], (None, 0))
+        # (the other seat's Queen is theirs; and games against Golfbot do not count)
+        theirs = [game(['', ''], i, subrule_activations=[[], ['royal_pairs:queen_kept']]) for i in range(30)]
+        self.assertEqual(flags.standing([match(theirs)], 'account:me')[name], (None, 0))
+        self.assertEqual(flags.standing([match([held(i) for i in range(30)], solo=True)], 'account:me')[name], (None, 0))
+        # it unlocks all four of the Queens' goose designs together
+        self.assertEqual(flags.unlocked([name], 'card'), ['goose-qc', 'goose-qd', 'goose-qh', 'goose-qs'])
+        self.assertEqual(flags.unlocked([name, "Tear it up!"], 'card'), ['goose-qc', 'goose-qd', 'goose-qh', 'goose-qs', 'ripped-5d'])
+        self.assertEqual({design for design, flag in flags.FLAG_CARDS.items() if flag == name}, {'goose-qs', 'goose-qc', 'goose-qh', 'goose-qd'})
+        self.assertEqual(flags.FLAG_CARDS['ripped-5d'], "Tear it up!")
+
     def test_three_games_ended_with_a_fantastic_four_earn_the_flag(self):
         four = lambda at: game(['', ''], at, subrule_activations=[['four_kind:final', 'four_kind:kept'], []])
         name = "1, 2, 3 Fantastic 4s"
@@ -297,6 +317,11 @@ class FinalHandTests(unittest.TestCase):
         quads = [Slot(Card(rank, suit), True) for rank, suit in zip((7, 7, 7, 7, 2, 3), "SHDCSH")]
         self.assertEqual(scoring.final_hand_keys(quads, Rules(four_kind=True)), {'four_kind:final'})
         self.assertEqual(scoring.final_hand_keys(quads, Rules()), set())
+        # a Queen in the final hand with J-J / Q-Q on (Silly Goose counts those with no pair made)
+        royal = Rules(royal_pairs=True)
+        self.assertEqual(scoring.final_hand_keys(hand("SSSSSS"), royal), {'royal_pairs:queen_kept'})
+        self.assertEqual(scoring.final_hand_keys(hand("SSSSSS"), Rules()), set())
+        self.assertEqual(scoring.final_hand_keys(quads, royal), set())
 
 
 class RecordPushTests(unittest.TestCase):

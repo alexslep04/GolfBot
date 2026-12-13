@@ -25,5 +25,6 @@ def recolor(fill, border, name):
     out = np.clip(inner * (1 - edge) + b * edge, 0, 255)
     img = Image.fromarray(np.concatenate([out, alpha], axis=-1).astype('uint8'), 'RGBA')
     img.save(R + '/web/assets/' + name, optimize=True)
-recolor((232, 232, 232), (51, 51, 51), 'card-face-black.png')
-recolor((253, 230, 230), (244, 121, 121), 'card-face-red.png')
+# (The card faces are no longer made here, from the back's texture: they come from the
+# Figma card base, by make_card_faces.py. `recolor` is kept for the record of how the
+# first ones were made.)

@@ -347,11 +347,19 @@ function stackCycleName(holder) {
    A custom card is one card in a color of its own (the ace of spades in gold, say). The
    ones you have collected wait in Your Deck (the You tab), a box for each suit;
    tap one and it takes the place of that card's design, on every table you see.
-   (The ones here are for trying the idea out: debug servers only.) */
+   A custom card may instead carry a picture (`art`: one of the pictures made by
+   tools/design/make_card_faces.py), drawn on the card with its rank and suit.
+   (The colored ones are for trying out: debug servers only.) */
 const CARD_SKINS = [
   // the 5 of diamonds torn across, as the Ripped 5 rule draws it, at any table (the
   // Tear it up! flag's to unlock)
   { id: "ripped-5d", card: "5D", name: "Ripped", ripped: true },
+  // the Queens as geese: a Canada goose on the black ones, a white goose on the red (all
+  // four are the Silly Goose flag's to unlock)
+  { id: "goose-qs", card: "QS", name: "Canada Goose", art: "canada-goose" },
+  { id: "goose-qc", card: "QC", name: "Canada Goose", art: "canada-goose" },
+  { id: "goose-qh", card: "QH", name: "Goose", art: "goose" },
+  { id: "goose-qd", card: "QD", name: "Goose", art: "goose" },
   ...(document.documentElement.dataset?.debug !== undefined
   ? [
       // a card in a color of its own: `tint` its face, `ink` its corners on a dark one
@@ -389,18 +397,22 @@ function equipSkin(card, id) {
   } catch {}
   syncDeck();
 }
-/** Players' custom designs on the table. Your Deck is how you see every card: a card wears
- *  the design you chose for it wherever it lies (your hand, Golfbot's, the piles). Another
- *  player's own design for a card shows on the cards that are theirs: in their hand; the
- *  top discard, when they put it there; a card they have drawn. (Yours from Your Deck as it
- *  stands; everyone else's as the table last said.) */
+/** Players' custom designs on the table.
+ *  - A card in a player's hand wears that player's design for it, on every screen (the
+ *    ordinary face, if they have none for it): a hand shows its owner's deck.
+ *  - A card on the piles wears the design of whoever is looking: your own, on your screen.
+ *    So a card you throw away keeps your design for you, and each of the others sees it
+ *    in theirs (two screens may show the same discard differently: meant).
+ *  - A card picked up (from either pile, held before it is placed) wears the design of
+ *    the player holding it, on every screen.
+ *  `owner`: the seat whose hand it is in or who holds it; null for a card on the piles.
+ *  (Yours from Your Deck as it stands; everyone else's as the table last said.) */
 function tableSkin(card, owner) {
   if (!card) return null;
   const name = card.label + card.suit;
-  const mine = equippedSkin(name);
-  if (owner == null || (owner === state?.viewer && !state?.spectator)) return mine;
+  if (owner == null || (owner === state?.viewer && !state?.spectator)) return equippedSkin(name);
   const theirs = cardSkin(state?.skins?.[owner]?.[name]);
-  return theirs && theirs.card === name ? theirs : mine;
+  return theirs && theirs.card === name ? theirs : null;
 }
 /**
  * The server keeps each player's designs only while it runs, and under whoever they were
@@ -432,7 +444,11 @@ function faceHtml(card, rippedFive = !!state?.rules?.ripped_five, skin = null) {
   if (!card)
     return `<span class="face front"></span><span class="face back"></span>`;
   const red = card.suit === "H" || card.suit === "D";
-  const corner = `<span class="corner"><b>${e(card.label)}</b>${icon(SUIT_ICON[card.suit], 16, { idle: false, flat: true, sw: 2.4 })}</span>`;
+  // (everything on the card is one layer, .marks, under one shadow; the card's border, .rim, is laid
+  // back over that, so nothing on the card shades it; the noise, .grain, lies over it all)
+  // (a 6 and a 9 are underlined: one corner of every card is upside down, where each reads as the other)
+  const lined = card.label === "6" || card.label === "9";
+  const corner = `<span class="corner"><b${lined ? ' class="lined"' : ""}>${e(card.label)}${lined ? rankLineHtml() : ""}</b>${icon(SUIT_ICON[card.suit], 15.5, { idle: false, sw: 4 })}</span>`;
   // (your own design for this card, from Your Deck: `skin` false for the ordinary face, or a design to show)
   const rule = rippedFive && card.suit === "D" && card.rank === 5;
   let worn = rule || skin === false ? null : skin || equippedSkin(card.label + card.suit);
@@ -442,9 +458,25 @@ function faceHtml(card, rippedFive = !!state?.rules?.ripped_five, skin = null) {
   if (worn?.ripped) worn = null;
   // (its two halves are drawn apart, so they can tear open as it turns over)
   const halves = ripped ? `<span class="rip-half top"></span><span class="rip-half bottom"></span>` : "";
-  // (a custom card is its color: the face tinted, inside its drawn border)
-  const custom = worn ? ` skin${worn.ink ? " inked" : ""}" style="--skin-tint:${worn.tint}${worn.ink ? `;--skin-ink:${worn.ink}` : ""}` : "";
-  return `<span class="face front${red ? " red" : ""} suit-${card.suit}${ripped}${custom}">${halves}${corner}${corner}</span><span class="face back"></span>`;
+  // (a custom card is its color: the face tinted, inside its drawn border; or its picture:
+  // on the same layer as the rank and suit, under them, so the layer's one shadow is its too)
+  const pictured = !!worn?.art;
+  const custom = pictured ? " pictured" : worn ? ` skin${worn.ink ? " inked" : ""}" style="--skin-tint:${worn.tint}${worn.ink ? `;--skin-ink:${worn.ink}` : ""}` : "";
+  const art = pictured ? `<span class="art ${worn.art}"></span>` : "";
+  return `<span class="face front${red ? " red" : ""} suit-${card.suit}${ripped}${custom}">${halves}<span class="marks">${art}${corner}${corner}</span><span class="rim"></span><span class="grain"></span></span><span class="face back"></span>`;
+}
+/**
+ * The line a 6 and a 9 stand on: a bar with the stickers' rough edge (roughened as the
+ * suits are, a unit of it to a screen pixel), drawn twice: its thick edge behind the
+ * number, running into the number's own, and its inside over it.
+ */
+const RANK_LINE = { width: 7.6, height: 1.8 }; // (in tenths of a rem, as the card is measured)
+let rankLinePath = "";
+function rankLineHtml() {
+  const { width, height } = RANK_LINE;
+  rankLinePath ||= roughPath(`M0 0H${width}V${height}H0Z`, 1);
+  const bar = (part) => `<svg class="rank-line${part}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true"><path d="${rankLinePath}"/></svg>`;
+  return bar(" edge") + bar("");
 }
 function slotHtml(ref, tilt, extra = "") {
   return `<button type="button" class="slot ${extra}" data-ref='${e(JSON.stringify(ref))}' style="--rot:${tilt}deg"><span class="shadow"></span><span class="card"><span class="card-flip">${faceHtml(null)}</span></span><span class="move-label"></span></button>`;
@@ -472,6 +504,7 @@ function sideAction(action) {
   return `<button type="button" class="act side-act bar-act" data-action="${action}"><span class="act-ico">${icon(symbol, 24, { sw: 3.4 })}</span><span class="side-label">${padActionKey(action)}${label}</span></button>`;
 }
 function mountBoard() {
+  warmAllEmotes(); // (anyone here may send any face: their pictures are made ready)
   const me = state.viewer;
   const hand = (player, tilts) =>
     tilts.map((tilt, i) => slotHtml([player, i], tilt)).join("");
@@ -631,7 +664,8 @@ function boardView() {
   const table = {};
   for (const player of [me, opp])
     if (player != null) hand(player).forEach((slot, i) => (table[`${player}:${i}`] = slot));
-  table["discard:"] = { key: g.discard ? cardKey(g.discard) : "", card: g.discard, skin: tableSkin(g.discard, g.discard_owner) };
+  // (the top discard in the design of whoever is looking; a card in the hand, its holder's)
+  table["discard:"] = { key: g.discard ? cardKey(g.discard) : "", card: g.discard, skin: tableSkin(g.discard, null) };
   table["held:"] = { key: g.held ? cardKey(g.held) : "", card: g.held, skin: tableSkin(g.held, g.current) };
   table["draw:"] = { key: g.draw_count > 0 ? "X" : "", card: null };
   table["under:"] = { key: g.draw_count > 1 ? "X" : "", card: null };
@@ -1626,12 +1660,14 @@ function renderEmotes() {
     tile.innerHTML = playerEmote(player, true);
   }
   const pop = board.el.querySelector("[data-emote-pop]");
+  // (drawn again while it is open, for the bell in it or a change to the bar: it stays put)
+  const steady = pop?.querySelector?.(".emote-pop") ? " steady" : "";
   patch(
     "emote-pop",
     pop,
     `${board.emotesOpen}|${opponentEmotesMuted}|${state.status}|${prefs.emoteFaces}|${prefs.emoteWords}`,
     () =>
-      board.emotesOpen ? `<div class="emote-pop" role="group" aria-label="Quick emotes">${emoteButtons()}</div>` : "",
+      board.emotesOpen ? `<div class="emote-pop${steady}" role="group" aria-label="Quick emotes">${emoteButtons()}</div>` : "",
   );
   keepEmoteScroll(pop);
 }
@@ -2224,7 +2260,6 @@ function renderSummary() {
     state.round,
     state.ready.join(),
     board.summaryHidden,
-    board.summaryEmotes,
     state.history.length,
     (state.rematch_votes || []).join(),
     (state.timeline || []).length,
@@ -2238,12 +2273,14 @@ function renderSummary() {
       return `<div class="summary mini"><button type="button" class="btn small c-p1" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
     if (closed) {
       // the way on: a tournament's bracket; from Quick Play, another opponent (straight back
-      // into its queue) or the menu; otherwise the menu
+      // into its queue) or the menu, set as the results set theirs: Exit as a sticker over
+      // its word on the left, and the move on (Play again) as the full button beside it;
+      // otherwise the menu
+      if (state.quick && !state.spectator && !state.tournament)
+        return `<section class="summary panel c-p2" role="dialog" aria-label="Results"><h2>${e(title)}</h2><p style="margin:1rem 0;text-align:center">${e(state.message)}</p><div class="summary-actions closed-actions"><button type="button" class="close-btn c-p2" data-leave>${icon("rectangle.portrait.and.arrow.right", 30)}<span>Exit</span></button><button type="button" class="btn c-p1 summary-main" data-quick-requeue>${tilted("bolt.fill", 30)}<span>${padTag("y")}Play again</span></button></div></section>`;
       const ways = state.tournament
         ? `<button type="button" class="btn c-p4" data-tournament-open="${e(state.tournament.id)}">${tilted("trophy.fill", 28)} Back to the bracket</button>`
-        : state.quick && !state.spectator
-          ? `<button type="button" class="btn c-p1" data-quick-requeue>${tilted("bolt.fill", 28)} Find another opponent</button><button type="button" class="btn c-fw" data-leave>${tilted("house.fill", 28)} Back to menu</button>`
-          : `<button type="button" class="btn c-p1" data-leave>${tilted("house.fill", 28)} Back to menu</button>`;
+        : `<button type="button" class="btn c-p1" data-leave>${tilted("house.fill", 28)} Back to menu</button>`;
       return `<section class="summary panel c-p2" role="dialog" aria-label="Results"><h2>${e(title)}</h2><p style="margin:1rem 0;text-align:center">${e(state.message)}</p><div class="stack">${ways}</div></section>`;
     }
     const between = state.status === "round_over";
@@ -2279,14 +2316,18 @@ function renderSummary() {
     // side of the main move
     const sticker = (attrs, color, symbol, label, extra = "", size = 30) =>
       `<button type="button" class="close-btn ${color}" ${attrs}>${icon(symbol, size)}<span>${extra}${label}</span></button>`;
-    const quit = sticker("data-leave", "c-fw", "rectangle.portrait.and.arrow.right", "Quit");
+    // (a tournament match is played once: when it is over, or for someone watching it, the way out
+    // is its tournament's page, and there is no move to make in the middle)
+    const toTournament = !!state.tournament && (finished || state.spectator);
+    const quit = toTournament
+      ? sticker(`data-tournament-open="${e(state.tournament.id)}"`, "c-fw", "trophy.fill", "Return", padTag("y"))
+      : sticker("data-leave", "c-fw", "rectangle.portrait.and.arrow.right", "Quit");
     const look = sticker('data-summary-toggle aria-label="View the board"', "c-fw", "binoculars.fill", "View");
     // the main move is a full button, filling the room between Quit and View
     const wide = (attrs, symbol, label, extra = "") =>
       `<button type="button" class="btn c-p1 summary-main" ${attrs}>${tilted(symbol, 30)}<span>${extra}${label}</span></button>`;
-    // a tournament match is played once: when it is over, the way on is its bracket
-    const main = state.tournament && (finished || state.spectator)
-      ? wide(`data-tournament-open="${e(state.tournament.id)}"`, "trophy.fill", "Bracket", padTag("y"))
+    const main = toTournament
+      ? ""
       : state.spectator
       ? wide("disabled", "binoculars.fill", "Watching…")
       : state.local
@@ -2317,7 +2358,7 @@ function renderSummary() {
           `<button type="button" class="btn c-p1 summary-main two-line" data-action="rematch" aria-label="Accept rematch">${tilted("checkmark.circle.fill", 30)}<span>${padTag("y")}Accept<br>rematch</span></button>`
         : // between players the button is Rematch, and anyone at the table can start one
           wide('data-action="rematch"', "arrow.clockwise", state.solo ? "Play again" : "Rematch", padTag("y"));
-    const action = `<div class="summary-actions">${quit}${main}${look}</div>`;
+    const action = `<div class="summary-actions${main ? "" : " pair"}">${quit}${main}${look}</div>`;
     // spectators get the result told plainly: who won is the line under it
     const heading = state.spectator || state.local
       ? resultTitle("draw", title, title, verdict === null || verdict === undefined ? "Draw" : finished ? "Series Over" : "Game Over")
@@ -3601,7 +3642,7 @@ const TUTOR_VALUES = [[["A"], "1"], [["2"], "−2"], [["3", "10"], "face value"]
 function tutorValuesHtml() {
   const face = (label) => {
     const corner = `<span class="corner"><b>${label}</b></span>`;
-    return `<span class="example-card is-face" aria-hidden="true"><span class="card"><span class="card-flip"><span class="face front">${corner}${corner}</span><span class="face back"></span></span></span></span>`;
+    return `<span class="example-card is-face" aria-hidden="true"><span class="card"><span class="card-flip"><span class="face front"><span class="marks">${corner}${corner}</span><span class="rim"></span><span class="grain"></span></span><span class="face back"></span></span></span></span>`;
   };
   const name = (label) => ({ A: "Ace", J: "Jack", Q: "Queen", K: "King" })[label] || label;
   return `<div class="tutor-values">${TUTOR_VALUES.map(([cards, points]) => {

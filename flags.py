@@ -105,6 +105,17 @@ def royal_pairs(game, seat):
     return len({"royal_pairs:jacks", "royal_pairs:queens"} & seat_rules(game, seat))
 
 
+SILLY_GEESE = 20  # Silly Goose: PvP games ended holding a Queen, with no pair of Queens made
+
+
+def silly_goose(game, seat):
+    """A game this seat ended with a Queen in its hand, J-J / Q-Q in play, and never set
+    the Q-Q part off: a Queen sat there and no pair of them was made. (The Queen is noted
+    with the final hand: see scoring.final_hand_keys. Games from before it was have none.)"""
+    parts = seat_rules(game, seat)
+    return "royal_pairs:queen_kept" in parts and "royal_pairs:queens" not in parts
+
+
 def _version(text):
     """A patch label ("1.4.0") as a tuple, for comparing; () for one not known."""
     try:
@@ -300,11 +311,17 @@ FLAGS[RULE_PUZZLE_STUDY] = (
     f"Reach Level {RULE_PUZZLE_STUDY_LEVEL} in Rule Puzzles.", "milestone", None, ("emote", "study"))
 FLAGS["On the bracket"] = (
     "Finish a game in a tournament.", "tournament", lambda game, seat: not game.get("forfeit"), ("flag", None))
+FLAGS["Silly Goose"] = (
+    f"Finish {SILLY_GEESE} PvP games with a Queen in your final hand without activating Q-Q.",
+    "pvp count", silly_goose, ("card", "goose"), SILLY_GEESE)
 COUNTED = ("count", "pvp count", "match count")  # the scopes counted up to a number of games
+# a flag's card may be several, unlocked together: its name here, the designs it stands for
+CARD_SETS = {"goose": ("goose-qs", "goose-qc", "goose-qh", "goose-qd")}
 # a flag's emote, or theme, is for those who have earned it
 FLAG_EMOTES = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "emote"}
 FLAG_THEMES = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "theme"}
-FLAG_CARDS = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "card"}
+FLAG_CARDS = {design: name for name, flag in FLAGS.items() if flag[3][0] == "card"
+              for design in CARD_SETS.get(flag[3][1], (flag[3][1],))}
 
 
 def against_people(match):
@@ -413,7 +430,10 @@ def everyone_earned(results):
 
 
 def unlocked(names, kind):
-    return sorted(FLAGS[name][3][1] for name in names if name in FLAGS and FLAGS[name][3][0] == kind)
+    which = [FLAGS[name][3][1] for name in names if name in FLAGS and FLAGS[name][3][0] == kind]
+    if kind == "card":  # (one flag's card may be a set of them)
+        which = [design for one in which for design in CARD_SETS.get(one, (one,))]
+    return sorted(which)
 
 
 def unlocked_emotes(names):

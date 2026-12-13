@@ -1306,6 +1306,7 @@ async function homeClick(button, data, event) {
     return true;
   }
   if ("tutorialStart" in data) {
+    closeSheet(); // (it is also in Settings, to play it again)
     await startTutorial();
     return true;
   }
@@ -2150,7 +2151,7 @@ function deckHtml() {
       <section class="emote-box off deck-box"><span class="box-label">Collected ${e(plural)}</span>${spare.length ? `<div class="deck-grid">${spare.join("")}</div>` : `<p class="emote-all">No custom ${e(plural.toLowerCase())} collected yet.</p>`}</section>
     </section>`;
   }).join("");
-  return `${tabTitle("Your Deck", "Tap a card, then the card to swap it with", "you-deck")}${suits}`;
+  return `${tabTitle("Your Deck", "Tap a card, then the card to swap it with another", "you-deck")}${suits}`;
 }
 /** Wear a collected design: it swaps places with the one on that card, each sliding to where it goes. */
 function swapDeckCard(choice) {
@@ -2376,6 +2377,8 @@ const FLAGS = [
   { name: "Golfbot knows best", atEnd: true, detail: "Lose a Tutorial game to Golfbot." },
   { name: "Study session", atEnd: true, reward: "face", emote: "study", detail: "Reach Level 10 in Rule Puzzles." },
   { name: "On the bracket", atEnd: true, detail: "Finish a game in a tournament." },
+  // (its card stands for all four it unlocks: the Queens as geese, in Your Deck)
+  { name: "Silly Goose", atEnd: true, reward: "card", skin: "goose-qh", rewardName: "4 Queen Card Skins", detail: "Finish 20 PvP games with a Queen in your final hand without activating Q-Q." },
 ];
 /** The flags you have earned, and what they have unlocked (myFlags, in ui.js), as the server has them. */
 async function loadMyFlags() {
@@ -2508,6 +2511,7 @@ function dismissFlagNews() {
       next();
     }, next);
 }
+// (a flag may name what it unlocks itself, `rewardName`: one that unlocks several cards, say)
 const FLAG_REWARDS = { theme: "Theme", word: "Text Emote", face: "Face Emote", card: "Individual Card Skin" };
 /**
  * Cards in two columns, each only as tall as what is on it. They start out alternating
@@ -2602,13 +2606,16 @@ function flagCardsHtml({ rewards = true, earned = new Set(), only = false, earne
   // each flag is a card exactly as a record's is (only green): its badge on the corner,
   // its name, what it unlocks where a record's number would be with the kind of thing it
   // is right under it, how to earn it, and how many of the players have
-  // Keep the latest additions at the bottom when sorting the other cards by progress.
-  const pct = (flag) => (earned.has(flag.name) ? 100 : progress?.[flag.name] || 0);
+  // (with your progress known, what is left to do comes first, the nearest to done at the
+  // top and down to the ones not started, with the latest additions (atEnd) kept after
+  // those in their own order; the completed ones are at the bottom)
+  const pct = (flag) => progress?.[flag.name] || 0;
   const shown = FLAGS.filter((flag) => (!only || earned.has(flag.name)) && (!pick || pick(flag)));
-  if (progress) shown.sort((a, b) => Number(!!a.atEnd) - Number(!!b.atEnd) || (a.atEnd ? 0 : pct(b) - pct(a)));
+  const done = (flag) => Number(earned.has(flag.name));
+  if (progress) shown.sort((a, b) => done(a) - done(b) || (done(a) ? 0 : Number(!!a.atEnd) - Number(!!b.atEnd) || (a.atEnd ? 0 : pct(b) - pct(a))));
   const cards = shown.map(
     (flag, i) =>
-      `<div class="record-slot ${earned.has(flag.name) ? earnedColor : color}" style="--i:${i}"><section class="panel ${earned.has(flag.name) ? `${earnedColor} earned` : color} record-card flag-card"><span class="record-ico" role="img" aria-label="${earned.has(flag.name) ? "Earned" : "Not earned yet"}">${tilted(earned.has(flag.name) ? "checkmark.seal.fill" : "hourglass", 40, { key: `flag:${i}` })}${!earned.has(flag.name) && progress ? `<span class="flag-pct">${stickerText(`${progress[flag.name] || 0}%`, { key: `flag-pct:${i}` })}</span>` : ""}</span><h3>${e(flag.name)}</h3>${rewards && flag.reward ? `${art(flag, earned.has(flag.name))}<p class="record-note flag-kind">${FLAG_REWARDS[flag.reward]}</p>` : ""}<p${flag.secret && !earned.has(flag.name) ? ' class="flag-secret"' : ""}>${flag.secret && !earned.has(flag.name) ? "???" : e(flag.detail)}</p>${share(flag)}</section></div>`,
+      `<div class="record-slot ${earned.has(flag.name) ? earnedColor : color}" style="--i:${i}"><section class="panel ${earned.has(flag.name) ? `${earnedColor} earned` : color} record-card flag-card"><span class="record-ico" role="img" aria-label="${earned.has(flag.name) ? "Earned" : "Not earned yet"}">${tilted(earned.has(flag.name) ? "checkmark.seal.fill" : "hourglass", 40, { key: `flag:${i}` })}${!earned.has(flag.name) && progress ? `<span class="flag-pct">${stickerText(`${progress[flag.name] || 0}%`, { key: `flag-pct:${i}` })}</span>` : ""}</span><h3>${e(flag.name)}</h3>${rewards && flag.reward ? `${art(flag, earned.has(flag.name))}<p class="record-note flag-kind">${flag.rewardName || FLAG_REWARDS[flag.reward]}</p>` : ""}<p${flag.secret && !earned.has(flag.name) ? ' class="flag-secret"' : ""}>${flag.secret && !earned.has(flag.name) ? "???" : e(flag.detail)}</p>${share(flag)}</section></div>`,
   );
   // two columns, each card only as tall as what is on it, laid out so the columns never
   // end far apart (see balanceColumns)

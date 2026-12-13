@@ -2721,70 +2721,87 @@ button.tag-rules:active > .tag-in {
 :root[data-theme="focus"] .face.back {
   background-image: url(assets/card-back-focus.png);
 }
+/* A card's face is drawn in two colors: its primary one (--card-1: the border, and the
+   edge of its rank and suit) and its secondary one (--card-2: the paper, and the inside
+   of its rank and suit). The faces themselves are made in the same colors by
+   tools/design/make_card_faces.py, from the Figma card base: change them in both. */
 .face.front {
-  background-image: url(assets/card-face-black.png);
-  color: var(--ink);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 1.2rem 0.9rem;
-  --fill: var(--ink);
-  --stroke: var(--paper);
+  background-image: url(assets/card-face-black.png?v=2);
+  --rim: url(assets/card-rim-black.png);
+  --card-1: #333333;
+  --card-2: #e8e8e8;
+  /* (the inside of the rank and suit: the card's own paper, whatever its colors) */
+  --mark-fill: var(--card-2);
+  color: var(--card-1);
+  /* (the noise over it is blended with what is on the card, and nothing under the card) */
+  isolation: isolate;
 }
 .face.front.red {
-  background-image: url(assets/card-face-red.png);
-  color: var(--red);
-  --fill: var(--red);
+  background-image: url(assets/card-face-red.png?v=2);
+  --rim: url(assets/card-rim-red.png);
+  --card-1: #f47979;
+  --card-2: #fde6e6;
 }
 /* Dark themes: the same hand-drawn face turned inside out, a dark card with
    a light border, so a hand doesn't glare against the table. */
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front {
-  background-image: url(assets/card-face-black-dark.png);
+  background-image: url(assets/card-face-black-dark.png?v=2);
+  --rim: url(assets/card-rim-black-dark.png);
+  --card-1: #70726c;
+  --card-2: #1e211f;
 }
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.red {
-  background-image: url(assets/card-face-red-dark.png);
-  color: #f08a86;
-  --fill: #f08a86;
-}
-/* Focus: the red suits in its muted red */
-:root[data-theme="focus"] .face.front.red {
-  color: #c25e59;
-  --fill: #c25e59;
+  background-image: url(assets/card-face-red-dark.png?v=2);
+  --rim: url(assets/card-rim-red-dark.png);
+  --card-1: #9c504c;
+  --card-2: #2f1c1c;
 }
 /* Night Golf's borders are brighter, to stand out on its darker table */
 :root[data-theme="night"] .face.front {
-  background-image: url(assets/card-face-black-night.png);
+  background-image: url(assets/card-face-black-night.png?v=2);
+  --rim: url(assets/card-rim-black-night.png);
+  --card-1: #a2aca0;
 }
 :root[data-theme="night"] .face.front.red {
-  background-image: url(assets/card-face-red-night.png);
+  background-image: url(assets/card-face-red-night.png?v=2);
+  --rim: url(assets/card-rim-red-night.png);
+  --card-1: #d46c64;
 }
 /* High contrast cards (Settings): four suits, four colors. Diamonds turn
    orange and clubs blue, so no two suits share a color. */
 :root.contrast-cards .face.front.suit-D {
-  background-image: url(assets/card-face-orange.png);
-  color: #e8782a;
-  --fill: #e8782a;
+  background-image: url(assets/card-face-orange.png?v=2);
+  --rim: url(assets/card-rim-orange.png);
+  --card-1: #f4a467;
+  --card-2: #fdeee3;
 }
 :root.contrast-cards .face.front.suit-C {
-  background-image: url(assets/card-face-blue.png);
-  color: #3f7fd6;
-  --fill: #3f7fd6;
+  background-image: url(assets/card-face-blue.png?v=2);
+  --rim: url(assets/card-rim-blue.png);
+  --card-1: #79b2f4;
+  --card-2: #e6f1fd;
 }
 :root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.suit-D {
-  background-image: url(assets/card-face-orange-dark.png);
-  color: #f2a061;
-  --fill: #f2a061;
+  background-image: url(assets/card-face-orange-dark.png?v=2);
+  --rim: url(assets/card-rim-orange-dark.png);
+  --card-1: #9c6840;
+  --card-2: #2f2319;
 }
 :root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.suit-C {
-  background-image: url(assets/card-face-blue-dark.png);
-  color: #7fb0f2;
-  --fill: #7fb0f2;
+  background-image: url(assets/card-face-blue-dark.png?v=2);
+  --rim: url(assets/card-rim-blue-dark.png);
+  --card-1: #4c719c;
+  --card-2: #1c252f;
 }
 :root.contrast-cards[data-theme="night"] .face.front.suit-D {
-  background-image: url(assets/card-face-orange-night.png);
+  background-image: url(assets/card-face-orange-night.png?v=2);
+  --rim: url(assets/card-rim-orange-night.png);
+  --card-1: #d48b53;
 }
 :root.contrast-cards[data-theme="night"] .face.front.suit-C {
-  background-image: url(assets/card-face-blue-night.png);
+  background-image: url(assets/card-face-blue-night.png?v=2);
+  --rim: url(assets/card-rim-blue-night.png);
+  --card-1: #6498d4;
 }
 /* The ripped 5 (the 5 of diamonds): the same face, torn across the middle.
    Its faces are made from the ordinary ones by tools/design/make_ripped_five.py
@@ -2792,25 +2809,25 @@ button.tag-rules:active > .tag-in {
    change. The face is drawn as two halves, each masked to its side of the
    tear, so the halves can come apart as the card turns over. */
 .face.front.ripped {
-  --rip-face: url(assets/card-face-red-ripped.png);
+  --rip-face: url(assets/card-face-red-ripped.png?v=2);
   /* the halves draw the face; the whole face behind them would fill the tear
      (and every theme's face rule outranks this one, hence !important) */
   background-image: none !important;
 }
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.ripped {
-  --rip-face: url(assets/card-face-red-dark-ripped.png);
+  --rip-face: url(assets/card-face-red-dark-ripped.png?v=2);
 }
 :root[data-theme="night"] .face.front.ripped {
-  --rip-face: url(assets/card-face-red-night-ripped.png);
+  --rip-face: url(assets/card-face-red-night-ripped.png?v=2);
 }
 :root.contrast-cards .face.front.ripped {
-  --rip-face: url(assets/card-face-orange-ripped.png);
+  --rip-face: url(assets/card-face-orange-ripped.png?v=2);
 }
 :root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.ripped {
-  --rip-face: url(assets/card-face-orange-dark-ripped.png);
+  --rip-face: url(assets/card-face-orange-dark-ripped.png?v=2);
 }
 :root.contrast-cards[data-theme="night"] .face.front.ripped {
-  --rip-face: url(assets/card-face-orange-night-ripped.png);
+  --rip-face: url(assets/card-face-orange-night-ripped.png?v=2);
 }
 .rip-half {
   position: absolute;
@@ -2827,14 +2844,30 @@ button.tag-rules:active > .tag-in {
   mask: url(assets/ripped-five-bottom.svg) center / 100% 100% no-repeat;
   transform-origin: 100% 45%;
 }
-/* the rank and suit ride on their own halves, above them */
-.ripped > .corner {
-  position: relative;
+/* the rank and suit ride on their own halves, above them, and the noise above those,
+   cut to the torn face. (The noise's holder is left as it is: raised or masked, it
+   would become a group of its own, and its two layers would have nothing under them to
+   blend with. They are raised, masked and hidden face down themselves.) */
+.ripped > .marks,
+.ripped > .rim {
   z-index: 1;
+}
+/* (the border laid back over the marks: only where the torn face is) */
+.ripped > .rim {
+  -webkit-mask: var(--rip-face) center / 100% 100% no-repeat;
+  mask: var(--rip-face) center / 100% 100% no-repeat;
+}
+.ripped > .grain::before,
+.ripped > .grain::after {
+  z-index: 2;
+  -webkit-mask: var(--rip-face) center / 100% 100% no-repeat;
+  mask: var(--rip-face) center / 100% 100% no-repeat;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 /* layered like this, each part needs hiding on its own when the card is face
    down (the face's backface-visibility no longer covers them) */
-.ripped > * {
+.ripped > :not(.grain) {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
@@ -2842,11 +2875,11 @@ button.tag-rules:active > .tag-in {
    apart a touch past where they rest, and settle. Small: it's a tear, not a
    card falling in two. (translate/rotate, so the corners keep their tilt.) */
 .ripped.tearing > .rip-half.top,
-.ripped.tearing > .rip-half + .rip-half + .corner {
+.ripped.tearing > .marks > .corner:first-child {
   animation: tear-top 0.75s cubic-bezier(0.25, 0.9, 0.3, 1.25) 0.12s backwards;
 }
 .ripped.tearing > .rip-half.bottom,
-.ripped.tearing > .corner + .corner {
+.ripped.tearing > .marks > .corner + .corner {
   animation: tear-bottom 0.75s cubic-bezier(0.25, 0.9, 0.3, 1.25) 0.12s backwards;
 }
 @keyframes tear-top {
@@ -2869,24 +2902,169 @@ button.tag-rules:active > .tag-in {
     rotate: -1.4deg;
   }
 }
+/* Everything drawn on a card (its rank and suit in two corners, and any picture a card
+   of its own may have) is one layer, .marks, and the layer casts one shadow: the drop
+   shadow is the whole layer's, not each thing's, so whatever is added to the layer is
+   lit the same way with nothing more to do. Light comes from the top left of the screen
+   however the card lies (--rot: the discards are on their side), so the shadow's offset
+   is turned back by the card's own turn (as shadowVars does for the stickers). */
+.marks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 1.31rem 0.82rem;
+  pointer-events: none;
+  --sh: 0.33rem;
+  --shx: var(--sh);
+  --shy: var(--sh);
+  filter: drop-shadow(var(--shx) var(--shy) 0 var(--shadow));
+}
+/* (a card in flight is turned by its flight, which says how far as it goes: an angle, so
+   it can be told from frame to frame: see flyCard in motion.js) */
+@property --fly {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
+@supports (width: calc(1px * sin(1deg))) {
+  /* (the card's whole turn: where it lies, --rot; how far it has been turned from that,
+     --lean: a discard taken into a hand is turned upright by its lean alone, and would
+     otherwise keep the shadow of a card on its side, as if it were upside down; and, for
+     a card flying from one place to another, how far its flight has turned it, --fly) */
+  .marks {
+    --turn: calc(var(--rot, 0deg) + var(--lean, 0deg) + var(--fly, 0deg));
+    --shx: calc(var(--sh) * (cos(var(--turn)) + sin(var(--turn))));
+    --shy: calc(var(--sh) * (cos(var(--turn)) - sin(var(--turn))));
+  }
+}
 .corner {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.7rem;
+  gap: 1rem;
   width: 2.2rem;
   transform: rotate(1.4deg);
-  /* (the stickers' rough edge, from the rough cut for its size; without their drop shadow) */
 }
+/* (the far corner: the near one turned about the card's middle, so each is as far in
+   from its own two edges as the other) */
 .corner + .corner {
   align-self: flex-end;
   transform: rotate(181.4deg);
 }
+/* the rank and the suit: the card's paper inside a thick edge of its border's color
+   (the rank in the rough cut of its font for its size: see roughCuts) */
 .corner b {
-  font: 700 2rem/0.72 var(--round);
+  font: 700 1.94rem/0.72 var(--round);
   letter-spacing: -0.06rem;
-  -webkit-text-stroke: 0.5rem var(--paper);
+  margin-left: -0.1rem;
+  color: var(--mark-fill);
+  -webkit-text-stroke: 0.8rem var(--card-1);
   paint-order: stroke fill;
+}
+/* A 6 and a 9 stand on a line, which says which way up they are: a bar of the card's
+   paper under the number, inside the same thick edge, with the same rough cut as the
+   suit (board.js, rankLineHtml). It is drawn twice: the edge, as wide as the number's
+   own, behind the number, so the two run together; the paper over it. The suit moves
+   down by as much as the line takes. */
+.corner b.lined {
+  position: relative;
+  isolation: isolate;
+  margin-bottom: 0.28rem;
+}
+.rank-line {
+  position: absolute;
+  left: 0.2rem;
+  top: calc(100% + 0.1rem);
+  width: calc(100% - 0.36rem);
+  height: 0.18rem;
+  overflow: visible;
+}
+.rank-line path {
+  fill: var(--mark-fill);
+}
+.rank-line.edge {
+  z-index: -1;
+}
+.rank-line.edge path {
+  fill: var(--card-1);
+  stroke: var(--card-1);
+  stroke-width: 0.8rem;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+/* (the suit has the stickers' rough edge, and no shadow of its own: the layer's is its) */
+.corner > .ico {
+  filter: none;
+  translate: 0.04rem 0;
+}
+.corner > .ico path {
+  fill: var(--mark-fill);
+  stroke: var(--card-1);
+}
+.corner > .ico path.cut {
+  fill: var(--card-1);
+}
+/* A card with a picture of its own (the geese on the Queens): the picture is on the
+   marks' layer, under the rank and suit, so the one shadow is cast by all of it together.
+   It is an image the size of the face, already in its place and cut off a little way
+   under the border, which is laid back over it (.rim, below), so the picture ends at
+   the border's own rough edge. From tools/design/make_card_faces.py. */
+.marks > .art {
+  position: absolute;
+  inset: 0;
+  background: center / 100% 100% no-repeat;
+}
+.marks > .art.goose {
+  background-image: url(assets/card-art-goose.png);
+}
+.marks > .art.canada-goose {
+  background-image: url(assets/card-art-canada-goose.png);
+}
+/* The card's border again, over the marks (--rim: the border alone, of the face's own
+   image, set beside each face above): what is drawn on a card, and the shadow it casts,
+   never shows on the border, however near the edge it comes. */
+.rim {
+  position: absolute;
+  inset: 0;
+  background: var(--rim) center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+/* Noise over the whole card and everything on it, as in Figma: patches a little darker
+   (a color burn) and a little lighter (an overlay), from tools/design/make_card_faces.py,
+   which cuts them to the card's shape. The two are blended with the card under them, so
+   the face is its own group (isolation, above) and this holder is not one. */
+.grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.grain::before,
+.grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: center / 100% 100% no-repeat;
+}
+.grain::before {
+  background-image: url(assets/card-grain-dark.png);
+  mix-blend-mode: color-burn;
+}
+.grain::after {
+  background-image: url(assets/card-grain-light.png);
+  mix-blend-mode: overlay;
+}
+/* (on the dark themes' cards, and a card of a dark color of its own, the same patches
+   stand out far more: turned down, to be as quiet there. On each layer, not the holder,
+   which must not become a group.) */
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .grain::before,
+.face.front.skin.inked > .grain::before {
+  opacity: 0.3;
+}
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .grain::after,
+.face.front.skin.inked > .grain::after {
+  opacity: 0.5;
 }
 /* The shadow is its own flat layer behind the card, so a tilting or flipping
    card can never dip through it. */
@@ -4141,6 +4319,16 @@ button.tag-rules:active > .tag-in {
   gap: 1rem;
   padding: 0.4rem 0.8rem 0;
 }
+/* (under a closed Quick Play lobby's message: Exit, then Play again filling the rest) */
+.summary-actions.closed-actions {
+  gap: 1.6rem;
+  padding: 0.4rem 0.4rem 0;
+}
+/* (no move in the middle, as when a tournament match is over: the two stickers side by side) */
+.summary-actions.pair {
+  justify-content: center;
+  gap: 5rem;
+}
 /* the move that starts the next game: a full button between Quit and View */
 .summary-actions .summary-main {
   flex: 1;
@@ -4412,7 +4600,17 @@ button.tag-rules:active > .tag-in {
   margin-top: 0.6rem;
   justify-content: center;
   transform-origin: 50% 0;
+  animation: none;
+}
+/* (it drops down when its tab opens it, and only then: one drawn open again with the
+   rest of the results, or of the page, is simply there) */
+.emote-pop.summary-emotes.dropping {
   animation: pop 0.35s var(--spring) both;
+}
+/* (the table's menu drawn again while it is open, as when the bell in it is pressed: it
+   stays as it is, and does not pop up afresh) */
+.emote-pop.steady {
+  animation: none;
 }
 /* under the results there is room to show the sayings whole: the menu takes
    their width too (up to the results' width, then they scroll) */
@@ -6255,14 +6453,14 @@ button:disabled > .haptic-switch {
   justify-content: center;
 }
 /* Focus: a card shows its rank and suit once, in the middle */
-:root[data-theme="focus"] .face.front {
+:root[data-theme="focus"] .marks {
   justify-content: center;
   align-items: center;
 }
-:root[data-theme="focus"] .face.front > .corner + .corner {
+:root[data-theme="focus"] .marks > .corner + .corner {
   display: none;
 }
-:root[data-theme="focus"] .face.front > .corner {
+:root[data-theme="focus"] .marks > .corner {
   width: auto;
   transform: scale(1.6);
 }
@@ -9313,18 +9511,19 @@ button.deck-card:not(.selected):active {
   background: var(--skin-tint, transparent);
   pointer-events: none;
 }
-.face.front.skin > * {
-  position: relative;
-}
-.face.front.skin > *,
+.face.front.skin > :not(.grain),
+.face.front.skin > .grain::before,
+.face.front.skin > .grain::after,
 .face.front.skin::before {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
-/* (on a dark color the corners are drawn light) */
-.face.front.skin.inked > .corner {
-  color: var(--skin-ink);
-  --fill: var(--skin-ink);
+/* (its rank and suit are filled with its color; on a dark color their edge is drawn light) */
+.face.front.skin {
+  --card-2: var(--skin-tint);
+}
+.face.front.skin.inked {
+  --card-1: var(--skin-ink);
 }
 
 /* The view strips at the top of Aces and You: in the page, scrolling with it, on a green
@@ -9964,9 +10163,9 @@ button.st-status.st-watch:active {
   align-self: center;
 }
 .tutor-values .corner b {
-  font-size: 3.6rem;
+  font-size: 3.4rem;
   letter-spacing: -0.14rem;
-  -webkit-text-stroke-width: 0.7rem;
+  -webkit-text-stroke-width: 1.2rem;
 }
 :root[data-theme="focus"] .tutor-values .corner b {
   font-size: 2.8rem;

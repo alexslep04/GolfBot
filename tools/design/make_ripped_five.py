@@ -26,7 +26,7 @@ ASSETS = ROOT / 'web' / 'assets'
 SOURCE = Path(__file__).with_name('ripped-five.svg')
 UNITS = (88, 123)
 FACES = ['red', 'red-dark', 'red-night', 'orange', 'orange-dark', 'orange-night']
-BAND = 14  # px: how deep the copied border runs in from a torn edge (border is ~8px, plus some fill)
+BAND = 7  # units: how deep the copied border runs in from a torn edge (the border is 4, plus some fill)
 
 
 def path_points(d, step=0.05):
@@ -80,12 +80,16 @@ def nearest(points, pixels):
     """Distance from each pixel to a polyline, and how far along the line the nearest point is."""
     along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
     best_d = np.full(len(pixels), np.inf); best_s = np.zeros(len(pixels))
-    for start in range(0, len(points), 512):
-        chunk = points[start:start + 512]
-        dist = np.linalg.norm(pixels[:, None, :] - chunk[None, :, :], axis=2)
-        j = dist.argmin(axis=1); d = dist[np.arange(len(pixels)), j]
-        better = d < best_d
-        best_d[better] = d[better]; best_s[better] = along[start + j[better]]
+    for first in range(0, len(pixels), 20000):  # (a batch of pixels at a time: all at once is too much to hold)
+        some = pixels[first:first + 20000]
+        d_some = np.full(len(some), np.inf); s_some = np.zeros(len(some))
+        for start in range(0, len(points), 512):
+            chunk = points[start:start + 512]
+            dist = np.linalg.norm(some[:, None, :] - chunk[None, :, :], axis=2)
+            j = dist.argmin(axis=1); d = dist[np.arange(len(some)), j]
+            better = d < d_some
+            d_some[better] = d[better]; s_some[better] = along[start + j[better]]
+        best_d[first:first + 20000] = d_some; best_s[first:first + 20000] = s_some
     return best_d, best_s
 
 
@@ -101,14 +105,15 @@ def make(name, top, bottom):
     face = np.asarray(Image.open(ASSETS / f'card-face-{name}.png').convert('RGBA')).astype(float)
     h, w = face.shape[:2]
     scale = np.array([w / UNITS[0], h / UNITS[1]])
+    band = round(BAND * scale[0])
     top_px, bottom_px = top * scale, bottom * scale
     # the gap between the halves, drawn 4x over for a smooth edge
     big = Image.new('L', (w * 4, h * 4), 0)
     ImageDraw.Draw(big).polygon([tuple(p * 4) for p in np.concatenate([top_px, bottom_px])], fill=255)
     gap = np.asarray(big.resize((w, h), Image.LANCZOS)).astype(float) / 255
     # the face's own left border, straight between its rounded corners: the strip to copy
-    corner = int(16 * scale[1]) + 4
-    strip = face[corner:h - corner, :BAND + 4]
+    corner = int(18 * scale[1])
+    strip = face[corner:h - corner, :band + round(2 * scale[0])]
     length = strip.shape[0]
     ys, xs = np.mgrid[0:h, 0:w]
     pixels = np.stack([xs.ravel() + 0.5, ys.ravel() + 0.5], axis=1)
@@ -118,10 +123,10 @@ def make(name, top, bottom):
     d = np.where(use_top, d_top, d_bottom)
     s = np.where(use_top, s_top, s_bottom + length / 2)  # the two edges start at different points of the strip
     out = face.reshape(-1, 4).copy()
-    near = d < BAND
+    near = d < band
     border = bilinear(strip, d[near], np.mod(s[near], length - 1))
     # ease into the face beyond the copied band, so there is no seam
-    blend = np.clip((BAND - d[near]) / 3, 0, 1)[:, None]
+    blend = np.clip((band - d[near]) / (1.5 * scale[0]), 0, 1)[:, None]
     border = border * blend + out[near] * (1 - blend)
     # where a torn edge meets the card's own border (at its sides), keep
     # whichever is more border, so the copied fill never paints over it

@@ -133,7 +133,7 @@ DECK_CARD = re.compile(r"^(A|[2-9]|10|J|Q|K)[SHDC]$")
 DECK_SKIN = re.compile(r"^[a-z0-9-]{1,32}$")
 # the card designs every server offers (Your Deck); the colored ones in web/board.js
 # CARD_SKINS are a debug server's only, and any other server turns them away
-PUBLIC_DECK_SKINS = {"ripped-5d"}
+PUBLIC_DECK_SKINS = {"ripped-5d", "goose-qs", "goose-qc", "goose-qh", "goose-qd"}
 
 
 class Deck(BaseModel):
@@ -1242,7 +1242,7 @@ def message(room, viewer):
             # (to the one who was away too long, the table closed under them; to the other, their opponent left)
             if isinstance(viewer, int) and viewer < len(room.departed) and room.departed[viewer]:
                 return "You were away a while, so this table closed. Nothing is lost by it."
-            return "Your opponent left. Find another opponent, or head back to the menu."
+            return "Your opponent left. Play again against someone else, or exit to the menu."
         return "The other player left. Return to the menu to find a new table."
     if game is None:
         return "The host starts with at least three players." if room.game_type == 'many' else "Waiting for a second player. The game starts when they join."

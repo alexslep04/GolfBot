@@ -327,6 +327,13 @@ test('a table\'s menu has its actions, How to play and the preferences, and none
   // (Settings on the home screen keeps every page)
   const home=h.run('page="home";settingsBodyHtml()');
   for(const kept of [/data-nav="rules"[^>]*>[^]*?How to play/,/Match history/,/data-nav="notifications"/,/Patch notes/,/href="privacy"/]) assert.match(home,kept);
+  // ...and, under Patch notes, the Tutorial to play again (its button on the home screen goes once it is done);
+  // a table's menu has none
+  assert.match(home,/Patch notes<\/button>\s*<button type="button" class="btn c-s4" data-tutorial-start>[^]*?Play tutorial<\/button>/);
+  h.run('prefs.tutorial=100');
+  assert.match(h.run('settingsBodyHtml()'),/Patch notes<\/button>\s*<button type="button" class="btn c-s4" data-tutorial-start>[^]*?Replay tutorial<\/button>/);
+  assert.doesNotMatch(h.run('settingsBodyHtml({pages:false})'),/data-tutorial-start/);
+  h.run('prefs.tutorial=0');
 });
 
 test('people playing each other see the move clock: the last 15 seconds on the tag, and always on the wide action bar',()=>{
@@ -1223,6 +1230,15 @@ test('Flags: each flag is locked for now, with what it would unlock; You has the
   assert.match(shared,/class="flag-art f-word open">Good game!<\/span><p class="record-note flag-kind">Text Emote<\/p><p>Play 5 minutes of Golf\.<\/p><p class="record-note flag-share"[^>]*>100% of players<\/p>/);
   assert.equal(shared.match(/flag-share/g).length,5);
   assert.match(shared,/<h3>1, 2, 3 Fantastic 4s<\/h3>[^]*?<p>Finish 3 games with Fantastic 4 active in your final hand\.<\/p>/);assert.doesNotMatch(shared,/5 Fantastic 4s/);
+  // in order: what is left to do first, the nearest to done at the top and down to the ones not
+  // started, then the completed ones at the bottom (however far along they are said to be)
+  h.run('myFlags.earned=["Good Sport","Take 5!"];myFlags.progress={"Black out!":80,"Here we go...":60,"Adult swim":5,"Good Sport":100,"Take 5!":100}');
+  const order=[...h.run('flagsPaneHtml()').matchAll(/data-at="(\d+)"[^]*?<h3>([^<]*)<\/h3>/g)].sort((a,b)=>a[1]-b[1]).map((m)=>m[2]);
+  assert.equal(order.length,h.run('FLAGS.length'));
+  assert.deepEqual(order.slice(0,3),['Black out!','Here we go...','Adult swim']);
+  assert.deepEqual(order.slice(-2).sort(),['Good Sport','Take 5!']);
+  assert.deepEqual(order.slice(-2),[...h.run('FLAGS.map((flag)=>flag.name).filter((name)=>["Good Sport","Take 5!"].includes(name))')]);
+  h.run('myFlags.earned=["Good Sport"];myFlags.progress={}');
   // the new flag, and the saying it unlocks
   assert.match(shared,/<h3>Give me a min<\/h3>[^]*?<p>Run out of time on a move against another player, or go 90 seconds without making a move against Golfbot\.<\/p>/);
   assert.equal(h.run('emoteNames.brb'),'Brb!');assert.ok(h.run('TEXT_EMOTES.includes("brb")'));
@@ -1296,13 +1312,30 @@ test('the emote bar shows the emotes chosen in Settings > Emotes, in their order
   h.run('prefs.emoteWords="ranked,nope,ranked,luck"');assert.equal(bar('words'),'ranked,luck');
 });
 
-test('the latest flag cards are last even when earned',()=>{
+test('the latest flag cards are last among those still to do, and one of them earned is last of all (the completed ones are at the bottom)',()=>{
   const h=harness();
   h.run('myFlags.earned=["Study session"];myFlags.progress={"Study session":100}');
   const html=h.run('flagsPaneHtml()');
   const cards=[...html.matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)]
     .sort((a,b)=>Number(a[1])-Number(b[1]));
-  assert.deepEqual(cards.slice(-5).map(card=>card[2]),["I should&#39;ve known","Tutorial complete","Golfbot knows best","Study session","On the bracket"]);
+  assert.deepEqual(cards.slice(-6).map(card=>card[2]),["I should&#39;ve known","Tutorial complete","Golfbot knows best","On the bracket","Silly Goose","Study session"]);
+  // (with none of them earned, they close the list in their own order, whatever their progress)
+  h.run('myFlags.earned=[];myFlags.progress={"Study session":90,"Good Sport":10}');
+  const open=[...h.run('flagsPaneHtml()').matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)].sort((a,b)=>Number(a[1])-Number(b[1])).map(card=>card[2]);
+  assert.deepEqual(open.slice(-6),["I should&#39;ve known","Tutorial complete","Golfbot knows best","Study session","On the bracket","Silly Goose"]);assert.equal(open[0],'Good Sport');
+  // Silly Goose: its card, face down until it is earned, with what it unlocks named (four cards, not one)
+  const goose=h.run('flagsPaneHtml()');
+  assert.match(goose,/<h3>Silly Goose<\/h3><span class="flag-art f-card">[^]*?<\/span><p class="record-note flag-kind">4 Queen Card Skins<\/p><p>Finish 20 PvP games with a Queen in your final hand without activating Q-Q\.<\/p>/);
+  assert.doesNotMatch(goose,/class="art goose"/);
+  // (the geese are held back until then: not offered in Your Deck, not worn if chosen)
+  h.run('deckChoices={"QH":"goose-qh"}');assert.equal(h.run('equippedSkin("QH")'),null);assert.equal(h.run('flagUnlocked("card","goose-qs")'),false);
+  // earned: the Queen of hearts as a goose stands for the four, which are then yours to wear
+  h.run('myFlags.earned=["Silly Goose"];myFlags.cards=["goose-qc","goose-qd","goose-qh","goose-qs"]');
+  assert.match(h.run('flagsPaneHtml()'),/<h3>Silly Goose<\/h3><span class="flag-art f-card open">[^]*?class="face front red suit-H pictured"><span class="marks"><span class="art goose">/);
+  assert.equal(h.run('equippedSkin("QH").id'),'goose-qh');
+  for(const id of ['goose-qs','goose-qc','goose-qh','goose-qd']) assert.equal(h.run(`flagUnlocked("card","${id}")`),true);
+  assert.deepEqual([...h.run('CARD_SKINS.filter((skin)=>skin.art).map((skin)=>skin.card+":"+skin.art)')],['QS:canada-goose','QC:canada-goose','QH:goose','QD:goose']);
+  h.run('deckChoices={};myFlags.earned=[];myFlags.cards=[]');
   assert.match(html,/<p>Reach Level 10 in Rule Puzzles\.<\/p>/);
 });
 
@@ -1375,6 +1408,53 @@ test('a lobby has the chat button in your own name card, its emotes float from i
   h.run('tournament.you={entrant:null,host:false,match:null,room_id:null};renderTournament()');
   assert.doesNotMatch(h.nodes.get('app').innerHTML,/data-lobby-emotes|lobby-pop/);
   h.run('lobbyEmotesOpen=false');
+});
+
+test('at a finished tournament each emote has a holder of its own in the standings, and the one you send is up at once',()=>{
+  const h=harness();
+  h.context.Date = class extends Date { static now() { return 100000; } };
+  const cup={id:'cup1',name:'Friday Cup',format:'single',format_name:'Single elimination',seeding:'mmr',fill:'byes',ranked:false,capacity:2,host:'e1',champion:'e1',status:'finished',can_start:false,
+    settings:{best_of:1,series_mode:'wins',house_rules:true,rules:{}},sitting_out:{},matches:[],
+    standings:[{id:'e1',wins:1,losses:0,draws:0,score:1,points:0},{id:'e2',wins:0,losses:1,draws:0,score:0,points:0}],
+    entrants:[{id:'e1',name:'Ann',avatar:'a',ai:false,seed:1,rating:1100},{id:'e2',name:'Bob',avatar:'a',ai:false,seed:2,rating:1000}],
+    emotes:[],you:{entrant:'e1',host:true,match:null,room_id:null}};
+  // the standings: a holder beside each name (the emotes are put in them on their own: the page is not
+  // drawn again for one), and the drawer of quick emotes under them
+  const html=h.run(`standingsHtml(${JSON.stringify(cup)})`);
+  assert.equal(html.match(/<span class="cup-say" data-cup-say="e[12]" data-seat="[^"]+"><\/span>/g).length,2);
+  assert.match(html,/class="summary-emote-anchor cup-emote-anchor"[^]*data-cup-emotes/);assert.doesNotMatch(html,/class="spectator-emote/);
+  // an emote the tournament lists: up from when it was first seen here
+  h.run(`globalThis.cup=${JSON.stringify({...cup,emotes:[{entrant:'e2',id:'wow',sequence:4,age:0.3}]})}`);
+  assert.equal(h.run('JSON.stringify(cupEmoteOf(cup,cup.entrants[1]))'),JSON.stringify({entrant:'e2',id:'wow',sequence:4,age:0,cup:'cup1',began:100000}));
+  // the one this player sends is up before the tournament has answered (local)...
+  h.run('cupEmoteShown.set("e1",{entrant:"e1",id:"oops",sequence:0.5,cup:"cup1",began:99000,local:true})');
+  assert.equal(h.run('cupEmoteOf(cup,cup.entrants[0]).age'),1000);
+  // ...and the tournament's word for it takes the same bubble on: its number, from when it went up
+  h.run('cup.emotes.push({entrant:"e1",id:"oops",sequence:5,age:0.1})');
+  assert.equal(h.run('JSON.stringify(cupEmoteOf(cup,cup.entrants[0]))'),JSON.stringify({entrant:'e1',id:'oops',sequence:5,cup:'cup1',began:99000,local:false,age:1000}));
+  // (a different one from them is a new bubble)
+  h.run('cup.emotes=[{entrant:"e1",id:"luck",sequence:6,age:0.1}]');
+  assert.equal(h.run('cupEmoteOf(cup,cup.entrants[0]).began'),100000);
+  h.run('cupEmoteShown.clear()');
+});
+
+test('your own emote at a table is up at once, and the table\'s word for it carries the same bubble on',()=>{
+  const h=harness();
+  let now=50000;
+  h.context.Date = class extends Date { static now() { return now; } };
+  h.run('clearEmotes();emoteTable="t";emoteRound=1;state={id:"t",round:1,viewer:0,game:{},names:["Me","Bo"],status:"playing"};board.el=null');
+  h.run('globalThis.sent=sendEmote("wow")');
+  assert.equal(h.run('JSON.stringify(activeEmotes[0])'),JSON.stringify({player:0,id:'wow',sequence:0.5,ends:54000,local:true}));
+  // the table answers a little later: the same emote, by its number, ending when the one put up here would
+  now=50600;
+  h.run('syncEmotes({id:"t",round:1,viewer:0,game:{},emotes:[{id:"wow",player:0,sequence:3,remaining_ms:4000}]})');
+  assert.equal(h.run('activeEmotes[0].sequence'),3);assert.equal(h.run('activeEmotes[0].ends'),54000);assert.equal(h.run('!!activeEmotes[0].local'),false);
+  // (someone else's starts when it is heard of; and a spectator's own waits for the table)
+  h.run('syncEmotes({id:"t",round:1,viewer:0,game:{},emotes:[{id:"wow",player:0,sequence:3,remaining_ms:4000},{id:"oops",player:1,sequence:1,remaining_ms:3500}]})');
+  assert.equal(h.run('activeEmotes[1].ends'),54100);
+  h.run('clearEmotes();state.spectator=true;sendEmote("wow")');
+  assert.equal(h.run('Object.keys(activeEmotes).length'),0);
+  h.run('clearEmotes();state=null');
 });
 
 test('a mouse wheel turned up or down scrolls an emote strip sideways',()=>{
@@ -1786,10 +1866,12 @@ test('between Quick Play games the next is asked for and accepted as a Ranked re
   assert.match(between,/14 total/);assert.match(between,/17 total/); // each game's score, and the running total under each player
   assert.match(draw({ready:[true,false]}),/disabled[^>]*>[^]*?Waiting…</);
   assert.match(draw({ready:[false,true]}),/data-action="next_round" aria-label="Accept rematch"/);
-  // the opponent gone: the lobby is closed, with the way to another opponent or the menu
-  const closed=draw({status:'closed',message:'Your opponent left. Find another opponent, or head back to the menu.'});
+  // the opponent gone: the lobby is closed, with Exit (a sticker over its word, on the left) and Play again
+  // (back into the queue for another opponent) as the full button beside it
+  const closed=draw({status:'closed',message:'Your opponent left. Play again against someone else, or exit to the menu.'});
   assert.match(closed,/<h2>Lobby closed<\/h2>/);assert.match(closed,/Your opponent left/);
-  assert.match(closed,/data-quick-requeue>[^]*?Find another opponent</);assert.match(closed,/data-leave>[^]*?Back to menu</);
+  assert.match(closed,/<div class="summary-actions closed-actions"><button type="button" class="close-btn c-p2" data-leave>[^]*?<span>Exit<\/span><\/button><button type="button" class="btn c-p1 summary-main" data-quick-requeue>[^]*?Play again<\/span><\/button><\/div>/);
+  assert.doesNotMatch(closed,/Find another opponent|Back to menu/);
   // (a Ranked table closed stays as it was)
   const ranked=draw({quick:false,rated:true,status:'closed',message:'The other player left.'});
   assert.match(ranked,/<h2>Table closed<\/h2>/);assert.doesNotMatch(ranked,/data-quick-requeue/);
@@ -1831,26 +1913,41 @@ test('The Tutorial sits under Solve Daily, and starts a game of its own against 
   assert.equal(request.options.method,'POST');assert.equal(JSON.parse(request.options.body).username,'Alice');
 });
 
-test("Your Deck shows on every card you see at the table; another player's own design shows on the cards that are theirs",async()=>{
+test("A hand shows its owner's designs on every screen, the piles show the designs of whoever is looking, and a card picked up shows its holder's",async()=>{
   const h=harness();
   h.run('myFlags.cards=["ripped-5d"];deckChoices={"5D":"ripped-5d"};state={id:"t",viewer:0,skins:[{"5D":"ripped-5d"},{}],names:["Me","Bo"]}');
   const skin=(owner,card='{label:"5",suit:"D"}')=>h.run(`tableSkin(${card},${owner})?.id||null`);
-  // mine, in my hand, in the other hand (Golfbot's, or a player with no design for it), and on the pile as dealt
-  assert.equal(skin(0),'ripped-5d');assert.equal(skin(1),'ripped-5d');assert.equal(skin('null'),'ripped-5d');
-  assert.equal(skin(1,'{label:"6",suit:"D"}'),null);assert.equal(skin(0,'null'),null);
+  // my design: in my hand and on the piles (null), not in the other hand (Golfbot's, or a player with none for it)
+  assert.equal(skin(0),'ripped-5d');assert.equal(skin('null'),'ripped-5d');assert.equal(skin(1),null);
+  assert.equal(skin(0,'{label:"6",suit:"D"}'),null);assert.equal(skin(0,'null'),null);
   // drawn that way on the board: the face torn, with no rule doing it
   h.run('state.rules={ripped_five:false}');
-  assert.match(h.run('faceHtml({label:"5",suit:"D",rank:5},undefined,tableSkin({label:"5",suit:"D"},1)||false)'),/class="face front red suit-D ripped"/);
-  // none of my own: theirs on their cards, the ordinary face on mine and on the pile
+  assert.match(h.run('faceHtml({label:"5",suit:"D",rank:5},undefined,tableSkin({label:"5",suit:"D"},0)||false)'),/class="face front red suit-D ripped"/);
+  assert.doesNotMatch(h.run('faceHtml({label:"5",suit:"D",rank:5},undefined,tableSkin({label:"5",suit:"D"},1)||false)'),/ripped/);
+  // none of my own: theirs in their hand, the ordinary face in mine and on the piles (their discards are plain to me)
   h.run('deckChoices={};state.skins=[{},{"5D":"ripped-5d"}]');
   assert.equal(skin(1),'ripped-5d');assert.equal(skin(0),null);assert.equal(skin('null'),null);
-  assert.doesNotMatch(h.run('faceHtml({label:"5",suit:"D",rank:5},undefined,tableSkin({label:"5",suit:"D"},0)||false)'),/ripped/);
+  // both of us with one: each hand its owner's, the pile mine
+  h.run('deckChoices={"5D":"ripped-5d"};state.skins=[{"5D":"ripped-5d"},{"5D":"ripped-5d"}]');
+  assert.equal(skin(0),'ripped-5d');assert.equal(skin(1),'ripped-5d');assert.equal(skin('null'),'ripped-5d');
+  // on the board: the hands by their seats, the discard by whoever is looking (whoever threw it away), the
+  // card picked up by the player whose turn it is
+  const five={label:"5",suit:"D",rank:5,visible:true};
+  h.run(`deckChoices={"5D":"ripped-5d"};state.skins=[{"5D":"ripped-5d"},{}];state.game={players:[[{visible:true,card:${JSON.stringify(five)}}],[{visible:true,card:${JSON.stringify(five)}}]],discard:${JSON.stringify(five)},discard_owner:1,held:${JSON.stringify(five)},current:1,turn_order:[0,1],turns:1,draw_count:5,phase:"swap"}`);
+  const at=(key)=>h.run(`boardView().table[${JSON.stringify(key)}].skin?.id||null`);
+  assert.equal(at('0:0'),'ripped-5d');assert.equal(at('1:0'),null);assert.equal(at('discard:'),'ripped-5d');assert.equal(at('held:'),null);
+  h.run('state.game.current=0;state.game.discard_owner=0');
+  assert.equal(at('held:'),'ripped-5d');assert.equal(at('discard:'),'ripped-5d');
+  // (the other way about: their design shows in their hand and when they pick a card up, never on the pile)
+  h.run('deckChoices={};state.skins=[{},{"5D":"ripped-5d"}];state.game.current=1;state.game.discard_owner=1');
+  assert.equal(at('0:0'),null);assert.equal(at('1:0'),'ripped-5d');assert.equal(at('held:'),'ripped-5d');assert.equal(at('discard:'),null);
+  h.run('delete state.game');
   // a design not yet unlocked is not worn
   h.run('deckChoices={"5D":"ripped-5d"};myFlags.cards=[];state.skins=[{},{}]');
-  assert.equal(skin(0),null);assert.equal(skin(1),null);
-  // watching a table: my deck too, and each player's own on theirs
-  h.run('myFlags.cards=["ripped-5d"];state.spectator=true;state.skins=[{},{}]');
-  assert.equal(skin(0),'ripped-5d');assert.equal(skin(1),'ripped-5d');
+  assert.equal(skin(0),null);assert.equal(skin(1),null);assert.equal(skin('null'),null);
+  // watching a table: each hand its owner's, the piles in my own deck
+  h.run('myFlags.cards=["ripped-5d"];state.spectator=true;state.skins=[{},{"5D":"ripped-5d"}]');
+  assert.equal(skin(0),null);assert.equal(skin(1),'ripped-5d');assert.equal(skin('null'),'ripped-5d');
   // a table that does not know my designs (the server restarted, I signed in since) is told them, once
   const told=()=>h.requests.filter((r)=>r.url==='/golf/api/deck').length;
   h.run('state.spectator=false;state.skins=[{},{}];tellTableDeck();tellTableDeck()');
@@ -1908,11 +2005,31 @@ test("The Tutorial's coach keeps clear of what it points at, leaves Golfbot's tu
   assert.equal(top([[722,884],[64,346]],115),573);
   // no room clear of everything: beside the lot, held on the screen
   assert.equal(top([[100,800]],400),12);
+  // a card's face: everything drawn on it (its rank and suit, in two corners) is one layer, .marks, which
+  // casts one shadow for all of it; the card's border, .rim, is laid back over that (no shadow on the
+  // border); and the noise, .grain, is the last thing on the face, over everything
+  const face=h.run('faceHtml({label:"5",suit:"S",rank:5},false,false)');
+  assert.match(face,/^<span class="face front suit-S"><span class="marks">(<span class="corner"><b>5<\/b><svg [^]*?<\/svg><\/span>){2}<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span><span class="face back"><\/span>$/);
+  assert.doesNotMatch(face,/class="ico[^"]*\bflat\b/); // (the suit has the stickers' rough edge)
+  const torn=h.run('faceHtml({label:"5",suit:"D",rank:5},true,false)');
+  assert.match(torn,/ripped"><span class="rip-half top"><\/span><span class="rip-half bottom"><\/span><span class="marks">[^]*<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span><span class="face back">/);
+  // a 6 and a 9 are underlined, in both corners; no other rank is
+  // (the line has the stickers' rough edge: its edge and its inside are the same roughened bar, drawn twice)
+  for(const label of ['6','9']) assert.equal(h.run(`faceHtml({label:"${label}",suit:"H",rank:${label}},false,false)`).match(new RegExp(`<b class="lined">${label}<svg class="rank-line edge"[^>]*><path d="(M[^"]+z)"/></svg><svg class="rank-line"[^>]*><path d="\\1"/></svg></b>`,'g')).length,2);
+  assert.doesNotMatch(h.run('rankLineHtml()'),/d="M0 0H/);assert.match(h.run('rankLineHtml()'),/d="M-?[\d.]+ -?[\d.]+l( -?[\d.]+){20,}z"/);
+  for(const [label,rank] of [['5',5],['8',8],['10',10],['Q',12]]) assert.doesNotMatch(h.run(`faceHtml({label:"${label}",suit:"H",rank:${rank}},false,false)`),/lined/);
+  // a card with a picture of its own (a goose on a Queen): the picture is on the marks' layer, under the rank
+  // and suit, so the layer's one shadow is its too; the border is laid back over it, under the noise
+  const goose=h.run('faceHtml({label:"Q",suit:"S",rank:12},false,{art:"canada-goose"})');
+  assert.match(goose,/^<span class="face front suit-S pictured"><span class="marks"><span class="art canada-goose"><\/span>(<span class="corner"><b>Q<\/b><svg [^]*?<\/svg><\/span>){2}<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span><span class="face back"><\/span>$/);
+  assert.doesNotMatch(goose,/skin|style="--skin/);
+  assert.doesNotMatch(face,/class="art|pictured/); // (an ordinary card has no picture)
   // what the cards are worth: cards like the table's, of no suit (the 3 and the 10 apart, the rest left out
   // between them, "face value" under the two), with the points as sticker numerals
   const values=h.run('tutorValuesHtml()');
   assert.equal(values.match(/class="example-card is-face"/g).length,7);
   assert.equal(values.match(/class="corner"/g).length,14);
+  assert.equal(values.match(/<span class="face front"><span class="marks">[^]*?<\/span><span class="rim"><\/span><span class="grain"><\/span><\/span>/g).length,7); // (built as the table's are)
   assert.match(values,/<b>3<\/b>[^]*?tv-dots[^]*?<b>10<\/b>[^]*?class="tv-pts words">[^]*?data-t="face"[^]*?data-t="value"/);
   assert.doesNotMatch(values,/suit-|front red|<svg/); // (a rank alone: no suit, so every card is the plain face)
   assert.equal(values.match(/class="tv-dots"/g).length,1);
