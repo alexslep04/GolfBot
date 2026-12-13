@@ -6233,7 +6233,7 @@ button:disabled > .haptic-switch {
   --sw: 0.4rem;
 }
 .board-row:not(.leader-row) .pz-level-num {
-  margin-top: -0.4rem;
+  margin-top: -0.12rem;
   font-size: 3.1rem;
   --sw: 0.6rem;
 }
@@ -10121,11 +10121,14 @@ button.deck-card:not(.selected):active {
   font: 700 1.7rem/1 var(--round);
   --sw: 0.5rem;
 }
-/* (the number overlaps the foot of the word, and is drawn over it) */
+/* (the number overlaps the foot of the word, and is drawn over it; its numerals, each a sticker
+   of its own, stay on one line however little room there is: the number being left on a level
+   up is laid over the new one, out of the layout, where they stood one under another) */
 .pz-level-num {
   position: relative;
   z-index: 1;
-  margin-top: -0.5rem;
+  white-space: nowrap;
+  margin-top: -0.15rem;
   font: 700 4rem/0.95 var(--round);
   --sw: 0.75rem;
 }
