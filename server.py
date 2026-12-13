@@ -32,7 +32,7 @@ from copy import copy
 from game import Card, GolfGame, Rules, RULE_OPTIONS, Slot, upgrade_rule_values, rules_from
 from rule_help import load_rule_help
 from match_history import MatchHistory
-from progression import Progression
+from progression import Progression, GUESTS_ID
 import practice_save
 from player_stats import build_stats
 from records import build_records, held_records, personal_records, player_card
@@ -2858,8 +2858,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         for record in boards['records'].values():
             if isinstance(record, dict) and record.get('id') in avatars:
                 record['avatar'] = avatars[record['id']]
+        # Puzzles: everyone's Rule Puzzle level, the guests as one row (the highest among them)
+        boards['puzzles'] = await asyncio.to_thread(puzzle_board)
         # (signed-in players as they are now: their display name and avatar)
-        holders = [row for row in boards['pvp'] + boards['solo']] + [record for record in boards['records'].values() if isinstance(record, dict)]
+        holders = [row for row in boards['pvp'] + boards['solo'] + boards['puzzles']] + [record for record in boards['records'].values() if isinstance(record, dict)]
         now = current_looks([row.get('id') for row in holders])
         for row in holders:
             if row.get('id') in now:
@@ -2867,12 +2869,23 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 row['label'] = name or row.get('label')
                 row['avatar'] = avatar or row.get('avatar')
         # and each ranked player's, beside their name on the boards
-        for row in boards['pvp'] + boards['solo']:
+        for row in boards['pvp'] + boards['solo'] + boards['puzzles']:
             row.setdefault('avatar', avatars.get(row.get('id')) or (DEMO_AVATARS.get(row.get('label')) if str(row.get('id')).startswith('demo:') else None))
         # the viewer's own best at each, shown under its card
         me = 'account:' + session.account['id'] if session.account else 'browser:' + browser_id(session)
         boards['personal'] = await asyncio.to_thread(personal_records, results, ratings, me, record_extras(me))
         return boards
+
+    def puzzle_board():
+        """The Puzzles board: each signed-in player with Rule Puzzle points, by level (see
+        rule_puzzles.PuzzleResults.board), and one "Guest" row for the guests: the one of them
+        furthest along, as the Solo board shows the best streak any guest holds."""
+        rows = store.rule_puzzles.board()
+        board = [{**row, 'label': 'Player'} for row in rows if row['id'].startswith('account:')]
+        guests = [row for row in rows if not row['id'].startswith('account:')]
+        if guests:
+            board.append({**guests[0], 'id': GUESTS_ID, 'label': 'Guest', 'guests': len(guests)})
+        return sorted(board, key=lambda row: (-row['points'], row['at'] or 0, row['id']))
 
     def record_extras(player=None):
         """What the records need that saved games cannot say (with `player`, for their own bests too)."""
@@ -2925,6 +2938,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         profile['solo_streak'] = profile['best_solo_streak'] = max((best[0] if best else 0) or 0, profile['current_solo_streak'])
         # how they finished the last Ranked split they played in (None before a split has ended)
         profile['last_split'] = await asyncio.to_thread(store.progression.last_split, player)
+        # their Rule Puzzle level (level 1 with no points yet)
+        profile['puzzle_level'] = await asyncio.to_thread(store.rule_puzzles.level, player)
         profile.update(label=None, unique_name=None, avatar=None, status=None, last_seen=None, friend=None)
         if player == 'bot:golfbot':
             profile['label'], profile['avatar'] = 'Golfbot', BOT_AVATAR

@@ -102,6 +102,29 @@ class FriendsServerTests(unittest.TestCase):
         self.assertEqual(ann.delete('/api/friends/bobo').status_code, 200)
         self.assertEqual(ann.get('/api/friends').json()['friends'], [])
 
+    def test_the_puzzles_board_ranks_signed_in_players_by_level_with_one_row_for_guests_and_a_profile_tells_the_level(self):
+        ann = self.signed_in('ann-sub', 'ann', 'Ann')
+        self.signed_in('bo-sub', 'bobo', 'Bo')
+        ids = {name: 'account:' + self.store.accounts.by_unique_name(name)['id'] for name in ('ann', 'bobo')}
+        self.assertEqual(ann.get('/api/leaderboards').json()['puzzles'], [])
+        self.assertEqual(ann.get('/api/profile', params={'player': ids['ann']}).json()['puzzle_level'],
+                         {'level': 1, 'points': 0, 'per_level': 10})
+        record = self.store.rule_puzzles.record
+        for at in range(4):
+            record(ids['bobo'], 'v10', True, True, 0.0, now=100 + at)  # Bo: 12 points, level 2
+        record(ids['ann'], 'v10', False, True, 1.0, now=90)  # Ann: 1 point
+        # two guests: the one furthest along stands for them all
+        record('browser:one', 'v10', True, True, 0.0, now=10)
+        record('browser:two', 'v10', True, True, 0.0, now=20)
+        record('browser:two', 'v10', True, True, 0.0, now=21)
+        board = ann.get('/api/leaderboards').json()['puzzles']
+        self.assertEqual([(row['id'], row['label'], row['level'], row['points'], row['puzzles']) for row in board],
+                         [(ids['bobo'], 'Bo', 2, 12, 4), ('guests', 'Guest', 1, 6, 2), (ids['ann'], 'Ann', 1, 1, 1)])
+        self.assertEqual(board[1]['guests'], 2)
+        self.assertEqual((board[0]['best_score'], board[2]['best_score'], board[2]['top3_score']), (100.0, 0.0, 100.0))
+        self.assertEqual(ann.get('/api/profile', params={'player': ids['bobo']}).json()['puzzle_level'],
+                         {'level': 2, 'points': 12, 'per_level': 10})
+
     def test_well_connected_is_the_record_of_whoever_has_the_most_friends(self):
         ann = self.signed_in('ann-sub', 'ann', 'Ann')
         bo = self.signed_in('bo-sub', 'bobo', 'Bo')

@@ -13,8 +13,9 @@ const HOME_TABS = [
 ];
 const ACES_VIEWS = [
   { key: "records", label: "Records", symbol: "crown.fill" },
-  { key: "solo", label: "Solo", symbol: "dumbbell.fill" },
   { key: "pvp", label: "PvP", symbol: "figure.2" },
+  { key: "solo", label: "Solo", symbol: "dumbbell.fill" },
+  { key: "puzzles", label: "Puzzles", symbol: "puzzlepiece.fill" },
 ];
 // the tab bar's icons fan out from the middle one
 /** A tab icon's tilt: upright on the tab you are on, leaning out more the further away (left back, right forward). */
@@ -1999,7 +2000,7 @@ function patchWatchCard(card, fresh, moving) {
 function acesTabsHtml() {
   // (one arrow for the strip, over the view showing: it slides across when the view changes)
   const at = Math.max(0, ACES_VIEWS.findIndex((view) => view.key === acesView));
-  return `<nav class="aces-tabs top-tabs c-fw" aria-label="Aces" style="--at:${at}"><span class="aces-pointer c-p2" aria-hidden="true">${icon("chevron.up", 15, { idle: false, sw: 4.2 })}</span>${ACES_VIEWS.map((view, i) => `<button type="button" class="aces-tab${view.key === acesView ? " on c-p2" : ""}" data-aces-view="${view.key}" aria-pressed="${view.key === acesView}">${tilted(view.symbol, 26, { key: `aces:${view.key}`, tilt: [-6, 0, 6][i] })}<span>${view.label}</span></button>`).join("")}</nav>`;
+  return `<nav class="aces-tabs top-tabs c-fw" aria-label="Aces" style="--at:${at};--n:${ACES_VIEWS.length}"><span class="aces-pointer c-p2" aria-hidden="true">${icon("chevron.up", 15, { idle: false, sw: 4.2 })}</span>${ACES_VIEWS.map((view, i) => `<button type="button" class="aces-tab${view.key === acesView ? " on c-p2" : ""}" data-aces-view="${view.key}" aria-pressed="${view.key === acesView}">${tilted(view.symbol, 26, { key: `aces:${view.key}`, tilt: [-6, 0, 6][i] })}<span>${view.label}</span></button>`).join("")}</nav>`;
 }
 function acesPaneHtml() {
   const boards = homeData.boards;
@@ -2007,6 +2008,7 @@ function acesPaneHtml() {
     records: tabTitle("All Time Records", "Check out what the Aces have achieved!", "aces-records"),
     solo: tabTitle("Solo Streaks", "The longest win streaks against Golfbot", "aces-solo"),
     pvp: tabTitle("PvP Rankings", boards?.split ? splitHeadline(boards.split) : "Ranked by MMR from Ranked series", "aces-pvp"),
+    puzzles: tabTitle("Puzzle Levels", "The highest levels from Play Puzzles", "aces-puzzles"),
   }[acesView];
   // (the strip of views at the top of each, under the logo: it moves with its page)
   if (!boards) return `<div class="tab-body aces-body" data-aces="${acesView}">${acesTabsHtml()}${head}<div class="loading">Loading…</div></div>`;
@@ -2742,9 +2744,9 @@ async function loadMyNumbers() {
   const holder = root.querySelector?.(".tab-pane:not(.parked):not(.staged) [data-my-numbers]") || root.querySelector?.("[data-my-numbers]");
   if (holder) holder.innerHTML = profileNumbersHtml(homeData.myProfile);
 }
-/** A player's four numbers, a row each as the leaderboards draw a player: their MMR, their
- *  solo and PvP streaks (best, and the run on now) and their time played. On a profile,
- *  and on the You tab for your own. */
+/** A player's numbers, a row each as the leaderboards draw a player: their MMR, their
+ *  solo and PvP streaks (best, and the run on now), their Rule Puzzle level and their time
+ *  played. On a profile, and on the You tab for your own. */
 function profileNumbersHtml(profile) {
   const row = (color, symbol, label, value, unit) =>
     `<div class="list-item board-row ${color}"><span class="rank">${tilted(symbol, 30, { key: `profile:${label}` })}</span><div class="grow"><strong>${label}</strong></div><b class="rate">${value}<small>${unit}</small></b></div>`;
@@ -2755,7 +2757,7 @@ function profileNumbersHtml(profile) {
   const last = profile.last_split;
   const lastSplit = last ? row("c-s7", "clock.arrow.circlepath", "Last Split", `${statNumber(last.mmr)}${last.provisional ? "?" : ""}`, "MMR") : "";
   const [played, playedUnit] = timeParts(profile.seconds_played || 0);
-  return `<div class="list leader-list profile-rows">${row("c-p3", "crown.fill", "Current MMR", mmr ?? "—", mmr ? "MMR" : "")}${lastSplit}${streakRow("c-s4", "Solo Win Streak", profile.solo_streak || 0, profile.current_solo_streak || 0)}${streakRow("c-p2", "PvP Win Streak", profile.pvp_streak || 0, profile.current_pvp_streak || 0)}${row("c-p4", "hourglass", "Time Played", statNumber(played), playedUnit)}</div>`;
+  return `<div class="list leader-list profile-rows">${row("c-p3", "crown.fill", "Current MMR", mmr ?? "—", mmr ? "MMR" : "")}${lastSplit}${streakRow("c-s4", "Solo Win Streak", profile.solo_streak || 0, profile.current_solo_streak || 0)}${streakRow("c-p2", "PvP Win Streak", profile.pvp_streak || 0, profile.current_pvp_streak || 0)}${row("c-p1", "puzzlepiece.fill", "Puzzle Level", statNumber(profile.puzzle_level?.level ?? 1), "LVL")}${row("c-p4", "hourglass", "Time Played", statNumber(played), playedUnit)}</div>`;
 }
 function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading = tabTitle, extra = "", opponent = null, sheet = false, statsOpen = false, compareOpen = false } = {}) {
   const entry = stats?.player,

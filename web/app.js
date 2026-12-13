@@ -4014,54 +4014,79 @@ onPrefsSaved = pushPrefs;
  */
 function leaderboardBody(tab, result) {
   const solo = tab === "solo",
+    puzzles = tab === "puzzles",
     rows = result[tab] || [];
   // (you, signed in or not: your row has the star; a friend's, the friend mark; and
   // everyone's avatar by their name: a plain figure for the Guest row, which is many)
   const mine = myPlayerId();
   // what the board is ranked by: under the board, as on the Records tab
-  const intro = `<p class="hint dark leader-foot">${solo ? "Ranked by best solo streak against Golfbot · All time" : `Ranked by MMR, the rating from Ranked series${rows.some((row) => row.provisional) ? " (? = still settling)" : ""}`}${rows.some((row) => row.id?.startsWith("account:")) ? ". Tap a player for their full record." : ""}</p>`;
-  if (!rows.length)
-    return `<section class="panel c-fw leader-empty">${tilted(solo ? "flame.fill" : "trophy.fill", 52, { key: "leader-empty" })}<p>No ${solo ? "solo streaks" : "rated results"} yet.</p><p class="hint dark">${solo ? "Win games in a row against Golfbot to get on the board." : "Finish a Ranked series to get on the board."}</p></section>${intro}`;
-  const value = (row) => (solo ? row.best_streak : row.mmr);
+  const ranked = puzzles
+    ? "Ranked by Rule Puzzle level · All time"
+    : solo
+      ? "Ranked by best solo streak against Golfbot · All time"
+      : "Ranked by MMR, the rating from Ranked series";
+  const intro = `<p class="hint dark leader-foot">${ranked}${rows.some((row) => row.id?.startsWith("account:")) ? ". Tap a player for their full record." : ""}</p>`;
+  if (!rows.length) {
+    const [symbol, none, how] = puzzles
+      ? ["puzzlepiece.fill", "puzzle levels", "Play Puzzles and find the best moves to level up and get on the board."]
+      : solo
+        ? ["flame.fill", "solo streaks", "Win games in a row against Golfbot to get on the board."]
+        : ["trophy.fill", "rated results", "Finish a Ranked series to get on the board."];
+    return `<section class="panel c-fw leader-empty">${tilted(symbol, 52, { key: "leader-empty" })}<p>No ${none} yet.</p><p class="hint dark">${how}</p></section>${intro}`;
+  }
+  const value = (row) => (puzzles ? row.level : solo ? row.best_streak : row.mmr);
   const record = (row) => `${statNumber(row.wins)}–${statNumber(row.losses)}–${statNumber(row.draws)}`;
   // PVP: W–L–D counts series; the games inside them are counted apart
   const gameRecord = (row) => (row.games ? `${statNumber(row.games.wins)}–${statNumber(row.games.losses)}–${statNumber(row.games.draws)}` : "—");
-  const settling = (row) => (!solo && row.provisional ? "?" : "");
+  // Puzzles: how many they have played, and how often their move was the best one
+  const played = (row) => `${statNumber(row.puzzles)} ${row.puzzles === 1 ? "puzzle" : "puzzles"}`;
+  const share = (score) => (score == null ? "–" : `${Math.round(score)}%`);
   const who = (row) => `${nameMark(row.id, row.id === mine)}${e(row.label)}`;
   const leader = rows[0];
-  const tile = (text, label) => `<div><b>${text}</b><span>${label}</span></div>`;
   // (a signed-in player opens their profile; so does a debug server's demo player)
   const opens = (row) => row.id?.startsWith("account:") || row.id?.startsWith("demo:");
-  const says = (row, rank) => `${rank}. ${e(row.label)}, ${solo ? `best streak ${value(row)}` : `${value(row)} MMR`}, ${solo ? "" : "series "}${record(row)}${solo ? "" : `, games ${gameRecord(row)}`}`;
-  // Solo: the run on now is lit as it is at the table (renderStreak): out at zero, and on
-  // notice after a draw, since a second draw in a row ends it
-  const lit = (row) => (row.current_streak ?? 0) > 0 && row.draws_in_row !== 1;
-  // the leader's card is their row: a tap opens them as a row does, and the rows under it start at #2
-  const heroTag = opens(leader) ? "button" : "section";
-  const hero = `<${heroTag}${opens(leader) ? ` type="button" data-stats-player="${e(leader.id)}" aria-label="${says(leader, 1)}"` : ""} class="panel c-p3 stat-hero leader-hero${leader.id === mine ? " mine" : ""}">
-      <span class="leader-trophy">${tilted("trophy.fill", 48, { key: "leader-trophy" })}</span>
-      <div class="stat-rate${solo ? " streak-rate" : ""}">${solo ? icon("flame.fill", 44, { key: "leader-flame" }) : ""}${stickerText(String(value(leader)), { split: true, key: "leader-value" })}${solo ? `<span class="streak-now hero-now${lit(leader) ? " hot" : ""}">(${icon("flame.fill", 22, { idle: false })}<span class="streak-num">${statNumber(leader.current_streak ?? 0)}</span>)</span>` : stickerText("MMR", { cls: "pts", key: "leader-elo" })}</div>
-      <p><span class="lb-hero-ava">${icon(leader.avatar ? avatarIcon(leader.avatar) : "person.fill", 22, { idle: false })}</span><strong class="lb-who">${who(leader)}</strong> ${solo ? "· best streak" : "is on top"}</p>
-      <div class="stat-tiles">${tile(record(leader), solo ? "W–L–D" : "series W–L–D")}${solo ? tile(statNumber(leader.wins + leader.draws + leader.losses), "games") : tile(gameRecord(leader), "games W–L–D")}</div>${opens(leader) ? `<span class="leader-open">${glyph("chevron.right", 16)}</span>` : ""}
-    </${heroTag}>`;
+  const says = (row, rank) =>
+    puzzles
+      ? `${rank}. ${e(row.label)}, puzzle level ${value(row)}, ${played(row)}, best move ${share(row.best_score)}`
+      : `${rank}. ${e(row.label)}, ${solo ? `best streak ${value(row)}` : `${value(row)} MMR`}, ${solo ? "" : "series "}${record(row)}${solo ? "" : `, games ${gameRecord(row)}`}`;
+  // what a player's row says under their name
+  const under = (row) =>
+    puzzles
+      ? `<small>${played(row)}</small><small>Best move ${share(row.best_score)}</small>`
+      : solo
+        ? `<small>${record(row)}</small>`
+        : `<small>Series ${record(row)}</small><small>Games ${gameRecord(row)}</small>`;
+  // The leader's row is a row like the rest (their place, their name, what is under it, and a
+  // tap opens them), but yellow, with a trophy where the others have their place, and what they
+  // lead with is big, in sticker numerals: the best streak beside its flame, the level beside its puzzle piece, or the MMR.
+  // What a player's row leads with, at its right end, big, in sticker numerals: in the row's own
+  // color (the leader's yellow, the others' green). A rating has its unit, "MMR", stacked under
+  // it, small (side by side they took room from the names); a level is written as it is on a
+  // puzzle's result ("level" over it: see puzzleLevelBadgeHtml); a best streak stands by its
+  // flame, in the flame's orange whoever's it is.
+  // (a rating still settling is not marked here, as it is on a profile: its "?" crowded the numbers)
+  const bigNumber = (row, key) => `<span class="lead-num">${stickerText(String(value(row)), { split: true, key })}</span>`;
+  const rateHtml = (row, rank, color) => {
+    const key = rank === 1 ? "leader-value" : `lb-value:${rank}`;
+    if (puzzles) return `<b class="rate lead-rate ${color}">${puzzleLevelBadgeHtml(value(row), { color })}</b>`;
+    if (!solo) return `<b class="rate lead-rate ${color}"><span class="lead-stack under">${bigNumber(row, key)}${stickerText("MMR", { cls: "pts", key: `${key}:unit` })}</span></b>`;
+    return `<b class="rate lead-rate ${color} streak-rate">${rank === 1 ? icon("flame.fill", 30, { key: "leader-flame" }) : icon("flame.fill", 26, { idle: false })}${bigNumber(row, key)}</b>`;
+  };
+  const line = (row, rank, i, rate, look = "c-fw", place = stickerText(String(rank), { key: `lb-rank:${rank}` })) => {
+    const tag = opens(row) ? "button" : "div";
+    const attrs = opens(row) ? ` type="button" data-stats-player="${e(row.id)}"` : "";
+    return `<${tag}${attrs} class="list-item board-row ${look}${row.id === mine ? " mine" : ""}" style="--i:${i}" aria-label="${says(row, rank)}">
+        <span class="rank">${place}</span>
+        <div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(row.avatar ? avatarIcon(row.avatar) : "person.fill", 16, { idle: false })}</span><span class="lb-who">${who(row)}</span></strong>${under(row)}</div>
+        ${rate}${opens(row) ? glyph("chevron.right", 16) : ""}
+      </${tag}>`;
+  };
+  const first = line(leader, 1, 0, rateHtml(leader, 1, "c-p3"), "c-p3 leader-row", tilted("trophy.fill", 30, { key: "leader-trophy" }));
   const list = rows
     .slice(1)
-    .map((row, i) => {
-      const rank = i + 2;
-      const tag = opens(row) ? "button" : "div";
-      const attrs = opens(row) ? ` type="button" data-stats-player="${e(row.id)}"` : "";
-      // Solo: the best streak, then the run on now, small, in parentheses
-      const rate = solo
-        ? `${icon("flame.fill", 22, { idle: false })}<span class="streak-num">${statNumber(value(row))}</span><small class="streak-now${lit(row) ? " hot" : ""}">(${icon("flame.fill", 14, { idle: false })}<span class="streak-num">${statNumber(row.current_streak ?? 0)}</span>)</small>`
-        : `${statNumber(value(row))}${settling(row)}<small>MMR</small>`;
-      return `<${tag}${attrs} class="list-item board-row c-fw${row.id === mine ? " mine" : ""}" style="--i:${i}" aria-label="${says(row, rank)}">
-        <span class="rank">${stickerText(String(rank), { key: `lb-rank:${rank}` })}</span>
-        <div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(row.avatar ? avatarIcon(row.avatar) : "person.fill", 16, { idle: false })}</span><span class="lb-who">${who(row)}</span></strong>${solo ? `<small>${record(row)}</small>` : `<small>Series ${record(row)}</small><small>Games ${gameRecord(row)}</small>`}</div>
-        <b class="rate">${rate}</b>${opens(row) ? glyph("chevron.right", 16) : ""}
-      </${tag}>`;
-    })
+    .map((row, i) => line(row, i + 2, i + 1, rateHtml(row, i + 2, "c-fw")))
     .join("");
-  return `${hero}<div class="list leader-list">${list}</div>`;
+  return `<div class="list leader-list">${first}${list}</div>`;
 }
 /** Time in games, as a number and its unit: hours once there's an hour of it, else minutes. */
 function timeParts(seconds) {
@@ -4839,7 +4864,7 @@ function route() {
   if (path === "/history") return historyPage();
   if (path === "/spectate" || path === "/watch") return home("watch");
   if (path === "/flags" || path === "/you") return home(path.slice(1));
-  const aces = path.match(/^\/aces(?:\/(records|solo|pvp))?$/);
+  const aces = path.match(/^\/aces(?:\/(records|solo|pvp|puzzles))?$/);
   if (aces) {
     acesView = aces[1] || "records";
     return home("aces");

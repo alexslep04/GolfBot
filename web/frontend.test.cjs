@@ -54,16 +54,22 @@ test('Aces PvP ranks by MMR, escapes names, formats fractional win rate; it load
   assert.match(html,/PvP Rankings/);
   // the split under way and how long it has left, under the title
   assert.match(html,/Split 1 · ends in 10 days/);
-  // the leader's card stands in for their row (a guest's opens nothing), then a row for everyone
-  // from #2, with MMR (still settling: "?") and the series W–L–D (no win rate)
-  assert.match(html,/<section class="panel c-p3 stat-hero leader-hero"/);assert.doesNotMatch(html,/board-row c-p3/);
-  assert.match(html,/Alice &lt;admin&gt;<\/strong> is on top/);assert.match(html,/<b>3–2–1<\/b><span>series W–L–D<\/span>/);assert.match(html,/<b>11–9–2<\/b><span>games W–L–D<\/span>/);
-  assert.equal((html.match(/board-row/g)||[]).length,1);
-  assert.match(html,/<button type="button" data-stats-player="account:2" class="list-item board-row c-fw" style="--i:0" aria-label="2\. Bob, 990 MMR, series 1–3–0, games 5–9–0"/);
-  assert.match(html,/990<small>MMR<\/small>/);assert.match(html,/Series 1–3–0/);assert.match(html,/Games 5–9–0/);
+  // the leader's row is a row like the rest (a guest's opens nothing), but for their MMR, which is big,
+  // in sticker numerals; then a row for everyone from #2, with MMR (no "?" for one still settling) and the series
+  // W–L–D (no win rate)
+  assert.match(html,/<div class="list leader-list"><div class="list-item board-row c-p3 leader-row" style="--i:0" aria-label="1\. Alice &lt;admin&gt;, /);
+  assert.doesNotMatch(html,/leader-hero|stat-hero|stat-tiles|is on top/);
+  // (yellow, with a trophy where the rest, which are green, have their place: no "1")
+  assert.equal(html.match(/board-row c-p3/g).length,1);assert.doesNotMatch(html,/leader-trophy|<span class="rank"><span class="stk[^"]*" data-t="1"/);
+  assert.match(html,/<span class="rank"><span class="stk[^"]*" data-t="2"[^>]*>2<\/span><\/span>/);
+  assert.match(html,/leader-row"[^>]*>\s*<span class="rank"><span class="tilt"[^>]*><svg[\s\S]*?<\/svg><\/span><\/span>\s*<div class="grow"><strong class="lb-name">[\s\S]*?Alice &lt;admin&gt;<\/span><\/strong><small>Series 3–2–1<\/small><small>Games 11–9–2<\/small><\/div>\s*<b class="rate lead-rate c-p3">/);
+  assert.equal((html.match(/board-row/g)||[]).length,2);
+  assert.match(html,/<button type="button" data-stats-player="account:2" class="list-item board-row c-fw" style="--i:1" aria-label="2\. Bob, 990 MMR, series 1–3–0, games 5–9–0"/);
+  // (every row's MMR is in the same big sticker numerals, MMR under it: green in the rows under the leader's)
+  assert.match(html,/<b class="rate lead-rate c-fw"><span class="lead-stack under"><span class="lead-num"><span class="stk[^"]*" data-t="9"[^>]*>9<\/span><span class="stk[^"]*" data-t="9"[^>]*>9<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><\/span><span class="stk[^"]*pts[^"]*" data-t="MMR"[^>]*>MMR<\/span><\/span><\/b>/);assert.match(html,/Series 1–3–0/);assert.match(html,/Games 5–9–0/);
   // (the series record on one line, the games record under it)
   assert.match(html,/<small>Series 1–3–0<\/small><small>Games 5–9–0<\/small>/);
-  assert.doesNotMatch(html,/1,210\?<small>MMR|still settling|leader-foot/);assert.doesNotMatch(html,/Elo/);
+  assert.doesNotMatch(html,/still settling|leader-foot/);assert.doesNotMatch(html,/Elo/);
   assert.doesNotMatch(html,/50%|25%|win rate/);
   h.run('acesView="solo"');assert.match(h.run('acesPaneHtml()'),/No solo streaks yet/);
   // the views sit above the tab bar, the one showing marked
@@ -90,10 +96,12 @@ test('Your stats (once Advanced stats) are yours against everyone, over every ga
 test('PVP ranks by MMR from series, with games counted apart; Solo is all time',()=>{
   const h=harness();
   const pvp=h.run('leaderboardBody("pvp",{patch:"1.4.0",pvp:[{id:"account:1",label:"Ann",mmr:1040,provisional:false,wins:7,draws:1,losses:4,win_rate:.58,game_rating:1090,games:{wins:30,draws:2,losses:21}},{id:"account:2",label:"Bob",mmr:1012,provisional:true,wins:2,draws:0,losses:5,games:{wins:8,draws:1,losses:19}}]})');
-  // (the leader's card is a button to their profile, read out as their row would be)
-  assert.match(pvp,/<button type="button" data-stats-player="account:1" aria-label="1\. Ann, 1040 MMR, series 7–4–1, games 30–21–2" class="panel c-p3 stat-hero leader-hero">/);
-  assert.match(pvp,/<span class="leader-open">/);assert.match(pvp,/<b>7–4–1<\/b>/);assert.match(pvp,/<b>30–21–2<\/b>/);
-  assert.match(pvp,/Series 2–5–0/);assert.match(pvp,/Games 8–19–1/);assert.match(pvp,/1,012\?<small>MMR<\/small>/);assert.doesNotMatch(pvp,/1,040<small>MMR/);
+  // (the leader's row is a button to their profile, as any signed-in player's is: their MMR big, in sticker numerals)
+  assert.match(pvp,/<button type="button" data-stats-player="account:1" class="list-item board-row c-p3 leader-row" style="--i:0" aria-label="1\. Ann, 1040 MMR, series 7–4–1, games 30–21–2">/);
+  assert.match(pvp,/<small>Series 7–4–1<\/small><small>Games 30–21–2<\/small><\/div>\s*<b class="rate lead-rate c-p3"><span class="lead-stack under"><span class="lead-num"><span class="stk[^"]*" data-t="1"[^>]*>1<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><span class="stk[^"]*" data-t="4"[^>]*>4<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><\/span><span class="stk[^"]*pts[^"]*" data-t="MMR"[^>]*>MMR<\/span><\/span><\/b><svg/); // (MMR under it)
+  assert.match(pvp,/Series 2–5–0/);assert.match(pvp,/Games 8–19–1/);assert.match(pvp,/<b class="rate lead-rate c-fw"><span class="lead-stack under"><span class="lead-num"><span class="stk[^"]*" data-t="1"[^>]*>1<\/span><span class="stk[^"]*" data-t="0"[^>]*>0<\/span><span class="stk[^"]*" data-t="1"[^>]*>1<\/span><span class="stk[^"]*" data-t="2"[^>]*>2<\/span><\/span><span class="stk[^"]*pts[^"]*" data-t="MMR"[^>]*>MMR<\/span><\/span><\/b>/);
+  // (a rating still settling has no "?" on this board, the leader's or a row's)
+  assert.doesNotMatch(pvp,/data-t="\?"|\?<\/span>/);assert.doesNotMatch(h.run('leaderboardBody("pvp",{pvp:[{id:"account:9",label:"Zed",mmr:1500,provisional:true,wins:1,draws:0,losses:0}]})'),/data-t="\?"/);
   // the game rating is not on the board (it is in Advanced stats), and MMR is not tied to a patch
   assert.doesNotMatch(pvp,/1,090/);assert.doesNotMatch(pvp,/Patch 1\.4\.0/);assert.doesNotMatch(pvp,/still settling/);
   assert.match(h.run('leaderboardBody("pvp",{pvp:[]})'),/Finish a Ranked series to get on the board/);
@@ -531,7 +539,7 @@ test('a profile shows who the player is, their numbers, how they compare with yo
   const html=h.run(`profileHtml(${JSON.stringify(profile)},${JSON.stringify({player:side('Nathan','nathan',668),comparison:side('You','spence',398)})})`);
   assert.match(html,/class="profile-name">Nathan<small>1,?320<\/small>/);assert.match(html,/@nathan · active 3m ago/);
   assert.match(html,/data-profile-friend="nathan"[^]*?Add friend/);
-  for(const text of ['Current MMR','Last Split','Solo Win Streak','PvP Win Streak','Time Played','Compare Players','Other Player','@nathan','@spence','Games played','Avg turns per game']) assert.match(html,new RegExp(text));
+  for(const text of ['Current MMR','Last Split','Solo Win Streak','PvP Win Streak','Puzzle Level','Time Played','Compare Players','Other Player','@nathan','@spence','Games played','Avg turns per game']) assert.match(html,new RegExp(text));
   // (how they finished the last Ranked split; a profile without one has no such row)
   assert.match(html,/Last Split<\/strong><\/div><b class="rate">1,240<small>MMR<\/small>/);
   assert.doesNotMatch(h.run('profileNumbersHtml({mmr:1000})'),/Last Split/);
@@ -739,23 +747,60 @@ test('match eye toggles remain open across live updates and are isolated by play
   assert.match(h.run('ruleHelpCard(catalog[1],{player:0,on:true})'),/aria-expanded="false"/);
 });
 
-test('Solo shows best streak with W-L-D (no win rate) instead of current streak',()=>{
+test('Solo shows best streak with W-L-D (no win rate), and not the current streak',()=>{
   const h=harness();
   h.run(`homeData.boards=${JSON.stringify({patch:'1.2.0',solo:[{label:'Alice',best_streak:8,current_streak:3,draws_in_row:0,wins:6,draws:2,losses:2,win_rate:.6},{id:'account:2',label:'Bob',best_streak:5,current_streak:2,draws_in_row:0,wins:4,draws:0,losses:3,win_rate:.57},{id:'account:3',label:'Dee',best_streak:4,current_streak:4,draws_in_row:1,wins:5,draws:1,losses:1,win_rate:.71},{id:'account:4',label:'Cy',best_streak:2,current_streak:0,draws_in_row:0,wins:2,draws:0,losses:4,win_rate:.33}]})};acesView="solo"`);
   const html=h.run('acesPaneHtml()');
   assert.match(html,/Solo Streaks/);
-  assert.match(html,/Alice<\/strong> · best streak/);assert.match(html,/aria-label="2\. Bob, best streak 5, 4–3–0"/);
-  assert.match(html,/W–L–D/);assert.doesNotMatch(html,/win rate|60%|57%/);
-  assert.match(html,/<b>6–2–2<\/b>/);
-  assert.doesNotMatch(html,/Current streak|Best reached|currently/);
-  // each row's best streak, then the run on now, small, in parentheses, its number in the
-  // flame's orange like the best: 🔥5 (🔥2); the leader's card has theirs after the big best
-  assert.match(html,/<span class="streak-num">5<\/span><small class="streak-now hot">\(<svg[\s\S]*?<\/svg><span class="streak-num">2<\/span>\)<\/small>/);
-  assert.match(html,/<span class="streak-now hero-now hot">\(<svg[\s\S]*?<\/svg><span class="streak-num">3<\/span>\)<\/span>/);
-  // the run on now is lit only while it is running, as at the table: out at zero, and on
-  // notice after a draw (a second draw in a row ends it), so Dee's 4 and Cy's 0 are not hot
-  assert.match(html,/<span class="streak-num">4<\/span><small class="streak-now">\(<svg[\s\S]*?<\/svg><span class="streak-num">4<\/span>\)<\/small>/);
-  assert.match(html,/<span class="streak-num">2<\/span><small class="streak-now">\(<svg[\s\S]*?<\/svg><span class="streak-num">0<\/span>\)<\/small>/);
+  assert.match(html,/aria-label="1\. Alice, best streak 8, 6–2–2"/);assert.match(html,/aria-label="2\. Bob, best streak 5, 4–3–0"/);
+  assert.doesNotMatch(html,/win rate|60%|57%/);
+  assert.match(html,/<small>6–2–2<\/small>/);
+  assert.doesNotMatch(html,/Current streak|Best reached|currently|best streak<\/p>/);
+  // each row's best streak, by its flame, and no more: the run on now is not on this board
+  // (nothing in parentheses after a best streak, in the rows or on the leader's); every one of
+  // them in sticker numerals (their rough edge and all), the flame's orange
+  assert.match(html,/<b class="rate lead-rate c-fw streak-rate"><svg[\s\S]*?<\/svg><span class="lead-num"><span class="stk[^"]*" data-t="5"[^>]*>5<\/span><\/span><\/b>/);
+  assert.equal(html.match(/<b class="rate lead-rate c-(?:fw|p3) streak-rate">/g).length,4);assert.doesNotMatch(html,/streak-num/);
+  assert.doesNotMatch(html,/streak-now|hero-now|\(<svg/);
+  // (the leader's is big, in sticker numerals, the flame's orange like the rest)
+  assert.match(html,/<b class="rate lead-rate c-p3 streak-rate"><svg[\s\S]*?<\/svg><span class="lead-num"><span class="stk[^"]*" data-t="8"[^>]*>8<\/span><\/span><\/b>/);
+});
+
+test('Aces has a Puzzles tab: everyone by Rule Puzzle level, with how many puzzles they have played and their best move score',()=>{
+  const h=harness();
+  // the strip has four views now, its arrow standing over a quarter of it
+  assert.deepEqual([...h.run('ACES_VIEWS.map((view)=>view.key)')],['records','pvp','solo','puzzles']);
+  h.run('acesView="puzzles"');
+  assert.match(h.run('acesTabsHtml()'),/<nav class="aces-tabs top-tabs c-fw" aria-label="Aces" style="--at:3;--n:4">/);
+  assert.match(h.run('acesTabsHtml()'),/class="aces-tab on c-p2" data-aces-view="puzzles" aria-pressed="true">[\s\S]*?<span>Puzzles<\/span><\/button>/);
+  assert.equal(h.run('tabPath("aces")'),'/aces/puzzles');
+  assert.match(fs.readFileSync(path.join(__dirname,'app.js'),'utf8'),/\(records\|solo\|pvp\|puzzles\)/);
+  assert.match(fs.readFileSync(path.join(__dirname,'style.css'),'utf8'),/\.aces-pointer \{[^}]*\/ var\(--n, 3\)\)/);
+  // not loaded yet, then with nobody on it
+  h.run('homeData.boards=null');assert.match(h.run('acesPaneHtml()'),/Loading…/);
+  h.run('homeData.boards={puzzles:[]}');
+  const empty=h.run('acesPaneHtml()');
+  assert.match(empty,/data-aces="puzzles"/);assert.match(empty,/aria-label="Puzzle Levels"/);
+  assert.match(empty,/No puzzle levels yet\.[\s\S]*Play Puzzles and find the best moves to level up and get on the board\./);
+  assert.match(empty,/Ranked by Rule Puzzle level · All time<\/p>/); // (what the board is ranked by, under an empty one, as on Solo and PvP)
+  // a row each: the level (the leader's big), and under the name the puzzles played and the best move score
+  h.run(`homeData.boards=${JSON.stringify({puzzles:[{id:'account:1',label:'Ann <b>',level:24,points:235,puzzles:120,best_score:59.4,top3_score:90,avatar:'fork'},{id:'guests',label:'Guest',guests:3,level:3,points:21,puzzles:9,best_score:66.7,top3_score:100},{id:'account:2',label:'Bo',level:1,points:1,puzzles:1,best_score:0,top3_score:100}]})}`);
+  const html=h.run('acesPaneHtml()');
+  assert.match(html,/<button type="button" data-stats-player="account:1" class="list-item board-row c-p3 leader-row" style="--i:0" aria-label="1\. Ann &lt;b&gt;, puzzle level 24, 120 puzzles, best move 59%">/);
+  assert.match(html,/<small>120 puzzles<\/small><small>Best move 59%<\/small><\/div>\s*<b class="rate lead-rate c-p3"><span class="pz-level-badge c-p3" role="img" aria-label="Level 24"><span class="pz-level-word"><span class="stk" data-t="level"[^>]*>level<\/span><\/span><span class="pz-level-num"><span class="stk" data-t="24"[^>]*>24<\/span><\/span><\/span><\/b>/);
+  // (no puzzle piece by it; the rows under the leader's have the same, in their own green)
+  assert.doesNotMatch(html.slice(html.indexOf('leader-list')),/puzzlepiece|leader-puzzle|level-rate/);assert.equal(html.match(/pz-level-badge c-fw/g).length,2);
+  // (written exactly as on a puzzle's result: the same badge, from the same place)
+  assert.ok(html.includes(h.run('puzzleLevelBadgeHtml(24)')));assert.ok(h.run('puzzleLevelHtml({total:235,earned:0,per_level:10},false)').includes(h.run('puzzleLevelBadgeHtml(24,{live:true})')));
+  // (the guests' row opens nothing; a signed-in player's opens their profile)
+  assert.match(html,/<div class="list-item board-row c-fw" style="--i:1" aria-label="2\. Guest, puzzle level 3, 9 puzzles, best move 67%">[\s\S]*?<small>9 puzzles<\/small><small>Best move 67%<\/small><\/div>\s*<b class="rate lead-rate c-fw"><span class="pz-level-badge c-fw" role="img" aria-label="Level 3"><span class="pz-level-word"><span class="stk" data-t="level"[^>]*>level<\/span><\/span><span class="pz-level-num"><span class="stk" data-t="3"[^>]*>3<\/span><\/span><\/span><\/b>/);
+  assert.match(html,/<button type="button" data-stats-player="account:2" class="list-item board-row c-fw" style="--i:2" aria-label="3\. Bo, puzzle level 1, 1 puzzle, best move 0%">[\s\S]*?<small>1 puzzle<\/small><small>Best move 0%<\/small>/);
+  assert.doesNotMatch(html,/MMR|streak|W–L–D/);
+  // a profile says the level too, under the PvP streak and over the time played
+  const rows=h.run('profileNumbersHtml({mmr:1000,pvp_streak:2,current_pvp_streak:1,puzzle_level:{level:24,points:235,per_level:10},seconds_played:7200})');
+  assert.match(rows,/PvP Win Streak[\s\S]*?<div class="list-item board-row c-p1"><span class="rank">[\s\S]*?<\/span><div class="grow"><strong>Puzzle Level<\/strong><\/div><b class="rate">24<small>LVL<\/small><\/b><\/div><div class="list-item board-row c-p4">[\s\S]*?Time Played/);
+  // (a profile from before levels were told: level 1, as with no points)
+  assert.match(h.run('profileNumbersHtml({mmr:1000})'),/<strong>Puzzle Level<\/strong><\/div><b class="rate">1<small>LVL<\/small>/);
 });
 
 test('the modifiers bar counts points against the face value of the cards, and previews a staged move',()=>{
@@ -1648,7 +1693,7 @@ test('Rule Puzzle progress: the points earned take the verdict\'s place, the lev
   assert.ok(gain.indexOf('data-pz-level')<gain.indexOf('pz-note'));assert.ok(gain.indexOf('class="ready-tiles"')<gain.indexOf('data-pz-level'));
   // the bar as it stands, with how far the next level is over it and the level at its end
   assert.match(gain,/<div class="pz-level" data-play="1" data-pz-level>\s*<div class="pz-level-bar">\s*<p class="pz-level-label" data-pz-left>1 more point to level up!<\/p>\s*<div class="pz-level-track" role="progressbar" aria-label="Rule Puzzle level 1" aria-valuemin="0" aria-valuemax="10" aria-valuenow="9"><span class="pz-level-fill" style="--pz-to:0\.9"><\/span><\/div>/);
-  assert.match(gain,/<div class="pz-level-badge c-p3" role="img" aria-label="Level 1"><span class="pz-level-word">[^]*?data-t="level"[^]*?<span class="pz-level-num" data-pz-num>[^]*?data-t="1"/);
+  assert.match(gain,/<span class="pz-level-badge c-p3" role="img" aria-label="Level 1"><span class="pz-level-word">[^]*?data-t="level"[^]*?<span class="pz-level-num" data-pz-num>[^]*?data-t="1"/);
   const rollover=draw(2,12,3);
   assert.match(rollover,/data-pz-left>8 more points to level up!</);assert.match(rollover,/aria-label="Level 2"/);assert.match(rollover,/class="pz-level-fill" style="--pz-to:0\.2"/);
   assert.match(text(rollover.match(/pz-earned[^]*?<\/div>/)[0]),/\+3pts/);
@@ -1657,8 +1702,8 @@ test('Rule Puzzle progress: the points earned take the verdict\'s place, the lev
   assert.doesNotMatch(draw(2,12,3),/data-play/);
   const none=draw(3,12,0);
   assert.doesNotMatch(none,/data-play/);assert.match(none,/<div class="ready-tile c-p2 pz-earned" data-pz-earned>/);assert.match(text(none.match(/pz-earned[^]*?<\/div>/)[0]),/^[^+]*0pts/);
-  // (a bar with nothing in it yet has no filling drawn)
-  assert.match(draw(4,20,1),/class="pz-level-fill empty" style="--pz-to:0"[^]*?/);assert.match(h.run('resultHolder.innerHTML'),/data-pz-left>10 more points to level up!</);
+  // (a bar with nothing in it yet: the filling is there, at its least, a circle at the bar's start)
+  assert.match(draw(4,20,1),/class="pz-level-fill" style="--pz-to:0"/);assert.doesNotMatch(fs.readFileSync(path.join(__dirname,'style.css'),'utf8'),/\.pz-level-fill\.empty/);assert.match(h.run('resultHolder.innerHTML'),/data-pz-left>10 more points to level up!</);
   assert.equal(h.run('cues.join()'),'snap,win,lose,win');
   assert.deepEqual([...h.run('played')],['9:1','12:3','20:1']);
   // without points kept (no progress told), the verdict stands as it did

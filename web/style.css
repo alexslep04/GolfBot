@@ -6078,6 +6078,12 @@ button:disabled > .haptic-switch {
   --fill: var(--c);
   --stroke: var(--paper);
 }
+/* (a player's place on a board: only as wide as its number needs, so the names start nearer the
+   card's edge; a profile's rows keep the room, for the stickers they have there) */
+.leader-list:not(.profile-rows) .board-row .rank {
+  width: auto;
+  min-width: 2.4rem;
+}
 .board-row .rate {
   flex: none;
   font: 700 2.4rem/1 var(--round);
@@ -6147,39 +6153,10 @@ button:disabled > .haptic-switch {
 /* Patch 1.2: keep the paper-and-sticker palette. */
 .leader-tabs { display:flex; gap:.7rem; margin-bottom:1.5rem; flex-wrap:wrap; }
 .leader-tabs .btn { flex:1; white-space:nowrap; }
-/* Solo and PVP leaderboards: the leader's card, then a green row for everyone */
-.leader-hero {
-  position: relative;
-  animation: card-pop 0.45s var(--spring) both;
-}
-.leader-trophy {
-  position: absolute;
-  top: -2rem;
-  left: -1.2rem;
-  rotate: -12deg;
-}
-.leader-hero .stat-rate > .ico {
-  align-self: center;
-  margin-right: 0.4rem;
-  --fill: var(--flame);
-  --stroke: var(--flame-edge);
-}
-.leader-hero p strong {
-  font-size: 2rem;
-}
-/* a streak is the flame's orange, number and all */
-.leader-hero .stat-rate.streak-rate {
-  --fill: var(--flame);
-  --stroke: var(--flame-edge);
-}
 .board-row .rate .streak-num {
   color: var(--flame);
   -webkit-text-stroke: 0.4rem var(--flame-edge);
   paint-order: stroke fill;
-}
-/* the leader's card sits as far above the rows as the rows sit apart */
-.leader-hero + .leader-list {
-  margin-top: 1rem;
 }
 .leader-list .board-row {
   animation: row-in 0.45s var(--spring) both;
@@ -6199,6 +6176,80 @@ button:disabled > .haptic-switch {
   font-size: 1.3rem;
   opacity: 0.7;
 }
+/* What a row leads with, at its right end: big, in sticker numerals of the row's own color
+   (the leader's yellow, the rest green; the leader's streak the flame's orange, flame and all). */
+.board-row .rate.lead-rate {
+  align-items: center;
+  gap: 0.15rem;
+  --fill: var(--c);
+  --stroke: var(--paper);
+}
+.lead-num .stk {
+  font: 700 3.8rem/1 var(--round);
+  --sw: 0.65rem;
+  margin-right: -0.06rem;
+}
+/* (a rating's unit, "MMR", stacked under it, at its right end, close on the numerals; a level
+   is written as it is on a puzzle's result: .pz-level-badge) */
+.lead-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+/* (the number is drawn over its unit, where the two overlap) */
+.lead-num {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+}
+.lead-stack > .stk.pts {
+  position: relative;
+  z-index: 0;
+  font: 700 1.4rem/1 var(--round);
+  --sw: 0.4rem;
+  /* (just under the number's box: the number's edge and shadow, which hang past its box,
+     cross the tops of the letters and no more) */
+  margin: 0.15rem 0.1rem 0 0;
+}
+
+.board-row .rate.lead-rate > .ico {
+  align-self: center;
+  margin-right: 0.3rem;
+}
+/* (a streak is the flame's orange, number and all, on the leader's row as on the rest) */
+.board-row .rate.lead-rate.streak-rate {
+  --fill: var(--flame);
+  --stroke: var(--flame-edge);
+}
+/* Under the leader's, a row's number is the same thing a size down, on all three boards. */
+.board-row:not(.leader-row) .lead-num .stk {
+  font-size: 2.9rem;
+  --sw: 0.5rem;
+}
+.board-row:not(.leader-row) .lead-stack > .stk.pts {
+  font-size: 1.2rem;
+  --sw: 0.35rem;
+  margin-top: 0.15rem;
+}
+.board-row:not(.leader-row) .pz-level-word {
+  font-size: 1.35rem;
+  --sw: 0.4rem;
+}
+.board-row:not(.leader-row) .pz-level-num {
+  margin-top: -0.4rem;
+  font-size: 3.1rem;
+  --sw: 0.6rem;
+}
+
+/* (the big number takes its room from the name's side: what is under the name stays on its
+   own line there, cut short if it must be) */
+.board-row.leader-row .grow small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* Solo: the run on now, in parentheses after the best, with a small flame of its own
    and its number in the flame's orange like the best (smaller, so a thinner edge) */
 .board-row .rate .streak-now {
@@ -6215,49 +6266,16 @@ button:disabled > .haptic-switch {
   -webkit-text-stroke-width: 0.25rem;
 }
 /* out, as at the table (.streak): a gray flame and number, faded, at zero and after a draw */
-.board-row .rate .streak-now:not(.hot),
-.leader-hero .stat-rate .hero-now:not(.hot) {
+.board-row .rate .streak-now:not(.hot) {
   opacity: 0.5;
 }
-.board-row .rate .streak-now:not(.hot) .ico,
-.leader-hero .stat-rate .hero-now:not(.hot) .ico {
+.board-row .rate .streak-now:not(.hot) .ico {
   --fill: var(--gray);
   --stroke: var(--paper);
 }
-.board-row .rate .streak-now:not(.hot) .streak-num,
-.leader-hero .stat-rate .hero-now:not(.hot) .streak-num {
+.board-row .rate .streak-now:not(.hot) .streak-num {
   color: var(--gray);
   -webkit-text-stroke-color: var(--paper);
-}
-/* the leader's: after their big best, on its baseline */
-.leader-hero .stat-rate .hero-now {
-  display: inline-flex;
-  align-items: center;
-  margin: 0 0 1.1rem 0.5rem;
-  font: 700 2.4rem/1 var(--round);
-  white-space: nowrap;
-}
-.leader-hero .stat-rate .hero-now .ico {
-  --fill: var(--flame);
-  --stroke: var(--flame-edge);
-}
-.leader-hero .stat-rate .hero-now .streak-num {
-  margin-left: 0.5rem;
-  color: var(--flame);
-  -webkit-text-stroke: 0.4rem var(--flame-edge);
-  paint-order: stroke fill;
-  stroke-linejoin: bevel;
-}
-/* the leader's card stands in for their row: it opens them as a row does (a chevron
-   in its corner says so), and the rows under it start at #2 */
-.leader-hero {
-  width: 100%;
-}
-.leader-hero .leader-open {
-  position: absolute;
-  top: 1.2rem;
-  right: 1.2rem;
-  opacity: 0.7;
 }
 /* a long name is cut short with an ellipsis, never run on to a second line */
 .board-row .grow,
@@ -6270,14 +6288,6 @@ button:disabled > .haptic-switch {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.leader-hero p .lb-who {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
 }
 /* Records: one card per all-time best, two to a row where there is room */
 .records {
@@ -6430,13 +6440,11 @@ button:disabled > .haptic-switch {
   font: 700 2rem/1.2 var(--text);
 }
 @media (prefers-reduced-motion: reduce) {
-  .leader-hero,
   .record-slot,
   .leader-list .board-row {
     animation: none;
   }
 }
-:root.reduce-motion .leader-hero,
 :root.reduce-motion .record-slot,
 :root.reduce-motion .leader-list .board-row {
   animation: none;
@@ -7651,7 +7659,7 @@ button:disabled > .haptic-switch {
   --pad-shadow: 0.4rem;
   padding: var(--pad-y) var(--pad-shadow) calc(var(--pad-y) + var(--pad-shadow));
   top: calc(-0.9rem - var(--pad-y));
-  left: calc(0.4rem + (100% - 0.8rem) * (var(--at, 0) + 0.5) / 3);
+  left: calc(0.4rem + (100% - 0.8rem) * (var(--at, 0) + 0.5) / var(--n, 3));
   transform: translateX(-50%);
   z-index: 1;
   display: grid;
@@ -8071,11 +8079,6 @@ button:disabled > .haptic-switch {
   display: grid;
   place-items: center;
 }
-.leader-hero .lb-hero-ava {
-  display: inline-grid;
-  vertical-align: middle;
-  margin-right: 0.4rem;
-}
 /* each player's place, before their avatar: lighter than the name, all one color, a set width so the avatars line up */
 .pb-rank {
   flex: none;
@@ -8186,7 +8189,7 @@ button.pb-row {
    (a tab, or Records / Solo / PvP), which marks it .entering. Pages are built
    ahead of time and kept, so without this they would play it unseen, or again
    part-way through a swipe. A page swiped in arrives as it is. */
-.tab-pane:not(.entering) :is(.leader-hero, .leader-list .board-row, .record-slot, .puzzle-hand .example-card, .pb-row, .friend-row, .mh-row, .watch-card) {
+.tab-pane:not(.entering) :is(.leader-list .board-row, .record-slot, .puzzle-hand .example-card, .pb-row, .friend-row, .mh-row, .watch-card) {
   animation: none;
 }
 
@@ -8358,7 +8361,7 @@ button.mt-player:active {
 .corner b,
 .emote-bar-name,
 .summary.floating .result-title small,
-.leader-hero .stat-rate.streak-rate,
+.lead-rate.streak-rate,
 .board-row .rate .streak-num,
 .boxed > .box-label,
 .emote-box > .box-label {
@@ -8589,7 +8592,7 @@ button.mt-player:active {
   animation: none;
   will-change: auto;
 }
-:root.low-fps .tab-pane :is(.leader-hero, .leader-list .board-row, .record-slot, .puzzle-hand .example-card, .pb-row, .friend-row, .mh-row, .watch-card) {
+:root.low-fps .tab-pane :is(.leader-list .board-row, .record-slot, .puzzle-hand .example-card, .pb-row, .friend-row, .mh-row, .watch-card) {
   animation: none;
 }
 
@@ -10089,8 +10092,9 @@ button.deck-card:not(.selected):active {
   border: var(--edge) solid color-mix(in srgb, var(--c) 60%, var(--c2));
   border-radius: 99rem;
 }
-/* (--pz-to: how full, 0 to 1. Never narrower than it is tall, so it is always a whole pill;
-   with nothing in it, it is not drawn. `live` while points are played in: it grows with a spring.) */
+/* (--pz-to: how full, 0 to 1. Never narrower than it is tall, so it is always a whole pill:
+   with no points yet it is a circle at the bar's start. `live` while points are played in:
+   it grows with a spring.) */
 .pz-level-fill {
   position: absolute;
   left: calc(-1 * (var(--edge) + var(--proud)));
@@ -10106,9 +10110,6 @@ button.deck-card:not(.selected):active {
 }
 .pz-level-fill.live {
   transition: width 0.5s cubic-bezier(0.34, 1.45, 0.5, 1);
-}
-.pz-level-fill.empty {
-  opacity: 0;
 }
 /* the level: "level" over its number, yellow sticker letters, the number the bigger */
 .pz-level-badge {

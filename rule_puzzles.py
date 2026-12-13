@@ -822,11 +822,19 @@ BEST_MOVE_POINTS = 3
 OTHER_TOP_THREE_POINTS = 1
 
 
+def points(best, top3):
+    """The Rule Puzzle points for `best` best moves among `top3` moves in the best three."""
+    return best * BEST_MOVE_POINTS + (top3 - best) * OTHER_TOP_THREE_POINTS
+
+
+def level_of(total):
+    """The level `total` points make: level 1 with none, one more for every POINTS_PER_LEVEL."""
+    return total // POINTS_PER_LEVEL + 1
+
+
 def level_progress(totals, result):
     """Rule Puzzle points from saved grades, including the result just recorded."""
-    best = totals["best"]
-    other_top_three = totals["top3"] - best
-    total = best * BEST_MOVE_POINTS + other_top_three * OTHER_TOP_THREE_POINTS
+    total = points(totals["best"], totals["top3"])
     earned = BEST_MOVE_POINTS if result["best"] else OTHER_TOP_THREE_POINTS if result["top3"] else 0
     return {"total": total, "earned": earned, "per_level": POINTS_PER_LEVEL}
 
@@ -874,6 +882,31 @@ class PuzzleResults:
                 GROUP BY player
             """, (target, BEST_MOVE_POINTS, OTHER_TOP_THREE_POINTS, *params)).fetchall()
         return {owner: (at, min(points / target, 1)) for owner, at, points in rows}
+
+    def board(self):
+        """Everyone with Rule Puzzle points, most first (of two with as many, whoever got there
+        first): {"id", "points", "level", "puzzles", "best_score", "top3_score", "at"}, the
+        scores as stats gives them, over every puzzle the player has finished."""
+        share = lambda count, of: round(100 * count / of, 1) if of else None
+        with self.lock:
+            rows = self.db.execute(
+                'SELECT player, COUNT(*), COALESCE(SUM(best), 0), COALESCE(SUM(top3), 0), COUNT(top3), '
+                'MAX(CASE WHEN best=1 OR top3=1 THEN at END) FROM rule_puzzle_results GROUP BY player').fetchall()
+        found = []
+        for player, puzzles, best, top3, known, at in rows:
+            total = points(best, top3)
+            if total > 0:
+                found.append({"id": player, "points": total, "level": level_of(total), "puzzles": puzzles,
+                              "best_score": share(best, puzzles), "top3_score": share(top3, known), "at": at})
+        return sorted(found, key=lambda row: (-row["points"], row["at"] or 0, row["id"]))
+
+    def level(self, player):
+        """A player's Rule Puzzle level and the points behind it: {"level", "points", "per_level"}."""
+        with self.lock:
+            best, top3 = self.db.execute('SELECT COALESCE(SUM(best), 0), COALESCE(SUM(top3), 0) FROM rule_puzzle_results '
+                                         'WHERE player=?', (player,)).fetchone()
+        total = points(best, top3)
+        return {"level": level_of(total), "points": total, "per_level": POINTS_PER_LEVEL}
 
     def stats(self, player, now=None):
         """A player's scores over every puzzle and over the last seven days: {"all": {...},

@@ -2207,6 +2207,13 @@ function renderRulePuzzle(holder, info, last) {
     playPuzzleLevel(meter, last.progress);
   }
 }
+/** A Rule Puzzle level as it is written everywhere: "level" over its number, in sticker letters,
+ *  the number the bigger and drawn over the foot of the word. On a puzzle's result, at the end
+ *  of the level's bar, and on the Puzzles board in Aces (`color`: yellow, but for the rows under
+ *  the leader's there, which are green). */
+function puzzleLevelBadgeHtml(level, { color = "c-p3", live = false } = {}) {
+  return `<span class="pz-level-badge ${color}" role="img" aria-label="Level ${level}"><span class="pz-level-word">${stickerText("level", { idle: false })}</span><span class="pz-level-num"${live ? " data-pz-num" : ""}>${stickerText(String(level), { idle: false })}</span></span>`;
+}
 /** "5 more points to level up!": how far the next level is. */
 const puzzleLevelLeft = (left) => `${left} more ${left === 1 ? "point" : "points"} to level up!`;
 /**
@@ -2221,9 +2228,9 @@ function puzzleLevelHtml({ total, earned, per_level: perLevel }, animate) {
   return `<div class="pz-level"${animate && earned ? ' data-play="1"' : ""} data-pz-level>
     <div class="pz-level-bar">
       <p class="pz-level-label" data-pz-left>${puzzleLevelLeft(perLevel - current)}</p>
-      <div class="pz-level-track" role="progressbar" aria-label="Rule Puzzle level ${level}" aria-valuemin="0" aria-valuemax="${perLevel}" aria-valuenow="${current}"><span class="pz-level-fill${current ? "" : " empty"}" style="--pz-to:${current / perLevel}"></span></div>
+      <div class="pz-level-track" role="progressbar" aria-label="Rule Puzzle level ${level}" aria-valuemin="0" aria-valuemax="${perLevel}" aria-valuenow="${current}"><span class="pz-level-fill" style="--pz-to:${current / perLevel}"></span></div>
     </div>
-    <div class="pz-level-badge c-p3" role="img" aria-label="Level ${level}"><span class="pz-level-word">${stickerText("level", { idle: false })}</span><span class="pz-level-num" data-pz-num>${stickerText(String(level), { idle: false })}</span></div>
+    ${puzzleLevelBadgeHtml(level, { live: true })}
   </div>`;
 }
 /*
@@ -2231,7 +2238,7 @@ function puzzleLevelHtml({ total, earned, per_level: perLevel }, animate) {
  * tile as a small sticker, is tossed over to the end of the bar's filling, and on
  * landing there the filling grows by a point (the bar gives a little under it, a few
  * sparks fly, the words above count down). A point that fills the bar is a level up: the
- * filling glows and empties, the old level leaves upward as the new one drops into its
+ * filling glows and goes back to its start, the old level leaves upward as the new one drops into its
  * place with a burst round it, and any points left go into the new bar.
  * Everything is drawn in its final state first (puzzleLevelHtml), so with motion reduced,
  * or should any of this fail, the bar simply stands as it should.
@@ -2253,7 +2260,6 @@ function playPuzzleLevel(meter, progress) {
   const setFill = (points, glide = true) => {
     const at = points % perLevel;
     fill.classList.toggle("live", glide);
-    fill.classList.toggle("empty", at === 0);
     fill.style.setProperty("--pz-to", at / perLevel);
   };
   const setWords = (text) => {
@@ -2314,7 +2320,12 @@ function playPuzzleLevel(meter, progress) {
   const levelUp = () => {
     haptic("win");
     setWords("Level up!");
-    fill.animate([{ filter: "brightness(1)" }, { filter: "brightness(1.35)", offset: 0.4 }, { filter: "brightness(1)", opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 520, easing: "ease-out" }).finished.then(() => alive() && setFill(0, false), () => {});
+    fill.animate([{ filter: "brightness(1)" }, { filter: "brightness(1.35)", offset: 0.4 }, { filter: "brightness(1)", opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 520, easing: "ease-out" }).finished.then(() => {
+      if (!alive()) return;
+      // (the new level's bar: empty, which is the filling as a circle at its start, popping in)
+      setFill(0, false);
+      fill.animate([{ scale: "0", opacity: 0 }, { scale: "1.2", opacity: 1, offset: 0.6 }, { scale: "1" }], { duration: 320, easing: "ease-out" });
+    }, () => {});
     bump(1.6);
     old?.animate([{ transform: "none", opacity: 1 }, { transform: "translateY(-75%) rotate(-10deg) scale(0.6)", opacity: 0 }], { duration: 300, easing: "cubic-bezier(0.5, 0, 0.9, 0.5)", fill: "forwards" }).finished.then(() => old.remove(), () => old.remove());
     num.style.opacity = "";
@@ -2345,7 +2356,6 @@ function playPuzzleLevel(meter, progress) {
     if (points % perLevel === 0) {
       // (the bar's last point: full, and so a level up)
       fill.classList.add("live");
-      fill.classList.remove("empty");
       fill.style.setProperty("--pz-to", 1);
       setTimeout(() => alive() && levelUp(), 240);
       // (the words for the new bar, once the level has had its moment)
