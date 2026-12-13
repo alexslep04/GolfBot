@@ -101,6 +101,7 @@ function homePage(tab = homeTab) {
     warmPanes();
     // (back from a table with a flag earned there: its Flag Complete! sheet, once the page has settled)
     setTimeout(offerFlagClaims, 500);
+    acesCheck();
     return;
   }
   if (from !== tab) {
@@ -110,6 +111,7 @@ function homePage(tab = homeTab) {
     shell.dataset.tab = tab;
     queueSlide();
   }
+  acesCheck();
   loadTab(tab, true);
 }
 /* ---------- keeping the bar's frames free ----------
@@ -549,7 +551,7 @@ function tabBarHtml(tab) {
   return navBarHtml(HOME_TABS, tabIndex(tab), {
     kind: "home",
     label: "Golf",
-    badges: (item) => (item.key === "watch" ? `<span id="spectate-count" class="badge" hidden></span>` : item.key === "play" ? `<span id="friend-requests" class="badge left" hidden></span><span id="queue-count-tab" class="badge" hidden></span>` : item.key === "you" ? deckNewHtml() : ""),
+    badges: (item) => (item.key === "watch" ? `<span id="spectate-count" class="badge" hidden></span>` : item.key === "play" ? `<span id="friend-requests" class="badge left" hidden></span><span id="queue-count-tab" class="badge" hidden></span>` : item.key === "you" ? deckNewHtml() : item.key === "aces" ? `<span id="aces-new" class="badge" hidden></span>` : ""),
   });
 }
 /** Stand a bar's arrows either side of the icon of the item showing (where its layout has it). */
@@ -794,6 +796,8 @@ async function fetchTab(tab, lazy = false) {
     const friendsBefore = friendKeys();
     Object.assign(homeData, got);
     if (tab === "play") renderFriendBadge();
+    // (the boards as they are now: what is new on Aces is counted, or seen, if it is in front)
+    if (key === "aces") acesCheck();
     // (who your friends are marks names on the boards too: they are drawn again when it changes)
     if (tab === "play" && friendKeys() !== friendsBefore) {
       refreshParked(["aces", "you"]);
@@ -1041,6 +1045,7 @@ function adoptHomePage(p) {
     if (root.querySelector(".tab-btn.on")?.dataset.homeTab !== homeTab) updateDock(homeTab);
     if (homeTab === "aces") markAcesView(acesView);
     if (homeTab === "watch") root.querySelectorAll('[data-pane="watch"]').forEach(settleWatch);
+    acesCheck();
   };
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(follow);
   else follow();
@@ -1997,22 +2002,135 @@ function patchWatchCard(card, fresh, moving) {
 }
 
 /* ---------- Aces ---------- */
+/* What has changed on Aces since it was last looked at.
+   This device keeps what each of Aces' views showed when it was last in front (acesSeen:
+   each board's players in order, and who holds each record). Against that:
+   - a count on the Aces tab's corner, and on each view's button on the strip, of what is
+     new in a view not yet looked at: the players who have climbed a board or joined it
+     (those they passed are not counted again), and the records with a new holder;
+   - on a board, a small pill on the corner of each player's card, over its border, saying
+     how far they have moved: "+1" up a place, "−2" down two, "NEW" for one who was not on
+     it; and on a record with a new holder, "NEW".
+   Looking at a view marks it seen at once (its counts go), but the pills stay for as long
+   as it stays in front (acesBase: what it is being compared with, for that long): they
+   are gone the next time it is opened. A device that has kept nothing starts from what
+   the boards are now, with nothing marked. */
+const ACES_BOARDS = ["pvp", "solo", "puzzles"];
+let acesSeen = null;
+try {
+  const kept = JSON.parse(localStorage.getItem("golf-aces-seen") || "null");
+  if (kept && typeof kept === "object") acesSeen = kept;
+} catch {}
+const acesBase = {};
+/** Each view as the boards have it now: a board's player ids in order; the records' holders by record. */
+function acesNow(boards) {
+  const now = { records: {} };
+  for (const view of ACES_BOARDS) now[view] = (boards[view] || []).map((row) => row.id).filter(Boolean);
+  for (const [key, record] of Object.entries(boards.records || {})) if (record && typeof record === "object" && record.id) now.records[key] = record.id;
+  return now;
+}
+/** How a board's players have moved since `from` (its ids in order then): {id: places up (down, if negative), or "new"}. */
+function boardMoves(ids, from) {
+  const moves = {};
+  if (!Array.isArray(from)) return moves;
+  ids.forEach((id, at) => {
+    const was = from.indexOf(id);
+    if (was < 0) moves[id] = "new";
+    else if (was !== at) moves[id] = was - at;
+  });
+  return moves;
+}
+/** The records whose holder is not who it was in `from` ({record: holder}). */
+const recordChanges = (holders, from) => (from && typeof from === "object" ? Object.keys(holders).filter((key) => holders[key] !== from[key]) : []);
+/** What a view is compared with: what it showed when this look at it began, else when it was last looked at. */
+const acesFrom = (view) => (view in acesBase ? acesBase[view] : acesSeen?.[view]);
+/** The moves to mark on a board's cards (see boardMoves). */
+function acesMoves(view) {
+  return homeData.boards ? boardMoves(acesNow(homeData.boards)[view] || [], acesFrom(view)) : {};
+}
+/** The records to mark as new. */
+function acesFreshRecords() {
+  return homeData.boards ? recordChanges(acesNow(homeData.boards).records, acesFrom("records")) : [];
+}
+const acesInFront = () => page === "home" && deck === "home" && homeTab === "aces";
+/** How much is new in a view since it was last looked at (nothing, for the view in front). */
+function acesNewCount(view) {
+  if (!homeData.boards || !acesSeen || (acesInFront() && view === acesView)) return 0;
+  const now = acesNow(homeData.boards);
+  if (view === "records") return recordChanges(now.records, acesSeen.records).length;
+  return Object.values(boardMoves(now[view] || [], acesSeen[view])).filter((move) => move === "new" || move > 0).length;
+}
+const acesNewLabel = (count) => `${count} ${count === 1 ? "change" : "changes"} since you last looked`;
+/** A view's count, for its button on the strip. */
+function acesNewHtml(view) {
+  const count = acesNewCount(view);
+  return `<span class="badge c-p2" data-aces-new="${view}" aria-label="${acesNewLabel(count)}"${count ? "" : " hidden"}>${count || ""}</span>`;
+}
+/** Bring the counts up to date: each view's on the strip, and all of them together on the Aces tab. */
+function renderAcesNew() {
+  let total = 0;
+  for (const { key } of ACES_VIEWS) {
+    const count = acesNewCount(key);
+    total += count;
+    for (const badge of document.querySelectorAll(`[data-aces-new="${key}"]`)) {
+      badge.hidden = !count;
+      badge.textContent = count || "";
+      badge.setAttribute("aria-label", acesNewLabel(count));
+    }
+  }
+  if (typeof setCount === "function") setCount("aces-new", total, acesNewLabel(total));
+}
+/**
+ * Aces, or the view of it showing, may have come to the front or left it, or the boards
+ * may have changed: the view in front is now seen (and, from here until it leaves, is
+ * compared with what it showed before); a view that has left the front is compared with
+ * what was seen of it, which is to say nothing is marked on it any more.
+ */
+function acesCheck() {
+  if (!homeData.boards) return renderAcesNew();
+  const now = acesNow(homeData.boards);
+  const keep = () => {
+    try {
+      localStorage.setItem("golf-aces-seen", JSON.stringify(acesSeen));
+    } catch {}
+  };
+  if (!acesSeen) {
+    acesSeen = now;
+    keep();
+  }
+  let left = false;
+  for (const { key } of ACES_VIEWS)
+    if (key in acesBase && !(acesInFront() && key === acesView)) {
+      delete acesBase[key];
+      left = true;
+    }
+  if (acesInFront()) {
+    if (!(acesView in acesBase)) acesBase[acesView] = acesSeen[acesView] ?? now[acesView];
+    if (JSON.stringify(acesSeen[acesView]) !== JSON.stringify(now[acesView])) {
+      acesSeen[acesView] = now[acesView];
+      keep();
+    }
+  }
+  // (a page of Aces kept in waiting still has the marks it was drawn with: drawn again without them)
+  if (left && typeof refreshParked === "function") refreshParked(["aces"]);
+  renderAcesNew();
+}
 function acesTabsHtml() {
   // (one arrow for the strip, over the view showing: it slides across when the view changes)
   const at = Math.max(0, ACES_VIEWS.findIndex((view) => view.key === acesView));
-  return `<nav class="aces-tabs top-tabs c-fw" aria-label="Aces" style="--at:${at};--n:${ACES_VIEWS.length}"><span class="aces-pointer c-p2" aria-hidden="true">${icon("chevron.up", 15, { idle: false, sw: 4.2 })}</span>${ACES_VIEWS.map((view, i) => `<button type="button" class="aces-tab${view.key === acesView ? " on c-p2" : ""}" data-aces-view="${view.key}" aria-pressed="${view.key === acesView}">${tilted(view.symbol, 26, { key: `aces:${view.key}`, tilt: [-6, 0, 6][i] })}<span>${view.label}</span></button>`).join("")}</nav>`;
+  return `<nav class="aces-tabs top-tabs c-fw" aria-label="Aces" style="--at:${at};--n:${ACES_VIEWS.length}"><span class="aces-pointer c-p2" aria-hidden="true">${icon("chevron.up", 15, { idle: false, sw: 4.2 })}</span>${ACES_VIEWS.map((view, i) => `<button type="button" class="aces-tab${view.key === acesView ? " on c-p2" : ""}" data-aces-view="${view.key}" aria-pressed="${view.key === acesView}">${tilted(view.symbol, 26, { key: `aces:${view.key}`, tilt: [-6, 0, 6][i] })}<span>${view.label}</span>${acesNewHtml(view.key)}</button>`).join("")}</nav>`;
 }
 function acesPaneHtml() {
   const boards = homeData.boards;
   const head = {
     records: tabTitle("All Time Records", "Check out what the Aces have achieved!", "aces-records"),
-    solo: tabTitle("Solo Streaks", "The longest win streaks against Golfbot", "aces-solo"),
+    solo: tabTitle("Solo Streaks", "All time best win streaks against GolfBot", "aces-solo"),
     pvp: tabTitle("PvP Rankings", boards?.split ? splitHeadline(boards.split) : "Ranked by MMR from Ranked series", "aces-pvp"),
     puzzles: tabTitle("Puzzle Levels", "The highest levels from Play Puzzles", "aces-puzzles"),
   }[acesView];
   // (the strip of views at the top of each, under the logo: it moves with its page)
   if (!boards) return `<div class="tab-body aces-body" data-aces="${acesView}">${acesTabsHtml()}${head}<div class="loading">Loading…</div></div>`;
-  const body = acesView === "records" ? recordsBody(boards.records, boards.personal) : leaderboardBody(acesView, boards);
+  const body = acesView === "records" ? recordsBody(boards.records, boards.personal, acesFreshRecords()) : leaderboardBody(acesView, boards, acesMoves(acesView));
   return `<div class="tab-body aces-body" data-aces="${acesView}">${acesTabsHtml()}${head}<div class="leader-body">${body}</div></div>`;
 }
 /** The Ranked split under way and how long it has left: "Split 2 · ends in 9 days" (on its last day, "ends tonight"). */
@@ -2047,6 +2165,8 @@ function setAcesView(view) {
   if (view === acesView) return;
   const direction = Math.sign(ACES_VIEWS.findIndex((item) => item.key === view) - ACES_VIEWS.findIndex((item) => item.key === acesView));
   markAcesView(view);
+  // (this view is the one in front now: seen, and marked against what it showed before)
+  acesCheck();
   history.replaceState({}, "", appPath(tabPath("aces")));
   resetPager();
   const body = root.querySelector(`[data-tab-stage] ${LIVE_PANE}[data-pane="aces"] .aces-body`);

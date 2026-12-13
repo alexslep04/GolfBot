@@ -402,7 +402,7 @@
   --p8t: #d2f3dc;
   --s2on: var(--p3b);
   --s6on: var(--p7b);
-  --flame: #ffa152; /* a touch brighter against the night */
+  --flame: #ff8a24; /* a full, bright orange against the night */
   --on-bg: #dcefd2;
   --on-bg2: #7fd18f;
   --sad: #8b80c4;
@@ -478,8 +478,9 @@
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) {
   --flame-edge: color-mix(in srgb, var(--flame) 55%, var(--paper));
 }
+/* (Night Golf: dimmer still, so the bright fill stands clear of its edge) */
 :root[data-theme="night"] {
-  --flame-edge: color-mix(in srgb, var(--flame) 68%, var(--paper));
+  --flame-edge: color-mix(in srgb, var(--flame) 38%, var(--paper));
 }
 /* Both dark themes: buttons keep their color in a quiet outline rather than
    a bold one, so the dark surfaces carry the look. */
@@ -6209,9 +6210,34 @@ button:disabled > .haptic-switch {
   margin: -0.45rem 0.1rem 0 0;
 }
 
-.board-row .rate.lead-rate > .ico {
+.board-row .rate.lead-rate .streak-best > .ico {
   align-self: center;
   margin-right: 0.3rem;
+}
+/* Solo: a record streak by its flame, and under it, small, in plain words, the run on now */
+.streak-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.25rem;
+}
+.streak-best {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+.board-row .rate .streak-current {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font: 700 1.2rem/1 var(--text);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+/* (its flame: the streak's orange while the run is alive, gray once it is out) */
+.board-row .rate .streak-current.out > .ico {
+  --fill: var(--gray);
+  --stroke: var(--paper);
 }
 /* (a streak is the flame's orange, number and all, on the leader's row as on the rest) */
 .board-row .rate.lead-rate.streak-rate {
@@ -6238,6 +6264,37 @@ button:disabled > .haptic-switch {
   --sw: 0.6rem;
 }
 
+/* How far a player has moved on a board since it was last looked at: a small pill on the top
+   right corner of their card, over its border (green up, red down, orange for one new to it). */
+.leader-list:not(.profile-rows) .board-row {
+  position: relative;
+}
+.rank-move {
+  position: absolute;
+  top: -1.1rem;
+  right: 0.9rem;
+  z-index: 1;
+  padding: 0.2rem 0.7rem 0.1rem;
+  border: 0.25rem solid var(--paper);
+  border-radius: 1.2rem;
+  background: var(--c);
+  color: #fff;
+  font: 700 1.3rem/1.2 var(--round);
+  letter-spacing: 0.02em;
+  box-shadow: 0.15rem 0.15rem 0 var(--shadow);
+  rotate: 4deg;
+  pointer-events: none;
+}
+.rank-move.new {
+  font-size: 1.1rem;
+  letter-spacing: 0.06em;
+}
+/* (a record with a new holder since then: the flags' NEW pill, on its card's corner) */
+.flag-new.record-new {
+  top: -1.2rem;
+  right: -0.8rem;
+  font-size: 1.3rem;
+}
 /* (the big number takes its room from the name's side: what is under the name stays on its
    own line there, cut short if it must be) */
 .board-row.leader-row .grow small {

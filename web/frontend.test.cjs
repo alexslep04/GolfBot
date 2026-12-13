@@ -747,23 +747,28 @@ test('match eye toggles remain open across live updates and are isolated by play
   assert.match(h.run('ruleHelpCard(catalog[1],{player:0,on:true})'),/aria-expanded="false"/);
 });
 
-test('Solo shows best streak with W-L-D (no win rate), and not the current streak',()=>{
+test('Solo shows best streak with W-L-D (no win rate), and the current streak under it',()=>{
   const h=harness();
   h.run(`homeData.boards=${JSON.stringify({patch:'1.2.0',solo:[{label:'Alice',best_streak:8,current_streak:3,draws_in_row:0,wins:6,draws:2,losses:2,win_rate:.6},{id:'account:2',label:'Bob',best_streak:5,current_streak:2,draws_in_row:0,wins:4,draws:0,losses:3,win_rate:.57},{id:'account:3',label:'Dee',best_streak:4,current_streak:4,draws_in_row:1,wins:5,draws:1,losses:1,win_rate:.71},{id:'account:4',label:'Cy',best_streak:2,current_streak:0,draws_in_row:0,wins:2,draws:0,losses:4,win_rate:.33}]})};acesView="solo"`);
   const html=h.run('acesPaneHtml()');
   assert.match(html,/Solo Streaks/);
-  assert.match(html,/aria-label="1\. Alice, best streak 8, 6–2–2"/);assert.match(html,/aria-label="2\. Bob, best streak 5, 4–3–0"/);
+  assert.match(html,/aria-label="1\. Alice, best streak 8, currently 3, 6–2–2"/);assert.match(html,/aria-label="2\. Bob, best streak 5, currently 2, 4–3–0"/);
   assert.doesNotMatch(html,/win rate|60%|57%/);
   assert.match(html,/<small>6W–2L–2D<\/small>/);
-  assert.doesNotMatch(html,/Current streak|Best reached|currently|best streak<\/p>/);
-  // each row's best streak, by its flame, and no more: the run on now is not on this board
-  // (nothing in parentheses after a best streak, in the rows or on the leader's); every one of
-  // them in sticker numerals (their rough edge and all), the flame's orange
-  assert.match(html,/<b class="rate lead-rate c-fw streak-rate"><svg[\s\S]*?<\/svg><span class="lead-num"><span class="stk[^"]*" data-t="5"[^>]*>5<\/span><\/span><\/b>/);
+  assert.doesNotMatch(html,/Current streak|Best reached|best streak<\/p>/);
+  // each row's record streak, by its flame, in sticker numerals (their rough edge and all), the
+  // flame's orange; and under it, small, the run they are on now by a flame of its own: "now: 🔥 2"
+  assert.match(html,/<b class="rate lead-rate c-fw streak-rate"><span class="streak-stack"><span class="streak-best"><svg[\s\S]*?<\/svg><span class="lead-num"><span class="stk[^"]*" data-t="5"[^>]*>5<\/span><\/span><\/span><small class="streak-current" aria-hidden="true">now: <svg[\s\S]*?<\/svg><span>2<\/span><\/small><\/span><\/b>/);
   assert.equal(html.match(/<b class="rate lead-rate c-(?:fw|p3) streak-rate">/g).length,4);assert.doesNotMatch(html,/streak-num/);
+  // (its flame lit while the run is alive: out at zero, and for Dee, on notice after a draw)
+  assert.deepEqual([...html.matchAll(/<small class="streak-current( out)?" aria-hidden="true">now: <svg[\s\S]*?<\/svg><span>(\d+)<\/span><\/small>/g)].map((m)=>[m[2],m[1]?'out':'lit']),[['3','lit'],['2','lit'],['4','out'],['0','out']]);
+  assert.match(html,/All time best win streaks against GolfBot/);
+  // (nothing in parentheses after a record, as there once was)
   assert.doesNotMatch(html,/streak-now|hero-now|\(<svg/);
-  // (the leader's is big, in sticker numerals, the flame's orange like the rest)
-  assert.match(html,/<b class="rate lead-rate c-p3 streak-rate"><svg[\s\S]*?<\/svg><span class="lead-num"><span class="stk[^"]*" data-t="8"[^>]*>8<\/span><\/span><\/b>/);
+  // (the leader's is big, the flame's orange like the rest)
+  assert.match(html,/<b class="rate lead-rate c-p3 streak-rate"><span class="streak-stack"><span class="streak-best"><svg[\s\S]*?<\/svg><span class="lead-num"><span class="stk[^"]*" data-t="8"[^>]*>8<\/span><\/span><\/span><small class="streak-current" aria-hidden="true">now: <svg[\s\S]*?<\/svg><span>3<\/span><\/small><\/span><\/b>/);
+  // (only Solo says it)
+  h.run('acesView="pvp";homeData.boards={pvp:[{id:"account:1",label:"Ann",mmr:1040,wins:1,draws:0,losses:0}]}');assert.doesNotMatch(h.run('acesPaneHtml()'),/currently|streak-current/);
 });
 
 test('Aces has a Puzzles tab: everyone by Rule Puzzle level, with how many puzzles they have played and their best move score',()=>{
@@ -772,7 +777,7 @@ test('Aces has a Puzzles tab: everyone by Rule Puzzle level, with how many puzzl
   assert.deepEqual([...h.run('ACES_VIEWS.map((view)=>view.key)')],['records','pvp','solo','puzzles']);
   h.run('acesView="puzzles"');
   assert.match(h.run('acesTabsHtml()'),/<nav class="aces-tabs top-tabs c-fw" aria-label="Aces" style="--at:3;--n:4">/);
-  assert.match(h.run('acesTabsHtml()'),/class="aces-tab on c-p2" data-aces-view="puzzles" aria-pressed="true">[\s\S]*?<span>Puzzles<\/span><\/button>/);
+  assert.match(h.run('acesTabsHtml()'),/class="aces-tab on c-p2" data-aces-view="puzzles" aria-pressed="true">[\s\S]*?<span>Puzzles<\/span><span class="badge c-p2" data-aces-new="puzzles"[^>]*hidden><\/span><\/button>/);
   assert.equal(h.run('tabPath("aces")'),'/aces/puzzles');
   assert.match(fs.readFileSync(path.join(__dirname,'app.js'),'utf8'),/\(records\|solo\|pvp\|puzzles\)/);
   assert.match(fs.readFileSync(path.join(__dirname,'style.css'),'utf8'),/\.aces-pointer \{[^}]*\/ var\(--n, 3\)\)/);
@@ -2304,4 +2309,59 @@ test('with auto-accept on, a match found is never put to a player in the menus: 
   h.run('prefs.autoAccept=false;toasts=[];presenceState.queue={status:"offer",id:"o4",mode:"ranked",opponent:"Cy",accepted:false}');
   next={...next,queue:{status:'waiting',mode:'ranked',notice:'Your opponent declined. Still looking for another player.'}};
   await h.run('pollPresence()');assert.deepEqual([...h.run('toasts')],['Your opponent declined. Still looking for another player.']);
+});
+
+test('Aces marks what has changed since it was last looked at: counts on its tab and its views, and how far each player has moved',()=>{
+  const h=harness();
+  const stored={};
+  h.context.localStorage.setItem=(key,value)=>{stored[key]=value;};
+  const badges={};
+  const badge=()=>({hidden:true,textContent:'',label:'',setAttribute(name,value){this.label=value;}});
+  h.context.document.querySelectorAll=(selector)=>{const view=selector.match(/^\[data-aces-new="(\w+)"\]$/)?.[1];return view?[badges[view]||=badge()]:[];};
+  const tab=badge();h.run('setCount=(id,count,label)=>{globalThis.tabCount=[id,count,label];}');
+  const row=(id,more={})=>({id,label:id,mmr:1000,wins:1,draws:0,losses:0,best_streak:1,current_streak:0,level:1,points:1,puzzles:1,best_score:50,...more});
+  const boards=(pvp,solo=['a'],puzzles=['a'],records={luck:{id:'a',label:'a'}})=>({pvp:pvp.map((id)=>row(id)),solo:solo.map((id)=>row(id)),puzzles:puzzles.map((id)=>row(id)),records});
+  const set=(value)=>h.run(`homeData.boards=${JSON.stringify(value)}`);
+  const counts=()=>Object.fromEntries(['records','pvp','solo','puzzles'].map((view)=>[view,h.run(`acesNewCount("${view}")`)]));
+  h.run('acesSeen=null;page="home";deck="home";homeTab="play";acesView="records";refreshParked=()=>{globalThis.refreshed=(globalThis.refreshed||0)+1;}');
+  // a device that has kept nothing starts from the boards as they are: nothing is marked
+  set(boards(['a','b','c','d']));h.run('acesCheck()');
+  assert.deepEqual(counts(),{records:0,pvp:0,solo:0,puzzles:0});assert.deepEqual(JSON.parse(stored['golf-aces-seen']).pvp,['a','b','c','d']);
+  assert.deepEqual([...h.run('tabCount')].slice(0,2),['aces-new',0]);
+  // then the boards change: d climbs two places (past b and c), e joins at the foot; a record changes hands
+  set(boards(['a','d','b','c','e'],['a'],['a'],{luck:{id:'b',label:'b'}}));h.run('acesCheck()');
+  // (counted: those who climbed or joined, not those they passed; and the record)
+  assert.deepEqual(counts(),{records:1,pvp:2,solo:0,puzzles:0});
+  assert.deepEqual([...h.run('tabCount')],['aces-new',3,'3 changes since you last looked']);
+  assert.equal(badges.pvp.hidden,false);assert.equal(badges.pvp.textContent,2);assert.equal(badges.records.textContent,1);assert.equal(badges.solo.hidden,true);
+  // each view's button on the strip has its count (as the Aces tab has them all, on the bar)
+  assert.match(h.run('acesTabsHtml()'),/data-aces-view="pvp"[^>]*>[\s\S]*?<span>PvP<\/span><span class="badge c-p2" data-aces-new="pvp" aria-label="2 changes since you last looked">2<\/span><\/button>/);
+  assert.match(h.run('tabBarHtml("play")'),/data-home-tab="aces"[^>]*><span class="tab-ico">[\s\S]*?<span id="aces-new" class="badge" hidden><\/span><\/span>/);
+  // a board says how far each player has moved, on the corner of their card: up, down, or new to it
+  h.run('acesView="pvp"');
+  const pills=(html)=>[...html.matchAll(/aria-label="(\d+)\. (\w+),[^"]*?(?:, (up \d+ places?|down \d+ places?|new on the board))?">\s*(?:<span class="rank-move ([\w -]+)">([^<]*)<\/span>)?/g)].map((m)=>[m[2],m[4]||'',m[5]||'',m[3]||'']);
+  assert.deepEqual(pills(h.run('acesPaneHtml()')),[['a','','',''],['d','up c-fw','+2','up 2 places'],['b','down c-p2','−1','down 1 place'],['c','down c-p2','−1','down 1 place'],['e','new c-s4','NEW','new on the board']]);
+  // (a board with nothing to compare with marks nothing)
+  assert.doesNotMatch(h.run('leaderboardBody("pvp",homeData.boards)'),/rank-move/);
+  // looking at PvP marks it seen (its counts go, here and on the tab), but its cards keep their marks while it is in front
+  h.run('homeTab="aces";acesCheck()');
+  assert.deepEqual(counts(),{records:1,pvp:0,solo:0,puzzles:0});assert.equal(h.run('tabCount')[1],1);assert.equal(badges.pvp.hidden,true);
+  assert.deepEqual(JSON.parse(stored['golf-aces-seen']).pvp,['a','d','b','c','e']);
+  assert.equal(pills(h.run('acesPaneHtml()')).filter((row)=>row[1]).length,4);
+  // (and a change while it is in front is marked from where the look began: d is now up three)
+  set(boards(['d','a','b','c','e'],['a'],['a'],{luck:{id:'b',label:'b'}}));h.run('acesCheck()');
+  assert.deepEqual(pills(h.run('acesPaneHtml()')).slice(0,2),[['d','up c-fw','+3','up 3 places'],['a','down c-p2','−1','down 1 place']]);assert.equal(h.run('acesNewCount("pvp")'),0);
+  // Records: the record with a new holder has a NEW pill, the others none
+  h.run('acesView="records";acesCheck()');
+  assert.equal(h.run('refreshed'),1); // (PvP has left the front: a page of it kept in waiting is drawn again, unmarked)
+  assert.deepEqual([...h.run('acesFreshRecords()')],['luck']);assert.equal(h.run('acesPaneHtml()').match(/<span class="flag-new record-new c-s4">NEW<\/span>/g).length,1);
+  assert.deepEqual(counts(),{records:0,pvp:0,solo:0,puzzles:0});assert.equal(h.run('tabCount')[1],0);
+  // back on PvP: it was seen, so nothing is marked on it now
+  h.run('acesView="pvp";acesCheck()');
+  assert.doesNotMatch(h.run('acesPaneHtml()'),/rank-move/);
+  // leaving Aces, then a change: counted on the tab again, and marked when it is next opened
+  h.run('homeTab="play";acesCheck()');
+  set(boards(['d','a','b','c','e'],['a'],['z','a'],{luck:{id:'b',label:'b'}}));h.run('acesCheck()');
+  assert.deepEqual(counts(),{records:0,pvp:0,solo:0,puzzles:1});assert.equal(h.run('tabCount')[1],1);
+  h.run('acesView="puzzles"');assert.deepEqual(pills(h.run('acesPaneHtml()')),[['z','new c-s4','NEW','new on the board'],['a','down c-p2','−1','down 1 place']]);
 });

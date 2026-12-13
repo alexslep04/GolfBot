@@ -865,6 +865,8 @@ function renderHomeLive() {
   // the same count on Spectate: games in play you could watch
   const watchable = presenceState.spectatable_games || 0;
   setCount("spectate-count", watchable, `${watchable} ${watchable === 1 ? "game" : "games"} to watch`);
+  // (and what is new on Aces since it was last looked at, on its tab)
+  if (typeof renderAcesNew === "function") renderAcesNew();
   renderStartLabel();
 }
 function renderQueueBanner() {
@@ -4012,7 +4014,7 @@ onPrefsSaved = pushPrefs;
  * Solo (Practice streaks) and PVP (MMR): the leader's card up top, then every
  * player in a green row, styled like the Advanced stats ranking.
  */
-function leaderboardBody(tab, result) {
+function leaderboardBody(tab, result, moves = {}) {
   const solo = tab === "solo",
     puzzles = tab === "puzzles",
     rows = result[tab] || [];
@@ -4050,7 +4052,7 @@ function leaderboardBody(tab, result) {
   const says = (row, rank) =>
     puzzles
       ? `${rank}. ${e(row.label)}, puzzle level ${value(row)}, ${played(row)}, best move ${share(row.best_score)}`
-      : `${rank}. ${e(row.label)}, ${solo ? `best streak ${value(row)}` : `${value(row)} MMR`}, ${solo ? "" : "series "}${record(row)}${solo ? "" : `, games ${gameRecord(row)}`}`;
+      : `${rank}. ${e(row.label)}, ${solo ? `best streak ${value(row)}, currently ${row.current_streak ?? 0}` : `${value(row)} MMR`}, ${solo ? "" : "series "}${record(row)}${solo ? "" : `, games ${gameRecord(row)}`}`;
   // what a player's row says under their name
   const under = (row) =>
     puzzles
@@ -4065,20 +4067,34 @@ function leaderboardBody(tab, result) {
   // color (the leader's yellow, the others' green). A rating has its unit, "MMR", stacked under
   // it, small (side by side they took room from the names); a level is written as it is on a
   // puzzle's result ("level" over it: see puzzleLevelBadgeHtml); a best streak stands by its
-  // flame, in the flame's orange whoever's it is.
+  // flame, in the flame's orange whoever's it is, over the run they are on now.
   // (a rating still settling is not marked here, as it is on a profile: its "?" crowded the numbers)
   const bigNumber = (row, key) => `<span class="lead-num">${stickerText(String(value(row)), { split: true, key })}</span>`;
   const rateHtml = (row, rank, color) => {
     const key = rank === 1 ? "leader-value" : `lb-value:${rank}`;
     if (puzzles) return `<b class="rate lead-rate ${color}">${puzzleLevelBadgeHtml(value(row), { color })}</b>`;
     if (!solo) return `<b class="rate lead-rate ${color}"><span class="lead-stack under">${bigNumber(row, key)}${stickerText("MMR", { cls: "pts", key: `${key}:unit` })}</span></b>`;
-    return `<b class="rate lead-rate ${color} streak-rate">${rank === 1 ? icon("flame.fill", 30, { key: "leader-flame" }) : icon("flame.fill", 26, { idle: false })}${bigNumber(row, key)}</b>`;
+    // (and under their record, small, the run they are on now, by a small flame of its own: "now: 🔥 3".
+    // The flame is lit as it is at the table: out at zero, and after a draw, since a second in a row ends it)
+    const lit = (row.current_streak ?? 0) > 0 && row.draws_in_row !== 1;
+    return `<b class="rate lead-rate ${color} streak-rate"><span class="streak-stack"><span class="streak-best">${rank === 1 ? icon("flame.fill", 30, { key: "leader-flame" }) : icon("flame.fill", 26, { idle: false })}${bigNumber(row, key)}</span><small class="streak-current${lit ? "" : " out"}" aria-hidden="true">now: ${icon("flame.fill", 13, { idle: false })}<span>${statNumber(row.current_streak ?? 0)}</span></small></span></b>`;
+  };
+  // How a player has moved on the board since it was last looked at (`moves`: see acesMoves in
+  // tabs.js): a small pill on the card's top right corner, over its border. "+1" up a place,
+  // "−2" down two, "NEW" for one who was not on it.
+  const moved = (row) => {
+    const move = moves[row.id];
+    if (move === "new") return [`<span class="rank-move new c-s4">NEW</span>`, ", new on the board"];
+    if (!move) return ["", ""];
+    const far = Math.abs(move);
+    return [`<span class="rank-move ${move > 0 ? "up c-fw" : "down c-p2"}">${move > 0 ? "+" : "−"}${far}</span>`, `, ${move > 0 ? "up" : "down"} ${far} ${far === 1 ? "place" : "places"}`];
   };
   const line = (row, rank, i, rate, look = "c-fw", place = stickerText(String(rank), { key: `lb-rank:${rank}` })) => {
     const tag = opens(row) ? "button" : "div";
     const attrs = opens(row) ? ` type="button" data-stats-player="${e(row.id)}"` : "";
-    return `<${tag}${attrs} class="list-item board-row ${look}${row.id === mine ? " mine" : ""}" style="--i:${i}" aria-label="${says(row, rank)}">
-        <span class="rank">${place}</span>
+    const [pill, told] = moved(row);
+    return `<${tag}${attrs} class="list-item board-row ${look}${row.id === mine ? " mine" : ""}" style="--i:${i}" aria-label="${says(row, rank)}${told}">
+        ${pill}<span class="rank">${place}</span>
         <div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(row.avatar ? avatarIcon(row.avatar) : "person.fill", 16, { idle: false })}</span><span class="lb-who">${who(row)}</span></strong>${under(row)}</div>
         ${rate}${opens(row) ? glyph("chevron.right", 16) : ""}
       </${tag}>`;
@@ -4102,15 +4118,17 @@ function timeParts(seconds) {
 }
 const timeLabel = (seconds) => timeParts(seconds).join(" ");
 /** Records: the all-time bests, one card each. */
-function recordsBody(records = {}, personal = {}) {
+function recordsBody(records = {}, personal = {}, fresh = []) {
   // (two columns of cards that each keep to their own height, as the Flags tab's do)
-  return hugColumns(recordCards(records, personal).map(({ html }) => html));
+  return hugColumns(recordCards(records, personal, { fresh }).map(({ html }) => html));
 }
 /**
  * Every record's card, with the record it shows (null while nobody holds it). Under
  * each record that a player can hold, the viewer's own best (their PR), when they have one.
  */
-function recordCards(records = {}, personal = {}, { link = true } = {}) {
+function recordCards(records = {}, personal = {}, { link = true, fresh = [] } = {}) {
+  // (`fresh`: the records with a new holder since Aces was last looked at; each has a NEW pill on its corner)
+  const changed = new Set(fresh.map((key) => records[key]).filter(Boolean));
   const mine = myPlayerId();
   const who = (record) => `${nameMark(record.id, !!record.id && record.id === mine)}${e(record.label)}`;
   const when = (at) => (at ? dateLabel(at, { month: "short", day: "numeric", year: "numeric" }) : "");
@@ -4131,7 +4149,7 @@ function recordCards(records = {}, personal = {}, { link = true } = {}) {
     const holder = link && record?.id && record.label ? record.id : null;
     const line = record?.id && record.label ? `<p class="record-holder">${icon(avatarIcon(record.avatar || (record.id === "bot:golfbot" ? "golfbot" : null)), 22, { idle: false })}<strong>${who(record)}</strong></p>` : "";
     const tag = holder ? "button" : "section";
-    return `<div class="record-slot ${color}" style="--i:${key}"><${tag}${holder ? ` type="button" data-stats-player="${e(holder)}" aria-label="${e(title)}: ${e(record.label)}'s profile"` : ""} class="panel ${color} record-card"><span class="record-ico">${tilted(symbol, 40, { key: `record:${key}` })}</span><h3>${title}</h3>${
+    return `<div class="record-slot ${color}" style="--i:${key}"><${tag}${holder ? ` type="button" data-stats-player="${e(holder)}" aria-label="${e(title)}: ${e(record.label)}'s profile"` : ""} class="panel ${color} record-card">${changed.has(record) ? `<span class="flag-new record-new c-s4">NEW</span>` : ""}<span class="record-ico">${tilted(symbol, 40, { key: `record:${key}` })}</span><h3>${title}</h3>${
       record
         ? `<div class="record-value"><span class="rv-num">${stickerText(String(value), { split: true, key: `record-v:${key}` })}</span>${unit ? stickerText(unit, { cls: "pts", key: `record-u:${key}` }) : ""}</div>${line}<p>${line ? detail.replace(/^<strong>[\s\S]*?<\/strong>\s*/, "") : detail}</p>`
         : `<p class="hint dark">${empty}</p>`
