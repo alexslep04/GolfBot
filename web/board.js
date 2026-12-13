@@ -2126,8 +2126,7 @@ function moveWords(parts) {
  * A rule puzzle's result: whether your move was the best there was (correct), one of the
  * best three (almost) or neither (incorrect),
  * the best three moves there were with yours marked, and your two scores: how often you
- * have made the best move, and how often a move among the best three (each over all
- * time, with the last 7 days under it).
+ * have made the best move, and how often a move among the best three (each over all time).
  * A move is judged on the margin against PuzzleBot it gives on average (your points minus
  * its: lower is better), so the luck of a draw is no part of it.
  */
@@ -2147,21 +2146,20 @@ function renderRulePuzzle(holder, info, last) {
   patch("summary", holder, signature, () => {
     if (board.summaryHidden)
       return `<div class="summary mini"><button type="button" class="btn small c-p4" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
-    const tile = (color, value, label, note) =>
-      `<div class="ready-tile ${color}"><span class="tile-points">${stickerText(value == null ? "–" : String(value), { split: true, idle: false })}${value == null ? "" : stickerText("%", { cls: "pts", idle: false })}</span><span class="who"><span class="name">${label}</span></span>${note ? `<small class="tile-tally">${note}</small>` : ""}</div>`;
-    // (under a score: the same score over the last 7 days)
-    const week = (value) => `7 days: ${value == null ? "–" : `${percent(value)}%`}`;
+    // (the stickers on this panel drift as stickers do everywhere, each from a seed of its own)
+    const tile = (color, value, label) =>
+      `<div class="ready-tile ${color}"><span class="tile-points">${stickerText(value == null ? "–" : String(value), { split: true, key: `pz-tile:${label}` })}${value == null ? "" : stickerText("%", { cls: "pts", key: `pz-tile:${label}:unit` })}</span><span class="who"><span class="name">${label}</span></span></div>`;
     // this puzzle is right, almost right (a gray dash) or wrong; then the two scores, the share of your puzzles
     // where you made the best move and the share where your move was among the best three
-    const verdict = `<div class="ready-tile ${last.best ? "c-p4" : "c-p2"} pz-verdict${near ? " near" : ""}"><span class="tile-points">${tilted(last.best ? "checkmark.circle.fill" : near ? "minus.circle.fill" : "xmark.circle.fill", 34, { key: "pz-verdict", idle: false })}</span><span class="who"><span class="name">${last.best ? "Correct" : near ? "Almost" : "Incorrect"}</span></span><small class="tile-tally">This puzzle</small></div>`;
+    const verdict = `<div class="ready-tile ${last.best ? "c-p4" : "c-p2"} pz-verdict${near ? " near" : ""}"><span class="tile-points">${tilted(last.best ? "checkmark.circle.fill" : near ? "minus.circle.fill" : "xmark.circle.fill", 34, { key: "pz-verdict" })}</span><span class="who"><span class="name">${last.best ? "Correct" : near ? "Almost" : "Incorrect"}</span></span></div>`;
     // (with points kept for the player: what this puzzle earned takes the verdict's place, in its
     // color: these are the points that fly into the level's bar below)
     const got = last.progress?.earned;
-    const earnedTile = got == null ? "" : `<div class="ready-tile ${got ? "c-p4" : "c-p2"} pz-earned" data-pz-earned><span class="tile-points">${stickerText(`${got ? "+" : ""}${got}`, { split: true, idle: false })}${stickerText("pts", { cls: "pts", idle: false })}</span><span class="who"><span class="name">Earned</span></span><small class="tile-tally">This puzzle</small></div>`;
+    const earnedTile = got == null ? "" : `<div class="ready-tile ${got ? "c-p4" : "c-p2"} pz-earned" data-pz-earned><span class="tile-points">${stickerText(`${got ? "+" : ""}${got}`, { split: true, key: "pz-tile:earned" })}${stickerText("pts", { cls: "pts", key: "pz-tile:earned:unit" })}</span><span class="who"><span class="name">Earned</span></span></div>`;
     const tiles =
       (earnedTile || verdict) +
-      tile("c-p1", percent(stats.all?.best_score), "Best move", week(stats.week?.best_score)) +
-      tile("c-p3", percent(stats.all?.top3_score), "Top 3 move", week(stats.week?.top3_score));
+      tile("c-p1", percent(stats.all?.best_score), "Best move") +
+      tile("c-p3", percent(stats.all?.top3_score), "Top 3 move");
     const sticker = (attrs, color, symbol, label, size = 30) =>
       `<button type="button" class="close-btn ${color}" ${attrs}>${icon(symbol, size)}<span>${label}</span></button>`;
     const action = `<div class="summary-actions">${sticker("data-leave", "c-fw", "rectangle.portrait.and.arrow.right", "Quit")}<button type="button" class="btn c-p4 summary-main" data-rule-puzzle-next>${tilted("arrowshape.backward.fill", 28, { mirror: true })}<span>${padTag("y")}Next puzzle</span></button>${sticker('data-summary-toggle aria-label="View the board"', "c-fw", "binoculars.fill", "View")}</div>`;
@@ -2177,7 +2175,7 @@ function renderRulePuzzle(holder, info, last) {
     const mark = (kind, place) =>
       kind === "other"
         ? `<span class="pz-move-mark" role="img" aria-label="${placed(place)}"><span class="pz-move-place">${place}</span></span>`
-        : `<span class="pz-move-mark">${icon(SIGN[kind], 26, { idle: false })}</span>`;
+        : `<span class="pz-move-mark">${icon(SIGN[kind], 26, { key: `pz-move:${kind}` })}</span>`;
     const line = (kind, label, text, value, place, parts) =>
       `<div class="pz-move ${kind}">${mark(kind, place)}<div class="grow">${label ? `<small>${label}</small>` : ""}<b${parts ? ` aria-label="${e(text || "")}"` : ""}>${parts ? moveWords(parts) : e(text || "")}</b></div><span class="pz-move-pts">${points(value)}<small>on average</small></span></div>`;
     const top = last.top || [];
@@ -2212,7 +2210,7 @@ function renderRulePuzzle(holder, info, last) {
  *  of the level's bar, and on the Puzzles board in Aces (`color`: yellow, but for the rows under
  *  the leader's there, which are green). */
 function puzzleLevelBadgeHtml(level, { color = "c-p3", live = false } = {}) {
-  return `<span class="pz-level-badge ${color}" role="img" aria-label="Level ${level}"><span class="pz-level-word">${stickerText("level", { idle: false })}</span><span class="pz-level-num"${live ? " data-pz-num" : ""}>${stickerText(String(level), { idle: false })}</span></span>`;
+  return `<span class="pz-level-badge ${color}" role="img" aria-label="Level ${level}"><span class="pz-level-word">${stickerText("level", { key: "pz-level-word" })}</span><span class="pz-level-num"${live ? " data-pz-num" : ""}>${stickerText(String(level), { key: "pz-level-num" })}</span></span>`;
 }
 /** "5 more points to level up!": how far the next level is. */
 const puzzleLevelLeft = (left) => `${left} more ${left === 1 ? "point" : "points"} to level up!`;
@@ -2274,7 +2272,7 @@ function playPuzzleLevel(meter, progress) {
   if (climbing) {
     old = document.createElement("span");
     old.className = "pz-level-num old";
-    old.innerHTML = stickerText(String(levelOf(before)), { idle: false });
+    old.innerHTML = stickerText(String(levelOf(before)), { key: "pz-level-num" });
     badge.append(old);
     num.style.opacity = "0";
   }

@@ -787,13 +787,15 @@ test('Aces has a Puzzles tab: everyone by Rule Puzzle level, with how many puzzl
   h.run(`homeData.boards=${JSON.stringify({puzzles:[{id:'account:1',label:'Ann <b>',level:24,points:235,puzzles:120,best_score:59.4,top3_score:90,avatar:'fork'},{id:'guests',label:'Guest',guests:3,level:3,points:21,puzzles:9,best_score:66.7,top3_score:100},{id:'account:2',label:'Bo',level:1,points:1,puzzles:1,best_score:0,top3_score:100}]})}`);
   const html=h.run('acesPaneHtml()');
   assert.match(html,/<button type="button" data-stats-player="account:1" class="list-item board-row c-p3 leader-row" style="--i:0" aria-label="1\. Ann &lt;b&gt;, puzzle level 24, 120 puzzles, best move 59%">/);
-  assert.match(html,/<small>120 puzzles<\/small><small>Best move 59%<\/small><\/div>\s*<b class="rate lead-rate c-p3"><span class="pz-level-badge c-p3" role="img" aria-label="Level 24"><span class="pz-level-word"><span class="stk" data-t="level"[^>]*>level<\/span><\/span><span class="pz-level-num"><span class="stk" data-t="24"[^>]*>24<\/span><\/span><\/span><\/b>/);
+  assert.match(html,/<small>120 puzzles<\/small><small>Best move 59%<\/small><\/div>\s*<b class="rate lead-rate c-p3"><span class="pz-level-badge c-p3" role="img" aria-label="Level 24"><span class="pz-level-word"><span class="stk[^"]*" data-t="level"[^>]*>level<\/span><\/span><span class="pz-level-num"><span class="stk[^"]*" data-t="24"[^>]*>24<\/span><\/span><\/span><\/b>/);
   // (no puzzle piece by it; the rows under the leader's have the same, in their own green)
   assert.doesNotMatch(html.slice(html.indexOf('leader-list')),/puzzlepiece|leader-puzzle|level-rate/);assert.equal(html.match(/pz-level-badge c-fw/g).length,2);
   // (written exactly as on a puzzle's result: the same badge, from the same place)
-  assert.ok(html.includes(h.run('puzzleLevelBadgeHtml(24)')));assert.ok(h.run('puzzleLevelHtml({total:235,earned:0,per_level:10},false)').includes(h.run('puzzleLevelBadgeHtml(24,{live:true})')));
+  // (each sticker's drift is its own, so they are compared without it)
+  const still=(text)=>text.replace(/ style="[^"]*"/g,'');
+  assert.ok(still(html).includes(still(h.run('puzzleLevelBadgeHtml(24)'))));assert.ok(still(h.run('puzzleLevelHtml({total:235,earned:0,per_level:10},false)')).includes(still(h.run('puzzleLevelBadgeHtml(24,{live:true})'))));
   // (the guests' row opens nothing; a signed-in player's opens their profile)
-  assert.match(html,/<div class="list-item board-row c-fw" style="--i:1" aria-label="2\. Guest, puzzle level 3, 9 puzzles, best move 67%">[\s\S]*?<small>9 puzzles<\/small><small>Best move 67%<\/small><\/div>\s*<b class="rate lead-rate c-fw"><span class="pz-level-badge c-fw" role="img" aria-label="Level 3"><span class="pz-level-word"><span class="stk" data-t="level"[^>]*>level<\/span><\/span><span class="pz-level-num"><span class="stk" data-t="3"[^>]*>3<\/span><\/span><\/span><\/b>/);
+  assert.match(html,/<div class="list-item board-row c-fw" style="--i:1" aria-label="2\. Guest, puzzle level 3, 9 puzzles, best move 67%">[\s\S]*?<small>9 puzzles<\/small><small>Best move 67%<\/small><\/div>\s*<b class="rate lead-rate c-fw"><span class="pz-level-badge c-fw" role="img" aria-label="Level 3"><span class="pz-level-word"><span class="stk[^"]*" data-t="level"[^>]*>level<\/span><\/span><span class="pz-level-num"><span class="stk[^"]*" data-t="3"[^>]*>3<\/span><\/span><\/span><\/b>/);
   assert.match(html,/<button type="button" data-stats-player="account:2" class="list-item board-row c-fw" style="--i:2" aria-label="3\. Bo, puzzle level 1, 1 puzzle, best move 0%">[\s\S]*?<small>1 puzzle<\/small><small>Best move 0%<\/small>/);
   assert.doesNotMatch(html,/MMR|streak|W–L–D/);
   // a profile says the level too, under the PvP streak and over the time played
@@ -1688,7 +1690,10 @@ test('Rule Puzzle progress: the points earned take the verdict\'s place, the lev
   const text=(html)=>html.replace(/<[^>]+>/g,'');
   const gain=draw(1,9,1);
   // what this puzzle earned, where "Incorrect" was; then the level, above the note on how a move is judged
-  assert.match(gain,/<div class="ready-tiles"><div class="ready-tile c-p4 pz-earned" data-pz-earned><span class="tile-points">[^]*?data-t="\+"[^]*?data-t="1"[^]*?class="stk pts" data-t="pts"[^]*?<span class="name">Earned<\/span><\/span><small class="tile-tally">This puzzle<\/small><\/div>/);
+  assert.match(gain,/<div class="ready-tiles"><div class="ready-tile c-p4 pz-earned" data-pz-earned><span class="tile-points">[^]*?data-t="\+"[^]*?data-t="1"[^]*?class="stk idle pts" data-t="pts"[^]*?<span class="name">Earned<\/span><\/span><\/div>/);
+  // (nothing small under a tile; and the panel's stickers drift as stickers do: the numbers, the level)
+  assert.doesNotMatch(gain,/tile-tally|This puzzle|7 days/);
+  assert.match(gain,/<span class="pz-level-word"><span class="stk idle" data-t="level" style="--ix:/);assert.doesNotMatch(gain.slice(gain.indexOf('summary-panel')),/class="stk(?: pts)?" data-t/);
   assert.doesNotMatch(gain,/pz-verdict/);
   assert.ok(gain.indexOf('data-pz-level')<gain.indexOf('pz-note'));assert.ok(gain.indexOf('class="ready-tiles"')<gain.indexOf('data-pz-level'));
   // the bar as it stands, with how far the next level is over it and the level at its end
@@ -1726,7 +1731,7 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   // what stands by a row that is not yours: its place among the moves (no trophy for the best)
   const marks=(html)=>[...html.matchAll(/<span class="pz-move-mark" role="img" aria-label="([^"]*)"><span class="pz-move-place">(\d)</g)].map((m)=>[m[1],m[2]]);
   // what stands by your own: a tick, a dash or a cross
-  const sign=(html)=>{const at=html.match(/<span class="pz-move-mark">(<svg[^]*?<\/svg>)/)[1];return ['checkmark.circle.fill','minus.circle.fill','xmark.circle.fill'].find((name)=>at===h.run(`icon('${name}',26,{idle:false})`));};
+  const sign=(html)=>{const at=html.match(/<span class="pz-move-mark">(<svg[^]*?<\/svg>)/)[1];const still=(text)=>text.replace(/ style="[^"]*"/g,'');return ['checkmark.circle.fill','minus.circle.fill','xmark.circle.fill'].find((name)=>still(at)===still(h.run(`icon('${name}',26)`)));};
   // the best move made: a tick on the first of the three
   const best=draw({...base,best:true,top3:true,loss:0,expected:-12.5,top:mine(0),place:1,moves:9,value:-12.5,played:top[0].text,better:null});
   assert.deepEqual(labels(best),[['good','Best move · Your move',top[0].text,'-12.5 pts'],['other','','Go fish','-4 pts'],['other','',top[2].text,'+3.2 pts']]);
@@ -1742,7 +1747,7 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   assert.deepEqual(marks(second),[['Best move','1'],['3rd best','3']]);assert.equal(sign(second),'minus.circle.fill');
   assert.doesNotMatch(second,/trophy|pz-move-place first/);
   assert.deepEqual(called(second),['Almost: your move was one of the best three','near','Almost']);
-  assert.equal(second.match(/pz-verdict near"><span class="tile-points">[^]*?(<svg[^]*?<\/svg>)/)[1].replace(/ style="[^"]*"/,''),h.run(`icon('minus.circle.fill',34,{idle:false})`).replace(/ style="[^"]*"/,''));
+  assert.equal(second.match(/pz-verdict near"><span class="tile-points">[^]*?(<svg[^]*?<\/svg>)/)[1].replace(/ style="[^"]*"/,''),h.run(`icon('minus.circle.fill',34)`).replace(/ style="[^"]*"/,'')); // (it drifts, as the panel's stickers do)
   const third=draw({...base,top3:true,top:mine(2),place:3,moves:9,value:3.2,played:top[2].text,better:top[0].text});
   assert.deepEqual(labels(third).map((row)=>row.slice(0,2)),[['other',''],['other',''],['near','3rd best · Your move']]);assert.equal(sign(third),'minus.circle.fill');
   // a move outside the three: its own line under them, with its place among all the moves
@@ -1786,12 +1791,12 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   assert.match(drawn,/<div class="ready-tiles">[^]*<\/div><p class="hint pz-note">Judged on the average margin vs PuzzleBot \(your points minus its\)[^<]*<\/p><div class="stack">/);
   assert.doesNotMatch(drawn,/<figure[^]*pz-note[^]*<\/figure>/);
   // your two scores, where there was an accuracy: how often the best move, how often one of the
-  // best three, each over all time with the last 7 days under it (a dash with nothing to go on)
-  const tiles=(html)=>[...html.matchAll(/<div class="ready-tile (c-p[13])"><span class="tile-points">([^]*?)<\/span><span class="who"><span class="name">([^<]*)<\/span><\/span><small class="tile-tally">([^<]*)<\/small>/g)]
-    .map((m)=>[m[1],m[2].replace(/<[^>]*>/g,''),m[3],m[4]]);
-  assert.deepEqual(tiles(best),[['c-p1','–','Best move','7 days: –'],['c-p3','–','Top 3 move','7 days: –']]);
+  // best three, each over all time (a dash with nothing to go on), and nothing small under them
+  const tiles=(html)=>[...html.matchAll(/<div class="ready-tile (c-p[13])"><span class="tile-points">([^]*?)<\/span><span class="who"><span class="name">([^<]*)<\/span><\/span><\/div>/g)]
+    .map((m)=>[m[1],m[2].replace(/<[^>]*>/g,''),m[3]]);
+  assert.deepEqual(tiles(best),[['c-p1','–','Best move'],['c-p3','–','Top 3 move']]);assert.doesNotMatch(best,/tile-tally|7 days|This puzzle/);
   const scored=draw({...base,top,place:7,moves:9,value:10,played:'Go fish',stats:{all:{puzzles:8,best:3,best_score:37.5,top3:6,top3_of:8,top3_score:75},week:{puzzles:2,best:1,best_score:50,top3:2,top3_of:2,top3_score:100}}});
-  assert.deepEqual(tiles(scored),[['c-p1','38%','Best move','7 days: 50%'],['c-p3','75%','Top 3 move','7 days: 100%']]);
+  assert.deepEqual(tiles(scored),[['c-p1','38%','Best move'],['c-p3','75%','Top 3 move']]);assert.doesNotMatch(scored,/7 days/);
   assert.match(scored,/Puzzle 3 · Your scores/);assert.doesNotMatch(scored,/accuracy/i);
   // (and How puzzles work tells of the two scores)
   h.run('rulePuzzleHelpSheet()');
