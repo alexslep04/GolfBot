@@ -10046,9 +10046,10 @@ button.deck-card:not(.selected):active {
 .rule-puzzle-result .tile-points {
   font-size: 3rem;
 }
-.rule-puzzle-result .ready-tile .tile-tally {
-  font: 600 1.2rem/1.2 var(--text);
-  opacity: 0.7;
+/* (what a tile's number is: in the panel's secondary text color, the fairway's own green, as
+   the note under the tiles is; not the tile's own color, which is its number's) */
+.rule-puzzle-result .ready-tile .who .name {
+  color: var(--fw);
 }
 .rule-puzzle-result .summary-main {
   gap: 0.6rem;
