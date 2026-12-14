@@ -720,6 +720,9 @@ function closeSheet() {
     document.querySelector(".patch-chip")?.remove();
   }
   rememberRulesScroll();
+  // (a finished split's recap, put away however it was: seen, on every device)
+  if (openSplitRecap) markSplitRecapSeen(openSplitRecap);
+  openSplitRecap = null;
   sheetRoot.hidden = true;
   sheetRoot.innerHTML = "";
   sheetRoot.dataset.player = "";
@@ -1476,6 +1479,107 @@ async function patchPopup() {
 function closePatchPopup() {
   if (sheetRoot.querySelector(".patch-sheet")) closeSheet();
 }
+/*
+ * The end of a Ranked split: the first time Golf is opened after one has ended, a sheet
+ * looks back on it (how the board finished, and your own place, MMR and records), then on
+ * to the next. Seen once per player, kept on the server: not again on another device. It
+ * waits its turn behind a patch's notes or a flag's popup, and is asked for once a page.
+ */
+let splitRecapChecked = false;
+let openSplitRecap = null; // the finished split whose recap is on screen (null for a debug preview)
+async function offerSplitRecap() {
+  if (splitRecapChecked || page !== "home") return;
+  if (!sheetRoot.hidden || document.querySelector("dialog[open]")) {
+    setTimeout(offerSplitRecap, 1500); // (another sheet first: this waits for it to be put away)
+    return;
+  }
+  splitRecapChecked = true;
+  let recap = null;
+  try {
+    recap = (await api("/api/split/recap")).recap;
+  } catch {}
+  if (!recap || recap.seen) return;
+  // someone new here who sat the split out has nothing to look back on
+  let newHere = !session.account && !recap.me;
+  try {
+    newHere &&= !["golf-name", "golf-avatar", "golf-prefs"].some((key) => localStorage.getItem(key));
+  } catch {}
+  if (newHere) return markSplitRecapSeen(recap.number);
+  if (page !== "home" || !sheetRoot.hidden) {
+    splitRecapChecked = false; // (something came up meanwhile: the next time the home screen is up)
+    return;
+  }
+  splitRecapSheet(recap);
+}
+function markSplitRecapSeen(split) {
+  api("/api/split/recap/seen", "POST", { split, csrf_token: session.csrf_token }).catch(() => {});
+}
+/** 1st, 2nd, 3rd, 4th… and 11th, 12th, 13th, then 21st. */
+function ordinal(n) {
+  const rest = n % 100;
+  return `${statNumber(n)}${rest >= 11 && rest <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
+}
+/**
+ * A finished split, looked back on: the trophy over the headline (yours if you made the
+ * podium), the top three as rows of the board (the winner's in yellow), your own split in
+ * a card (your place, final MMR, and series and games W–L–D), and On to the next split.
+ * `recap`: see /api/split/recap. A debug server's `preview` is not marked seen.
+ */
+function splitRecapSheet(recap, preview = false) {
+  const me = recap.me,
+    next = recap.next,
+    n = recap.number;
+  const mine = myPlayerId();
+  const tally = (of) => `${statNumber(of.wins)}W–${statNumber(of.losses)}L–${statNumber(of.draws)}D`;
+  const podium = recap.top
+    .map((row, i) => {
+      const rank = i + 1,
+        self = row.id === mine,
+        look = rank === 1 ? "c-p3" : "c-fw";
+      const place = rank === 1 ? tilted("trophy.fill", 30, { key: "split-row-trophy" }) : stickerText(String(rank), { key: `split-rank:${rank}` });
+      return `<div class="list-item board-row ${look}${rank === 1 ? " leader-row" : ""}${self ? " mine" : ""}" style="--i:${i}" aria-label="${rank}. ${e(row.label)}, ${row.mmr} MMR, series ${tally(row)}, games ${tally(row.games)}">
+        <span class="rank">${place}</span>
+        <div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(row.avatar ? avatarIcon(row.avatar) : "person.fill", 16, { idle: false })}</span><span class="lb-who">${nameMark(row.id, self)}${e(row.label)}</span></strong><small>Series ${tally(row)}</small><small>Games ${tally(row.games)}</small></div>
+        <b class="rate lead-rate ${look}"><span class="lead-stack under"><span class="lead-num">${stickerText(String(row.mmr), { split: true, key: `split-mmr:${rank}` })}</span>${stickerText("MMR", { cls: "pts", key: `split-mmr:${rank}:unit` })}</span></b>
+      </div>`;
+    })
+    .join("");
+  const [headline, sub] = !me
+    ? [`Split ${n} is over!`, "Here's how the board finished."]
+    : me.rank === 1
+      ? [`You won Split ${n}!`, `Top of the board, out of ${statNumber(recap.players)}. Congratulations!`]
+      : me.rank <= 3
+        ? ["You made the podium!", `${ordinal(me.rank)} of ${statNumber(recap.players)} in Split ${n}. Congratulations!`]
+        : [`Split ${n} is over!`, `You finished ${ordinal(me.rank)} of ${statNumber(recap.players)}.`];
+  const yours = me
+    ? `<section class="panel c-p1 split-you"><p class="split-you-title">${youStar()}Your split</p>
+        <div class="stat-rate">${stickerText(String(me.mmr), { split: true, key: "split-my-mmr" })}${stickerText("MMR", { cls: "pts", key: "split-my-mmr-unit" })}</div>
+        <p class="split-place"><b>${ordinal(me.rank)}</b> of ${statNumber(recap.players)} ${recap.players === 1 ? "player" : "players"}</p>
+        <div class="stat-tiles split-tiles"><div><b>${tally(me)}</b><span>series</span></div><div><b>${tally(me.games)}</b><span>games</span></div></div></section>`
+    : `<section class="panel c-fw split-you split-sat-out"><p>You didn't play Ranked in Split ${n}. Split ${next.number} is on now: finish a Ranked series and you're on the board.</p></section>`;
+  const days = Math.ceil((next.ends_at - Date.now() / 1000) / 86400);
+  openSplitRecap = preview ? null : n;
+  openSheet(`<section class="sheet c-fw split-sheet" role="dialog" aria-modal="true" aria-labelledby="split-sheet-title">
+    <div class="sheet-head claim-head"><span class="claim-ico">${tilted("trophy.fill", 44, { key: "split-trophy" })}</span><h2 id="split-sheet-title">${headline}</h2></div>
+    <p class="claim-sub">${sub}</p>
+    <h3 class="split-h3">Top of Split ${n}</h3>
+    <div class="list leader-list split-top">${podium}</div>
+    ${yours}
+    <p class="hint dark split-next">Split ${next.number} has begun: everyone starts level again. It ends ${days <= 1 ? "tonight" : `in ${days} days`}.</p>
+    <button type="button" class="btn c-p3 claim-btn" data-sheet-close>${tilted("figure.golf", 28)}<span>${padTag("y")}On to Split ${next.number}!</span></button>
+  </section>`);
+  if (me && me.rank <= 3) haptic("win");
+}
+/** Debug servers: the recap as it would look if the split under way ended this moment. */
+async function previewSplitRecap() {
+  try {
+    const { recap } = await api("/api/split/recap?preview=1");
+    if (!recap) return toast("Nobody has finished a Ranked series this split.");
+    splitRecapSheet(recap, true);
+  } catch (error) {
+    toast(error.message);
+  }
+}
 function patchChip() {
   const seen = seenPatch();
   // a first visit has nothing to compare with: it starts from this patch
@@ -1738,6 +1842,7 @@ function settingsSheet() {
     <div class="sheet-head"><h2>Settings</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
     ${offer ? `<div class="menu-list">${offer}</div>` : ""}
     ${settingsBodyHtml()}
+    ${DEBUG ? `<p class="hint dark debug-label">Debug</p><div class="menu-list"><button type="button" class="btn c-p3" data-split-recap-demo>${tilted("trophy.fill", 26)} Preview the split recap</button></div>` : ""}
   </section>`);
 }
 /* ---------- Settings > Theme: every theme, drawn in its own colors ----------
@@ -4357,6 +4462,7 @@ document.addEventListener("click", async (event) => {
     if (data.pref) return togglePref(data.pref);
     if ("settings" in data) return settingsSheet();
     if ("signin" in data) return signIn();
+    if ("splitRecapDemo" in data) return previewSplitRecap();
     if ("inviteShare" in data) return shareInvite();
     if ("accountSheet" in data) return accountSheet();
     if ("uniqueName" in data) return uniqueNameSheet();

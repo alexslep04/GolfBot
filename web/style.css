@@ -7916,21 +7916,26 @@ button:disabled > .haptic-switch {
 }
 /* Flag Complete!: the sheet a newly earned flag is claimed from (see claimSheet): purple,
    its title beside a pair of flags, each flag's card in one column, and Claim below */
-.claim-sheet .claim-head {
+/* (the split recap's head is the same: its trophy, then the headline, centered) */
+.claim-sheet .claim-head,
+.split-sheet .claim-head {
   align-items: center;
   justify-content: center;
   gap: 1.2rem;
   margin-bottom: 0.6rem;
 }
-.claim-sheet .claim-head h2 {
+.claim-sheet .claim-head h2,
+.split-sheet .claim-head h2 {
   flex: none;
   font-size: 2.8rem;
 }
-.claim-sheet .claim-ico {
+.claim-sheet .claim-ico,
+.split-sheet .claim-ico {
   display: grid;
   place-items: center;
 }
-.claim-sheet .claim-sub {
+.claim-sheet .claim-sub,
+.split-sheet .claim-sub {
   margin: 0 0 0.4rem;
   text-align: center;
   font-size: 1.5rem;
@@ -7946,6 +7951,58 @@ button:disabled > .haptic-switch {
 .claim-sheet .claim-btn {
   width: 100%;
   margin-top: 2.6rem;
+}
+/* the end of a Ranked split (splitRecapSheet): the trophy over the headline, the top three
+   as rows of the board (the winner's in yellow), your own split in a blue card with its
+   three tiles, and On to the next split at the foot */
+.split-sheet .claim-head {
+  flex-direction: column;
+  gap: 0.2rem;
+  text-align: center;
+}
+.split-sheet .split-h3 {
+  margin: 1.8rem 0 0.8rem;
+  text-align: center;
+  font-size: 1.7rem;
+}
+.split-sheet .split-place {
+  margin: 0;
+  font-size: 1.6rem;
+}
+.split-sheet .split-place b {
+  font-size: 2rem;
+}
+.split-sheet .split-tiles b {
+  font-size: 1.8rem;
+  white-space: nowrap;
+}
+.split-sheet .split-top .board-row {
+  cursor: default;
+}
+.split-sheet .split-you {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8rem;
+  margin-top: 1.6rem;
+  padding: 1.4rem 1.2rem 1.2rem;
+  text-align: center;
+}
+.split-sheet .split-you-title {
+  margin: 0;
+  font-size: 1.5rem;
+  opacity: 0.8;
+}
+.split-sheet .split-sat-out p {
+  margin: 0;
+}
+.split-sheet .split-next {
+  margin: 1.6rem 0 0;
+  text-align: center;
+}
+.split-sheet .claim-btn {
+  width: 100%;
+  margin-top: 1.6rem;
 }
 /* how far along a flag not yet earned is: a sticker percent to the right of the hourglass,
    in its colors */

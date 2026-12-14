@@ -178,7 +178,7 @@ class ProgressionTests(unittest.TestCase):
 
     def test_merge_stay_backs_up_original_and_changes_only_unambiguous_guest(self):
         accounts = Accounts(self.history)
-        account, _, _ = accounts.login('private-google-sub')
+        account, _ = accounts.login('private-google-sub')
         accounts.choose_name(account['id'], 'slep')
         legacy = {'id': 'player:STAY', 'display_name': 'STAY', 'kind': 'guest'}
         records = [
@@ -213,7 +213,7 @@ class ProgressionTests(unittest.TestCase):
             self.history.connection.execute('INSERT INTO matches VALUES (?,?,?,?,?)',
                                             ('late-account', 'hash', None, 1, original))
         self.assertEqual(self.service.merge_stay(), 0)
-        account, _, _ = accounts.login('late-account-sub')
+        account, _ = accounts.login('late-account-sub')
         self.assertEqual(self.service.merge_stay(), 0)
         accounts.choose_name(account['id'], 'slep')
         self.assertEqual(self.service.merge_stay(), 1)
@@ -271,7 +271,7 @@ class ProgressionAtomicityTests(unittest.TestCase):
     def test_migration_failure_rolls_back_backup_and_payload(self):
         import sqlite3
         accounts = Accounts(self.history)
-        account, _, _ = accounts.login('migration-sub')
+        account, _ = accounts.login('migration-sub')
         accounts.choose_name(account['id'], 'slep')
         original = json.dumps({'participants': [
             {'id': 'player:STAY', 'display_name': 'STAY', 'kind': 'guest'}, B],
@@ -327,7 +327,7 @@ class ProgressionPatchAndLegacyTests(unittest.TestCase):
 
     def test_inferred_legacy_seats_preserve_other_metadata_and_registered_players(self):
         accounts = Accounts(self.history)
-        account, _, _ = accounts.login('legacy-sub')
+        account, _ = accounts.login('legacy-sub')
         accounts.choose_name(account['id'], 'slep')
         other = {'id': 'account:other', 'kind': 'account', 'unique_name': 'other', 'display_name': 'STAY', 'extra': 7}
         records = [
@@ -444,6 +444,41 @@ class SplitTests(unittest.TestCase):
             kept = self.history.connection.execute('SELECT id, kind, split FROM ratings_history ORDER BY split, id, kind').fetchall()
             self.assertEqual(kept, [(A['id'], 'game', 1), (A['id'], 'series', 1), (B['id'], 'game', 1), (B['id'], 'series', 1),
                                     (A['id'], 'series', 2), (B['id'], 'series', 2)])
+
+    def test_the_recap_of_a_finished_split(self):
+        with patch('progression.time.time', return_value=self.turn - 3600):
+            self.service.rate_series('s1', [A, B], 0)
+            self.service.rate_game('g1', [A, B], 0)
+            self.service.rate_game('g2', [A, B], 1)
+            self.assertIsNone(self.service.split_recap(A['id']))  # (no split has finished yet)
+            # (a debug server previews the split under way as if it ended this moment)
+            preview = self.service.split_recap(A['id'], preview=True)
+            self.assertEqual((preview['number'], preview['preview'], preview['me']['mmr'], preview['me']['rank'], preview['next']['number']), (1, True, 1162, 1, 2))
+        with patch('progression.time.time', return_value=self.turn + 60):
+            recap = self.service.split_recap(A['id'])
+            self.assertEqual({key: recap[key] for key in ('number', 'ended_at', 'players', 'seen', 'preview')},
+                             {'number': 1, 'ended_at': self.turn, 'players': 2, 'seen': False, 'preview': False})
+            self.assertEqual(recap['next'], splits.current(self.turn + 60))
+            # the top three as the board showed them (the guests as one row), each with both records
+            # (an account's label is its unique name here, as on the board; the page puts the display name over it)
+            self.assertEqual([(row['id'], row['label'], row['mmr'], row['wins'], row['losses'], row['games']) for row in recap['top']],
+                             [(A['id'], 'one', 1162, 1, 0, {'wins': 1, 'draws': 0, 'losses': 1}),
+                              ('guests', 'Guest', 838, 0, 1, {'wins': 1, 'draws': 0, 'losses': 1})])
+            # your own: your place among everyone rated, final MMR and records
+            self.assertEqual((recap['me']['rank'], recap['me']['mmr'], recap['me']['provisional'], recap['me']['wins'], recap['me']['losses'], recap['me']['games']),
+                             (1, 1162, True, 1, 0, {'wins': 1, 'draws': 0, 'losses': 1}))
+            theirs = self.service.split_recap(B['id'])
+            self.assertEqual((theirs['me']['rank'], theirs['me']['mmr'], theirs['players']), (2, 838, 2))
+            # someone who sat the split out still sees how it finished
+            nobody = self.service.split_recap('account:nobody')
+            self.assertEqual((nobody['me'], nobody['players'], len(nobody['top'])), (None, 2, 2))
+            # seen once, by that player, for that split
+            self.service.mark_split_recap_seen(A['id'], 1)
+            self.assertTrue(self.service.split_recap(A['id'])['seen'])
+            self.assertFalse(self.service.split_recap(B['id'])['seen'])
+        # a split nobody played in has no recap
+        with patch('progression.time.time', return_value=self.turn + 14 * 86400 + 60):
+            self.assertIsNone(self.service.split_recap(A['id']))
 
     def test_ratings_from_before_splits_belong_to_the_first(self):
         # a live database from before: a ratings table with no split column, with ratings in it

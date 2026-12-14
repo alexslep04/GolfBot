@@ -304,6 +304,12 @@ class Logout(BaseModel):
     csrf_token: str = Field(min_length=1, max_length=128)
 
 
+class SplitRecapSeen(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    split: int = Field(ge=1)  # the finished split whose recap has been looked at
+    csrf_token: str = Field(min_length=1, max_length=128)
+
+
 @dataclass
 class Session:
     token: str
@@ -3697,6 +3703,31 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     def puzzle_player(session):
         return 'account:' + session.account['id'] if session.account else 'browser:' + browser_id(session)
+
+    @app.get('/api/split/recap')
+    async def split_recap(request: Request, preview: bool = False):
+        """How the last finished Ranked split went, for the recap the first look at Golf after
+        it gets (see Progression.split_recap). On a debug server, `preview` recaps the split
+        under way as if it had just ended."""
+        session = session_for(request)
+        recap = await asyncio.to_thread(store.progression.split_recap, puzzle_player(session), None, preview and debug_mode())
+        if recap:
+            # (the top three, and the player, as they are now: display name and avatar)
+            rows = recap['top'] + ([recap['me']] if recap['me'] else [])
+            looks = current_looks([row['id'] for row in rows])
+            for row in rows:
+                name, avatar = looks.get(row['id'], (None, None))
+                row['label'] = name or row['label']
+                row['avatar'] = avatar
+        return {'recap': recap}
+
+    @app.post('/api/split/recap/seen')
+    async def split_recap_seen(body: SplitRecapSeen, request: Request):
+        """The recap of a finished split has been looked at: not shown to this player again."""
+        session = session_for(request)
+        csrf(session, body.csrf_token)
+        await asyncio.to_thread(store.progression.mark_split_recap_seen, puzzle_player(session), body.split)
+        return {'seen': True}
 
     @app.get("/api/puzzle")
     async def puzzle_today(request: Request, limit: int = Query(default=5, ge=1, le=daily_puzzle.BOARD_SIZE)):

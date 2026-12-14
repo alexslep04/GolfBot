@@ -64,7 +64,7 @@ class PracticeSigninTests(unittest.TestCase):
         self.assertEqual(self.store.progression.profile(room.progression_players[0])['current_streak'], 0)
 
     def test_existing_account_keeps_stronger_current_best_and_ranked_data(self):
-        account, _, _ = self.store.accounts.login('subject')
+        account, _ = self.store.accounts.login('subject')
         self.store.accounts.choose_name(account['id'], 'existing')
         target = {'id': 'account:' + account['id'], 'unique_name': 'existing'}
         for index in range(4):
@@ -142,7 +142,7 @@ class PracticeSigninTests(unittest.TestCase):
     def test_equal_best_retains_first_achievement_for_leaderboard_order(self):
         room = self.practice()
         guest = room.progression_players[0].copy()
-        account, _, _ = self.store.accounts.login('subject')
+        account, _ = self.store.accounts.login('subject')
         self.store.accounts.choose_name(account['id'], 'existing')
         target = {'id': 'account:' + account['id'], 'unique_name': 'existing'}
         rival = {'id': 'account:rival', 'unique_name': 'rival'}

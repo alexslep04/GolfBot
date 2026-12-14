@@ -1863,6 +1863,54 @@ test('an invite link welcomes the player with Google\'s button laid over Sign in
   h.run('navigator.userAgent="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"');assert.equal(h.run('inAppBrowser()'),null);
 });
 
+// The end of a Ranked split: the first home screen after it looks back on it, once.
+test('a finished split\'s recap: the podium, your place, MMR and records, then on to the next; seen once it is put away',async()=>{
+  const h=harness();h.run('session.player_id="account:42";session.csrf_token="tok";page="home"');
+  const row=(id,label,avatar,mmr,wins,losses,draws,games)=>({id,label,avatar,mmr,provisional:false,wins,draws,losses,games});
+  const me={...row('account:42','Alice','a',1119,16,19,0,{wins:77,draws:2,losses:93}),rank:3};
+  const recap={number:1,ended_at:1,players:9,seen:false,preview:false,next:{number:2,starts_at:1,ends_at:Date.now()/1000+13.2*86400},
+    top:[row('account:1','Hope','frog',1229,14,4,0,{wins:50,draws:1,losses:30}),row('account:2','Nathan',null,1135,36,29,1,{wins:170,draws:8,losses:148}),row('account:42','Alice','a',1119,16,19,0,{wins:77,draws:2,losses:93})],me};
+  h.context.fetch=async(url,options)=>{h.requests.push({url,options});return {ok:true,json:async()=>({recap})};};
+  await h.run('offerSplitRecap()');
+  assert.equal(h.requests.at(-1).url,'/golf/api/split/recap');
+  const sheet=h.nodes.get('sheet').innerHTML;
+  assert.match(sheet,/<section class="sheet c-fw split-sheet"/);assert.match(sheet,/<h2 id="split-sheet-title">You made the podium!<\/h2>/);assert.match(sheet,/3rd of 9 in Split 1\. Congratulations!/);
+  // the top three as rows of the board: the winner's in yellow with the trophy, numbers for 2 and 3, you starred
+  assert.match(sheet,/Top of Split 1/);
+  assert.match(sheet,/board-row c-p3 leader-row" style="--i:0"[\s\S]*?Hope<\/span><\/strong><small>Series 14W–4L–0D<\/small><small>Games 50W–30L–1D<\/small>/);
+  assert.match(sheet,/board-row c-fw" style="--i:1"[\s\S]*?Nathan/);assert.match(sheet,/board-row c-fw mine" style="--i:2"[\s\S]*?you-star[\s\S]*?Alice/);
+  assert.equal((sheet.match(/lead-rate/g)||[]).length,3);
+  // your own split: final MMR big, then your place, series and games records
+  assert.match(sheet,/<section class="panel c-p1 split-you"><p class="split-you-title">[\s\S]*?Your split<\/p>/);
+  assert.match(sheet,/<p class="split-place"><b>3rd<\/b> of 9 players<\/p>/);
+  assert.match(sheet,/<div class="stat-tiles split-tiles"><div><b>16W–19L–0D<\/b><span>series<\/span><\/div><div><b>77W–93L–2D<\/b><span>games<\/span><\/div><\/div>/);
+  assert.match(sheet,/Split 2 has begun: everyone starts level again\. It ends in 14 days\./);assert.match(sheet,/data-sheet-close>[\s\S]*?On to Split 2!/);
+  // put away (however): seen, for this player, on the server; and not asked for again this page
+  h.run('closeSheet()');
+  const seen=h.requests.at(-1);assert.equal(seen.url,'/golf/api/split/recap/seen');assert.deepEqual(JSON.parse(seen.options.body),{split:1,csrf_token:'tok'});
+  const asked=h.requests.length;await h.run('offerSplitRecap()');assert.equal(h.requests.length,asked);
+  // the winner, and someone further down; one who sat it out sees how the board finished
+  h.run('splitRecapSheet('+JSON.stringify({...recap,me:{...me,rank:1}})+')');assert.match(h.nodes.get('sheet').innerHTML,/You won Split 1!<\/h2>[\s\S]*?Top of the board, out of 9\. Congratulations!/);
+  h.run('splitRecapSheet('+JSON.stringify({...recap,me:{...me,rank:12}})+')');assert.match(h.nodes.get('sheet').innerHTML,/Split 1 is over!<\/h2>[\s\S]*?You finished 12th of 9\./);
+  h.run('splitRecapSheet('+JSON.stringify({...recap,me:null})+')');
+  assert.match(h.nodes.get('sheet').innerHTML,/Here's how the board finished\./);assert.match(h.nodes.get('sheet').innerHTML,/You didn't play Ranked in Split 1\. Split 2 is on now/);assert.doesNotMatch(h.nodes.get('sheet').innerHTML,/stat-tiles/);
+  // a debug preview is never marked seen
+  h.run('splitRecapSheet('+JSON.stringify(recap)+',true)');const before=h.requests.length;h.run('closeSheet()');assert.equal(h.requests.length,before);
+  assert.equal(h.run('[1,2,3,4,11,12,13,21,22,23,101,111].map(ordinal).join()'),'1st,2nd,3rd,4th,11th,12th,13th,21st,22nd,23rd,101st,111th');
+});
+
+test('a split recap already seen, or none, opens nothing; someone new who sat it out is spared it',async()=>{
+  const h=harness();h.run('page="home"');
+  h.context.fetch=async(url,options)=>{h.requests.push({url,options});return {ok:true,json:async()=>({recap:{number:1,seen:true,me:null,top:[],players:0,next:{number:2,ends_at:0}}})};};
+  await h.run('offerSplitRecap()');assert.equal(h.nodes.get('sheet').innerHTML,'');assert.equal(h.requests.length,1);
+  const g=harness();g.run('page="home";session.account=null;session.csrf_token="t"');
+  g.context.fetch=async(url,options)=>{g.requests.push({url,options});return {ok:true,json:async()=>({recap:{number:1,seen:false,me:null,top:[],players:3,next:{number:2,ends_at:0}}})};};
+  await g.run('offerSplitRecap()');assert.equal(g.nodes.get('sheet').innerHTML,'');
+  assert.deepEqual(g.requests.map(r=>r.url),['/golf/api/split/recap','/golf/api/split/recap/seen']);
+  const n=harness();n.run('page="home"');n.context.fetch=async()=>({ok:true,json:async()=>({recap:null})});
+  await n.run('offerSplitRecap()');assert.equal(n.nodes.get('sheet').innerHTML,'');
+});
+
 // The server keeps sessions in memory: a page open across a restart has to get one again.
 test('a page whose session the server has lost (it was restarted) opens one again and asks once more, with Google\'s button laid out for the new nonce',async()=>{
   const h=harness();h.run('session.csrf_token="old";session.google_nonce="n1";remounted=0;mountGoogleSignIn=()=>{remounted++;return Promise.resolve(true)}');

@@ -122,7 +122,7 @@ class LifecycleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory)/'game.sqlite3'
             store = Store(db)
-            account, token, _ = store.accounts.login('test-subject')
+            account, token = store.accounts.login('test-subject')
             store.accounts.choose_name(account['id'],'tester')
             with TestClient(create_app(store)) as client:
                 client.cookies.set(ACCOUNT_COOKIE, token)
@@ -142,7 +142,7 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(cards,[[slot.card for slot in hand] for hand in restored.rooms[state['id']].game.players])
 
     def test_future_incompatible_save_preserves_streak(self):
-        account, token, _ = self.store.accounts.login('other-sub')
+        account, token = self.store.accounts.login('other-sub')
         self.store.accounts.choose_name(account['id'],'tester')
         self.client.cookies.set(ACCOUNT_COOKIE,token)
         state = self.practice()

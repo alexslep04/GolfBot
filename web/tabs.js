@@ -95,7 +95,8 @@ function homePage(tab = homeTab) {
     placeTabArrows();
     renderQueueBanner();
     pollPresence();
-    patchPopup();
+    // (a new patch's notes first; then, the first time after a Ranked split has ended, its recap)
+    patchPopup().then(() => setTimeout(offerSplitRecap, 400));
     prefetchTabs();
     loadTab(tab);
     warmPanes();

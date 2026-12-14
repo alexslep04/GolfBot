@@ -36,12 +36,17 @@ def number(now):
     return 2 + (local - FIRST_RESET).days // LENGTH
 
 
+def ends_at(split):
+    """When split `split` ends (the next begins), as a timestamp."""
+    return _midnight(_reset_day(split + 1))
+
+
 def current(now):
     """The split a moment falls in: its number, when it began (None for the first) and when
     it ends (the next begins), as timestamps."""
     split = number(now)
     return {"number": split, "starts_at": _midnight(_reset_day(split)) if split > 1 else None,
-            "ends_at": _midnight(_reset_day(split + 1))}
+            "ends_at": ends_at(split)}
 
 
 def label(split):
