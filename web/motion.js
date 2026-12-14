@@ -258,7 +258,9 @@ function flyCard({ html, from, to, faceFrom, faceTo, delay = 0, onLand }) {
   flyer.className = "flyer";
   flyer.style.cssText = `left:${target.x - width / 2}px;top:${target.y - height / 2}px;width:${width}px;height:${height}px`;
   flyer.innerHTML = `<span class="shadow"></span><div class="card"><div class="card-flip">${html}</div></div>`;
-  document.body.appendChild(flyer);
+  // (over everything, as a rule; but at a table the Tutorial's coach has shaded, it flies inside
+  // the table, under the shade like the rest of it: see .board.tutoring .flyer in style.css)
+  (to.closest?.(".board.tutoring") || document.body).appendChild(flyer);
   const dx = from.x - target.x,
     dy = from.y - target.y;
   const distance = Math.hypot(dx, dy);

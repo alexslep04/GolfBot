@@ -2060,7 +2060,7 @@ function settingsSheet() {
     <div class="sheet-head"><h2>Settings</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
     ${offer ? `<div class="menu-list">${offer}</div>` : ""}
     ${settingsBodyHtml()}
-    ${DEBUG ? `<p class="hint dark debug-label">Debug</p><div class="menu-list"><button type="button" class="btn c-p3" data-split-recap-demo>${tilted("trophy.fill", 26)} Preview the split recap</button></div>` : ""}
+    ${DEBUG ? `<p class="hint dark debug-label">Debug</p><div class="menu-list"><button type="button" class="btn c-p3" data-split-recap-demo>${tilted("trophy.fill", 26)} Preview the split recap</button><button type="button" class="btn c-p1" data-welcome-demo>${tilted("figure.golf", 26)} Show the welcome screen</button></div>` : ""}
   </section>`);
 }
 /* ---------- Settings > Theme: every theme, drawn in its own colors ----------
@@ -2200,7 +2200,7 @@ function dropEmote(kind, id) {
    wherever it is over (the others slide out of its way), and the bar is saved
    as it stands when the emote is let go. */
 let emoteDrag = null;
-let emoteDragEnded = 0; // when a carried emote was last let go: the click that follows is no tap
+let emoteDragEnded = -Infinity; // when a carried emote was last let go: the click that follows is no tap
 const emoteBoxes = (kind) => {
   const edit = emoteScope().querySelector?.("[data-emote-edit]");
   return [edit?.querySelector(`.emote-choices.bar[data-kind="${kind}"]`), edit?.querySelector(`.emote-choices:not(.bar)[data-kind="${kind}"]`)];
@@ -3527,6 +3527,8 @@ async function loadPlayerCard(id) {
  */
 async function move(action, extra = {}, opts = {}) {
   if (busy || !state || state.void_offer) return false;
+  // (the Tutorial's lesson may be one move alone: any other is turned away, and the coach says so)
+  if (typeof tutorRefuses === "function" && tutorRefuses(action, extra)) return false;
   const roomId = state.id;
   let ok = false;
   busy = true;
@@ -4480,6 +4482,8 @@ function recordsBody(records = {}, personal = {}, fresh = []) {
 function recordCards(records = {}, personal = {}, { link = true, fresh = [] } = {}) {
   // (`fresh`: the records with a new holder since Aces was last looked at; each has a NEW pill on its corner)
   const changed = new Set(fresh.map((key) => records[key]).filter(Boolean));
+  // (which record each is, for the pill: it goes a few seconds after it has been seen, see tendRecordPills)
+  const keyOf = new Map(Object.entries(records).map(([key, record]) => [record, key]));
   const mine = myPlayerId();
   const who = (record) => `${nameMark(record.id, !!record.id && record.id === mine)}${e(record.label)}`;
   const when = (at) => (at ? dateLabel(at, { month: "short", day: "numeric", year: "numeric" }) : "");
@@ -4500,7 +4504,7 @@ function recordCards(records = {}, personal = {}, { link = true, fresh = [] } = 
     const holder = link && record?.id && record.label ? record.id : null;
     const line = record?.id && record.label ? `<p class="record-holder">${icon(avatarIcon(record.avatar || (record.id === "bot:golfbot" ? "golfbot" : null)), 22, { idle: false })}<strong>${who(record)}</strong></p>` : "";
     const tag = holder ? "button" : "section";
-    return `<div class="record-slot ${color}" style="--i:${key}"><${tag}${holder ? ` type="button" data-stats-player="${e(holder)}" aria-label="${e(title)}: ${e(record.label)}'s profile"` : ""} class="panel ${color} record-card">${changed.has(record) ? `<span class="flag-new record-new c-s4">NEW</span>` : ""}<span class="record-ico">${tilted(symbol, 40, { key: `record:${key}` })}</span><h3>${title}</h3>${
+    return `<div class="record-slot ${color}" style="--i:${key}"><${tag}${holder ? ` type="button" data-stats-player="${e(holder)}" aria-label="${e(title)}: ${e(record.label)}'s profile"` : ""} class="panel ${color} record-card">${changed.has(record) ? `<span class="flag-new record-new c-s4" data-record-new="${e(keyOf.get(record) || "")}">NEW</span>` : ""}<span class="record-ico">${tilted(symbol, 40, { key: `record:${key}` })}</span><h3>${title}</h3>${
       record
         ? `<div class="record-value"><span class="rv-num">${stickerText(String(value), { split: true, key: `record-v:${key}` })}</span>${unit ? stickerText(unit, { cls: "pts", key: `record-u:${key}` }) : ""}</div>${line}<p>${line ? detail.replace(/^<strong>[\s\S]*?<\/strong>\s*/, "") : detail}</p>`
         : `<p class="hint dark">${empty}</p>`
@@ -4697,6 +4701,7 @@ document.addEventListener("click", async (event) => {
     if ("settings" in data) return settingsSheet();
     if ("signin" in data) return signIn();
     if ("splitRecapDemo" in data) return previewSplitRecap();
+    if ("welcomeDemo" in data) return welcomeAgain();
     if ("inviteShare" in data) return shareInvite();
     if ("accountSheet" in data) return accountSheet();
     if ("uniqueName" in data) return uniqueNameSheet();
@@ -4735,6 +4740,7 @@ document.addEventListener("click", async (event) => {
     if ("chartCycle" in data) {
       const views = chartViews();
       board.chartView = views[(views.indexOf(chartView()) + 1) % views.length];
+      board.chartFor = chartKey(); // (the next game's results open on what suits them)
       return renderSummary();
     }
     if ("summaryToggle" in data) {
@@ -5248,6 +5254,8 @@ async function shareInvite() {
 let linkedLobby = null;
 function route() {
   const path = currentPath();
+  // (someone new to Golf, arriving at its front door, is welcomed first: see welcomePage)
+  if (path === "/" && typeof welcomeDue === "function" && welcomeDue()) return welcomePage();
   if (path.startsWith("/player/")) return profilePage(decodeURIComponent(path.slice("/player/".length)));
   if (path === "/patch-notes") return patchesPage();
   if (path === "/notifications") return notificationsPage();

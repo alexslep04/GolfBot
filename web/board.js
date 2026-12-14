@@ -637,7 +637,7 @@ function mountBoard() {
     <div class="layer" data-emote-layer></div>
     <div class="layer" data-summary></div>
     <div class="layer" data-modal></div>
-    <div class="tutor" data-tutor hidden><svg class="tutor-dim" aria-hidden="true"><defs><mask id="tutor-mask" maskUnits="userSpaceOnUse"><rect data-mask-all fill="#fff"/><g data-holes fill="#000"></g></mask></defs><rect data-shade class="tutor-shade" mask="url(#tutor-mask)"/><path data-line class="tutor-line" d=""/></svg><div class="tutor-bubble c-p1" role="status" aria-live="polite"></div></div>
+    <div class="tutor" data-tutor hidden><svg class="tutor-dim" aria-hidden="true"><defs><mask id="tutor-mask" maskUnits="userSpaceOnUse"><rect data-mask-all fill="#fff"/><g data-holes fill="#000"></g></mask></defs><rect data-shade class="tutor-shade" mask="url(#tutor-mask)"/><path data-line class="tutor-line" d=""/></svg><div class="tutor-bubble panel c-fw" role="status" aria-live="polite"></div></div>
   </div>`;
   if (board.slide) cancelAnimationFrame(board.slide.frame);
   board.slide = null;
@@ -1910,25 +1910,42 @@ function playerEmote(player, onTile = false) {
  */
 const CHART = { w: 300, h: 160, left: 24, right: 84, top: 12, bottom: 22 };
 /**
- * What the graph can show. Once a series has two or more games, a cycle button
- * steps through: this game turn by turn, each game's points (not in solo play),
- * and the running total through the series.
+ * What the graph can show: this game turn by turn; each game's points (not in solo play),
+ * once two have been played; and the running total through the series, once two have been
+ * played or, in a series of a set number of games, from its first. A cycle button steps
+ * through whichever of them there are.
+ *
+ * Which it opens on is what matters where the table is: the game just played, turn by turn;
+ * but in a series of a set number of games, once half of them (rounded down) are done, the
+ * total through the series, which is what the series is being won on from there.
  */
 const CHART_VIEWS = {
   game: "Points through the game",
   games: "Points per game",
   series: "Points through the series",
 };
+/** How many games the series at this table is played over: null for a single game, or one played until someone leaves. */
+const seriesLength = () => (state.best_of >= 2 ? state.best_of : null);
 function chartViews() {
   // a game ended before anyone moved has no turns to plot
   const views = (state.timeline || []).length >= 2 ? ["game"] : [];
+  const played = (state.history || []).length;
   // (against Golfbot there is no game-by-game view: the run through the series says it)
-  if ((state.history || []).length >= 2) views.push(...(state.solo ? ["series"] : ["games", "series"]));
+  if (played >= 2) views.push(...(state.solo ? ["series"] : ["games", "series"]));
+  else if (played === 1 && seriesLength()) views.push("series");
   return views;
+}
+/** The results the graph is being drawn for: a view picked by hand holds for these alone. */
+const chartKey = () => `${state.id}|${(state.history || []).length}`;
+/** The view the graph opens on (see CHART_VIEWS). */
+function chartDefault(views = chartViews()) {
+  const games = seriesLength();
+  const series = games && views.includes("series") && (state.history || []).length >= Math.floor(games / 2);
+  return series ? "series" : views[0] || "game";
 }
 function chartView() {
   const views = chartViews();
-  return views.includes(board.chartView) ? board.chartView : views[0] || "game";
+  return board.chartFor === chartKey() && views.includes(board.chartView) ? board.chartView : chartDefault(views);
 }
 /** The chosen view's points: {scores, label} in order, and the labels under the axis. */
 function chartPoints() {
@@ -3152,6 +3169,8 @@ function canFlip(ref) {
  * another move is still on its way is kept, and sent as soon as that one lands.
  */
 function flipMove(ref) {
+  // (not the move the Tutorial's lesson is about: nothing starts to turn)
+  if (tutorRefuses(ref[0] === "draw" ? "draw" : "flip", { index: ref[1] })) return Promise.resolve(false);
   haptic("flip");
   primeFlip(ref);
   if (busy) {
@@ -3341,6 +3360,11 @@ async function previewScore(item) {
   } catch {} // (a server from before previews: the bar keeps what it showed)
 }
 function stageMove(staged) {
+  if (tutorRefuses(staged.action, staged.extra)) {
+    board.selected = [];
+    paintSelection();
+    return;
+  }
   const shown = board.staged?.preview;
   if (board.staged) cancelStaged(false);
   if (shown) renderTags();
@@ -3618,7 +3642,8 @@ function beginDrag(drag) {
   paintSelection();
   drag.slot.classList.remove("returning");
   drag.slot.classList.add("dragging");
-  drag.moves = movesFrom(drag.ref);
+  // (in the Tutorial's lesson of one move, the only place a card can be put down is that move's)
+  drag.moves = movesFrom(drag.ref).filter((item) => tutorTakes(item.action, item.extra));
   showTargets(drag.moves);
   // the pickup "pop": overshoot the lifted size, then settle into the hand
   motionFor(drag.slot).to({ scale: 1.14, lift: 1 }).kick({ scale: 2.4 });
@@ -3748,6 +3773,12 @@ async function onBoardPointerUp(event) {
     return;
   }
   board.lastTap = null;
+  // (a card let go where the Tutorial's lesson does not have it go: back where it came from)
+  if (drag.hot && tutorRefuses(drag.hot.action, drag.hot.extra, true)) {
+    releaseDrag(drag.slot);
+    paintSelection();
+    return;
+  }
   if (wantsConfirm() && drag.hot) {
     // the cards play the move out, then wait for Confirm (a draw just happens)
     stageMove({ ...drag.hot, to: drag.hot.ref, from: drag.ref });
@@ -3825,7 +3856,7 @@ function tapSlot(ref, slot) {
 // A sideways swipe anywhere on the opponent's side of the table (or on the
 // cycle button) drags that side along with it; a tap on the button cycles.
 let tableSwipe = null,
-  swipeEnded = 0;
+  swipeEnded = -Infinity; // (no swipe yet: a click in the page's first moments does not end one)
 function trackSwipe(event) {
   tableSwipe = {
     pointer: event.pointerId,
@@ -3922,7 +3953,7 @@ document.addEventListener(
   (event) => {
     if (performance.now() - swipeEnded < 200) {
       // the click that ends a swipe opens nothing
-      swipeEnded = 0;
+      swipeEnded = -Infinity;
       event.stopPropagation();
       event.preventDefault();
     } else if (event.target.closest?.("[data-cycle-next]")) {
@@ -4154,16 +4185,29 @@ function tutorCancelled(g, me = state.viewer) {
 }
 /** The action buttons on show: those beside the piles, and the bar's on a wide screen (the ones with nothing to do are hidden, and left out). */
 const tutorActionButtons = () => [...(board.el?.querySelectorAll("[data-side-actions] .act:not([hidden]), [data-actionbar] .act:not([disabled])") || [])];
+/** Ask the Tutorial's Golfbot to wait (or to go on): see the server's tutorial-hold. */
+function tutorHold(hold) {
+  if (!state?.tutorial || !state.id) return;
+  api(`/api/lobbies/${state.id}/tutorial-hold`, "POST", { hold }).catch(() => {});
+}
+/* The lessons, in order. A step with no kind is read and tapped away; a "do" step waits for
+   a move on the table (in one of its `phases`); a "wait" step for Golfbot's turn to pass.
+   `must`: the one move a "do" step will take (any other is turned away: see tutorRefuses).
+   `enter` runs as a step comes up, `after` as a read one is tapped away.
+   (Each says one thing, in as few words as say it the way a person would.) */
 const TUTOR_STEPS = [
-  // (each says one thing, in as few words as say it plainly: what to do first, then why)
-  { title: "Welcome to Golf!", text: () => "The lowest score wins. You each start with six cards, face down." },
-  { title: "What the cards are worth", values: true, text: () => "Two matching cards in a column cancel to 0." },
-  { kind: "do", phases: ["setup"], spot: () => [tutorHand()], text: () => "Double-tap two of your cards to flip them face up.", done: (g) => g.phase !== "setup" },
-  { spot: () => [tutorEl('[data-score-for="me"]'), tutorEl('[data-hand="opp"]')], text: () => "Golfbot flipped two as well. This tag shows whose turn it is: yours." },
-  { spot: () => [tutorDrawPile()], text: () => "Each turn you take one card: the top of the go-fish pile, which is face down…" },
-  { spot: () => [tutorDiscardPile()], text: (g) => `…or the top of the discard pile, which is face up. Right now it's ${rankWord(g.discard)}.` },
+  { title: "Welcome to Golf!", text: () => "In Golf, the lowest score wins. You and Golfbot each start with six cards, face down." },
+  { title: "What the cards are worth", values: true, text: () => "Two of the same card in a column cancel out to 0." },
+  { kind: "do", phases: ["setup"], spot: () => [tutorHand()], text: () => "To start, double-tap any two of your cards to flip them over.", done: (g) => g.phase !== "setup" },
+  { spot: () => [tutorEl('[data-score-for="me"]'), tutorEl('[data-hand="opp"]')], text: () => "Golfbot flipped two of its cards too. This tag shows whose turn it is, and you're up first." },
+  { spot: () => [tutorDrawPile()], text: () => "On your turn you take one card. You can draw from the go-fish pile, which is face down…" },
+  { spot: () => [tutorDiscardPile()], text: (g) => `…or take the top of the discard pile, which is face up. Right now that's ${rankWord(g.discard)}.` },
   {
+    // the pair: the one move this step takes (with a pair there to make, as the Tutorial's deal
+    // sees there is). Golfbot is asked to wait from here, so that what the coach says of the
+    // move can be read before it plays.
     kind: "do", phases: ["choose"],
+    enter: () => tutorHold(true),
     spot: (g) => {
       const pair = tutorPair(g);
       return [tutorDiscardPile(), ...(pair ? [slotFor([state.viewer, pair.up]), slotFor([state.viewer, pair.hidden])] : [tutorHand()])];
@@ -4171,23 +4215,29 @@ const TUTOR_STEPS = [
     text: (g) => {
       const pair = tutorPair(g), card = g.discard;
       return pair
-        ? `The discard is ${rankWord(card)}, and you have ${rankWord(card)}. Make a pair: drag the discard onto the face-down card ${pair.hidden < 3 ? "above" : "below"} your ${card.label}. (Or tap the discard, then that card.)${confirmNote()}`
-        : `The discard is ${rankWord(card)}, worth ${pointsWord(cardPoints(card))}. Take it: drag it onto one of your face-down cards. (Or tap the discard, then the card.)${confirmNote()}`;
+        ? `The discard is ${rankWord(card)}, and you already have ${rankWord(card)}. Pair them up: drag the discard onto the face-down card ${pair.hidden < 3 ? "above" : "below"} your ${card.label}. (You can also tap the discard, then that card.)${confirmNote()}`
+        : `The discard is ${rankWord(card)}, worth ${pointsWord(cardPoints(card))}. Take it: drag it onto any of your face-down cards. (You can also tap the discard, then the card.)${confirmNote()}`;
     },
-    // (the move the lesson is about: the discard onto the pair's face-down card, or onto any card when there is no pair to make)
+    must: (g, action, extra) => {
+      const pair = tutorPair(g);
+      return !pair || (action === "swap" && !g.held && extra?.index === pair.hidden);
+    },
+    // (the same move, for what the coach says of one waiting on Confirm)
     right: (g, staged) => staged.action === "swap" && !g.held && (!tutorPair(g) || staged.extra?.index === tutorPair(g).hidden),
     done: tutorTurnPassed,
   },
   {
-    // (said of whatever was played: the pair if it was made, and never "swapping" of a turn that was not one)
-    kind: "wait", spot: tutorBotTurn,
+    // (said of whatever was played, and read before anything else happens: Golfbot, held since
+    // the step before, is let go once this is tapped away)
+    spot: () => [tutorHand()],
     text: (g) => {
       const pair = g && tutorCancelled(g);
-      return `${pair ? `Nice! Your two ${rankName(pair)}s cancel to 0. ` : ""}Your turn is over. Now Golfbot plays.`;
+      return pair ? `Nice! Your two ${rankName(pair)}s cancel out, so that column is worth 0.` : "That's your turn done.";
     },
-    done: tutorMyTurn,
+    after: () => tutorHold(false),
   },
-  { kind: "do", phases: ["choose"], spot: () => [tutorDrawPile()], text: () => "Your turn. This time, draw: double-tap the go-fish pile.", done: (g) => g.phase !== "choose" || tutorTurnPassed(g) },
+  { kind: "wait", spot: tutorBotTurn, text: () => "Now it's Golfbot's turn.", done: tutorMyTurn },
+  { kind: "do", phases: ["choose"], spot: () => [tutorDrawPile()], text: () => "You're up again. This time, draw a card: double-tap the go-fish pile.", done: (g) => g.phase !== "choose" || tutorTurnPassed(g) },
   {
     // (holding the draw, a face-down card may be flipped first: then it is one or the other)
     kind: "do", phases: ["drawn", "drawn_revealed"],
@@ -4195,7 +4245,7 @@ const TUTOR_STEPS = [
     text: (g) => {
       const flipped = tutorFlipped(g);
       if (flipped) return `You flipped ${rankWord(flipped.card)}, worth ${pointsWord(cardPoints(flipped.card))}. Drag the ${rankName(g.held)} onto it to replace it, or onto the discard pile to keep the ${rankName(flipped.card)}.${confirmNote()}`;
-      return `You drew ${rankWord(g.held)}, worth ${pointsWord(cardPoints(g.held))}. Drag it onto one of your cards to keep it, or onto the discard pile to discard it. Or double-tap a face-down card to flip it first.${confirmNote()}`;
+      return `You drew ${rankWord(g.held)}, worth ${pointsWord(cardPoints(g.held))}. Drag it onto one of your cards to keep it, or onto the discard pile if you don't want it. You can also flip a face-down card first.${confirmNote()}`;
     },
     done: tutorTurnPassed,
   },
@@ -4204,13 +4254,31 @@ const TUTOR_STEPS = [
     // (flipped, the turn's choices are Swap, Draw and End turn: the buttons for them are singled out)
     kind: "do", phases: ["choose", "revealed"],
     spot: (g) => (g.phase === "revealed" ? [...tutorActionButtons(), g.legal?.swap?.length === 1 ? slotFor([state.viewer, g.legal.swap[0]]) : null, tutorDrawPile(), tutorDiscardPile()] : [tutorHand()]),
-    text: (g) => (g.phase === "revealed" ? "Now pick one: Swap it with the discard, Draw from the go-fish pile, or End Turn. Use these buttons, or drag the cards." : "One more option: instead of taking a card, double-tap one of your face-down cards to flip it."),
+    text: (g) => (g.phase === "revealed" ? "Now pick one: swap it with the discard, draw from the go-fish pile, or end your turn. Use the buttons, or just drag the cards." : "There's one more thing you can do: instead of taking a card, double-tap one of your face-down cards to flip it."),
     done: tutorTurnPassed,
   },
   // (Golfbot's turn is watched, not talked over: the last word waits for yours)
   { kind: "wait", spot: tutorBotTurn, text: () => "Golfbot's turn.", done: tutorMyTurn },
-  { title: "That's the game", last: true, text: () => "When one player's six cards are all face up, the other gets one last turn. Then every card is turned over, and the lowest score wins. Finish this game. Good luck!" },
+  { title: "That's the game", last: true, text: () => "The game ends once someone has all six cards face up. Everyone else gets one more turn, then every card is revealed and the lowest score wins. Finish this one. Good luck!" },
 ];
+/**
+ * Whether the Tutorial's lesson turns a move away: the step on show takes one move alone
+ * (`must`), and this is not it. The coach then gives a shake, so it is seen to be the reason.
+ * (`quiet`: asked for a card being let go, which says no for itself by going back.)
+ */
+/** Whether the Tutorial's lesson takes a move (any move, where the step on show asks for no one move). */
+function tutorTakes(action, extra = {}) {
+  const g = state?.game;
+  const step = state?.tutorial && !state.spectator && tutor.key === state.id ? TUTOR_STEPS[tutor.step] : null;
+  return !g || !step?.must || !step.phases.includes(g.phase) || !!step.must(g, action, extra);
+}
+function tutorRefuses(action, extra = {}, quiet = false) {
+  if (tutorTakes(action, extra)) return false;
+  haptic("lose");
+  const bubble = board.el?.querySelector?.(".tutor-bubble");
+  if (!quiet || bubble) bubble?.animate?.([{ translate: "0 0" }, { translate: "-0.7rem 0" }, { translate: "0.6rem 0" }, { translate: "-0.4rem 0" }, { translate: "0 0" }], { duration: 360, easing: "ease-out" });
+  return true;
+}
 const tutorKind = (step) => step.kind || "tap";
 /** Whether a step's doing is done (a "tap" step never is: it waits for the tap). */
 function tutorStepDone(step, g) {
@@ -4272,6 +4340,7 @@ function onTutorTap() {
   const step = TUTOR_STEPS[tutor.step];
   if (!step || tutorKind(step) !== "tap") return;
   if (performance.now() - tutor.shownAt < TUTOR_TAP_GUARD_MS) return;
+  step.after?.();
   tutorReached(tutor.step + 1);
   renderTutor();
 }
@@ -4330,6 +4399,8 @@ function renderTutor() {
   const fresh = scene !== tutor.scene;
   tutor.scene = scene;
   if (fresh) tutor.shownAt = performance.now();
+  // (a step come up, or said afresh: what it sets going is set going; asking twice does no harm)
+  if (fresh) step.enter?.();
   placeTutor(fresh ? "fresh" : "follow");
   trackTutor();
 }

@@ -972,6 +972,26 @@ test('solo results have two graphs, a table between people keeps all three',()=>
   h.run('state.solo=false');
   assert.deepEqual([...h.run('chartViews()')],['game','games','series']);
 });
+test('the results graph opens on what the table is at: the game, or in a series past its halfway, the total through the series',()=>{
+  const h=harness();
+  const at=(bestOf,played,more='')=>{h.run(`state={id:"t",solo:false,names:["Ann","Bo"],best_of:${bestOf},timeline:[{},{},{}],history:${JSON.stringify(Array.from({length:played},()=>({scores:[4,9]})))}${more}};board.chartView=undefined;board.chartFor=undefined`);return h.run('chartView()');};
+  // one game, or a table played until someone leaves: the game just played, turn by turn (however many there have been)
+  assert.equal(at(1,1),'game');assert.equal(at(null,1),'game');assert.equal(at(null,6),'game');
+  // a series of five: the game for the first, then (two of five done: half, rounded down) the total through the series
+  assert.deepEqual([1,2,3,4,5].map((played)=>at(5,played)),['game','series','series','series','series']);
+  assert.deepEqual([1,2,3,4,5,6,7].map((played)=>at(7,played)),['game','game','series','series','series','series','series']);
+  // a best of three is past its halfway after one: the total is there from the first game (a line from the start to it)
+  assert.deepEqual([1,2,3].map((played)=>at(3,played)),['series','series','series']);
+  assert.deepEqual([...h.run('chartViews()')],['game','games','series']);
+  at(3,1);assert.deepEqual([...h.run('chartViews()')],['game','series']);
+  assert.equal(h.run('chartPoints().points.length'),2);assert.deepEqual([...h.run('chartPoints().points[1].scores')],[4,9]);
+  at(1,1);assert.deepEqual([...h.run('chartViews()')],['game']); // (a single game has no series to total)
+  // (a game ended before anyone moved has no turns to plot: whatever there is)
+  h.run('state={id:"t",best_of:5,timeline:[],history:[{scores:[1,2]}]}');assert.equal(h.run('chartView()'),'series');
+  // a view picked by hand holds for the results on show, and the next game's open on what suits them again
+  at(5,3);h.run('board.chartView="game";board.chartFor=chartKey()');assert.equal(h.run('chartView()'),'game');
+  h.run('state.history.push({scores:[2,2]})');assert.equal(h.run('chartView()'),'series');
+});
 
 test('the records added in 1.4.0 each have a card',()=>{
   const h=harness();
@@ -1304,7 +1324,7 @@ test('Friends: a guest is asked to sign in; friends show what they are up to, wi
   assert.match(rows[2],/^online"[^]*<span class="friend-status">Online<\/span><span class="friend-dot" aria-hidden="true"><svg[^]*<\/svg><\/span><\/div>$/);
   for(const row of [rows[1],rows[3],rows[4]]) assert.doesNotMatch(row,/friend-dot|friend-watch/);
   const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
-  assert.match(css,/\n\.friend-watch,\n\.friend-dot \{\n  width: 4\.4rem;\n\}/);assert.match(css,/\n\.friend-dot \{\n  display: grid;\n  place-items: center;\n  --fill: var\(--fw\);\n  --stroke: var\(--paper\);\n\}/);
+  assert.match(css,/\n\.friend-watch,\n\.friend-dot \{\n  width: 4\.4rem;\n\}/);assert.match(css,/\n\.friend-dot \{\n  display: grid;\n  place-items: center;\n  margin-left: -1\.5rem;\n  --fill: var\(--fw\);\n  --stroke: var\(--paper\);\n\}/);
   assert.doesNotMatch(css,/\.friend-row\.online \.friend-status::before/); // (the plain dot that was before "Online")
   // (beside the table the two marks share a column as wide as the wider of them, each in its middle)
   assert.match(css,/grid-template-columns: 3\.2rem minmax\(0, 1fr\) 3\.6rem;/);
@@ -2297,14 +2317,24 @@ test("The Tutorial's coach keeps clear of what it points at, leaves Golfbot's tu
   assert.doesNotMatch(values,/suit-|front red|<svg/); // (a rank alone: no suit, so every card is the plain face)
   assert.equal(values.match(/class="tv-dots"/g).length,1);
   assert.deepEqual([...values.matchAll(/class="tv-pts">.*?data-t="([^"]+)"/g)].map((m)=>m[1]),['1','−2','10','10','0']);
+  // a card in flight at the coach's shaded table (the deal, a move) flies inside the table and under the shade
+  assert.match(fs.readFileSync(path.join(__dirname,'motion.js'),'utf8'),/\(to\.closest\?\.\("\.board\.tutoring"\) \|\| document\.body\)\.appendChild\(flyer\);/);
+  assert.match(fs.readFileSync(path.join(__dirname,'style.css'),'utf8'),/\n\.tutor \{\n  position: fixed;\n  inset: 0;\n  z-index: 60;\n\}[^]*?\n\.board\.tutoring \.flyer \{\n  z-index: 59;\n\}/);
+  // what the coach says is on a panel like any other in Golf, in the fairway's green
+  assert.match(fs.readFileSync(path.join(__dirname,'board.js'),'utf8'),/<div class="tutor-bubble panel c-fw" role="status" aria-live="polite"><\/div>/);
+  { const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8'); const rule=sheet.match(/\n\.tutor-bubble \{[^}]*\}/)[0];
+    assert.doesNotMatch(rule,/background|border|color:/);assert.match(rule,/box-shadow: 0\.4rem 0\.4rem 0 var\(--shadow\);/); }
   assert.doesNotMatch(values,/3–10|class="stk idle/);
   // the pair made: the coach says so; a turn that made none is not called a swap
   set({});h.run('tutor.key="t";tutor.step=7');
-  assert.equal(h.run('tutorStep().text(state.game)'),'Nice! Your two 7s cancel to 0. Your turn is over. Now Golfbot plays.');
-  assert.equal(h.run('typeof tutorStep().spot'),'function'); // (its turn is lit, not talked over)
+  assert.equal(h.run('tutorStep().text(state.game)'),'Nice! Your two 7s cancel out, so that column is worth 0.');
+  // (it is read and tapped away, not waited out: Golfbot's turn, which would take it down, comes after)
+  assert.equal(h.run('tutorKind(tutorStep())'),'tap');
   set({players:[hand(['7',null,'3',null,'K',null]),hand([null,'K',null,null,'9',null])]});h.run('tutor.step=7');
-  assert.equal(h.run('tutorStep().text(state.game)'),'Your turn is over. Now Golfbot plays.');
+  assert.equal(h.run('tutorStep().text(state.game)'),"That's your turn done.");
   assert.doesNotMatch(h.run('tutorStep().text(state.game)'),/Swapping|Nice/);
+  h.run('tutor.step=8');assert.equal(h.run('tutorStep().kind'),'wait');assert.equal(h.run('tutorStep().text()'),"Now it's Golfbot's turn.");
+  assert.equal(h.run('typeof tutorStep().spot'),'function'); // (its turn is lit, not talked over)
   // a move staged on the pair lesson: "That's the move" only for the pair itself
   set({decision_player:0,discard:{label:'3',suit:'S'},players:[hand(['7',null,'3',null,null,null]),hand([null,'K',null,null,'9',null])]});h.run('tutor.step=6');
   assert.equal(h.run('JSON.stringify(tutorPair(state.game))'),'{"up":2,"hidden":5}');
@@ -2319,51 +2349,76 @@ test("The Tutorial's coach keeps clear of what it points at, leaves Golfbot's tu
   set({decision_player:0,turns:6});assert.equal(h.run('tutorStep().title'),"That's the game");
 });
 
-test("The Tutorial's coach steps through the flips, the pair, going fish and a flip, then leaves the game to the player",()=>{
+test("The Tutorial's coach steps through the flips, the pair (the one move it takes there), going fish and a flip, then leaves the game to the player",async()=>{
   const h=harness();
   const hand=(up)=>[0,1,2,3,4,5].map((i)=>({visible:up.includes(i),card:up.includes(i)?{label:['7','K','3','2','7','9'][i],suit:'H'}:null}));
   const set=(game)=>h.run(`state=${JSON.stringify({id:'t',tutorial:true,status:'playing',viewer:0,names:['Me','Golfbot'],game:{phase:'setup',turns:0,decision_player:0,discard:{label:'4',suit:'S'},held:null,players:[hand([]),hand([])],legal:{flip:[],swap:[],trade:[[],[]]},...game}})}`);
   set({});
   assert.equal(h.run('tutorStep().title'),'Welcome to Golf!');
-  assert.equal(h.run('tutorStep().text()'),'The lowest score wins. You each start with six cards, face down.');
-  h.run('tutor.step=1');assert.equal(h.run('tutorStep().text()'),'Two matching cards in a column cancel to 0.');
-  h.run('tutor.step=2');assert.equal(h.run('tutorStep().text()'),'Double-tap two of your cards to flip them face up.');
+  assert.equal(h.run('tutorStep().text()'),'In Golf, the lowest score wins. You and Golfbot each start with six cards, face down.');
+  h.run('tutor.step=1');assert.equal(h.run('tutorStep().text()'),'Two of the same card in a column cancel out to 0.');
+  h.run('tutor.step=2');assert.equal(h.run('tutorStep().text()'),'To start, double-tap any two of your cards to flip them over.');
   // both flipped and the discard made a 7: the flips are done, the turn tag is next; the pair lesson names the card below the 7
   set({phase:'choose',discard:{label:'7',suit:'S'},players:[hand([0,2]),hand([1,4])]});
-  assert.equal(h.run('tutorStep().text()'),'Golfbot flipped two as well. This tag shows whose turn it is: yours.');
-  h.run('tutor.step=4');assert.equal(h.run('tutorStep().text()'),'Each turn you take one card: the top of the go-fish pile, which is face down…');
-  h.run('tutor.step=5');assert.equal(h.run('tutorStep().text(state.game)'),"…or the top of the discard pile, which is face up. Right now it's a 7.");
+  assert.equal(h.run('tutorStep().text()'),"Golfbot flipped two of its cards too. This tag shows whose turn it is, and you're up first.");
+  h.run('tutor.step=4');assert.equal(h.run('tutorStep().text()'),'On your turn you take one card. You can draw from the go-fish pile, which is face down…');
+  h.run('tutor.step=5');assert.equal(h.run('tutorStep().text(state.game)'),"…or take the top of the discard pile, which is face up. Right now that's a 7.");
   h.run('tutor.step=6');
   assert.equal(h.run('JSON.stringify(tutorPair(state.game))'),'{"up":0,"hidden":3}');
   h.run('prefs.confirm=false'); // (with Confirm on, a move's line ends "Then tap Confirm.": see below)
-  assert.equal(h.run('tutorStep().text(state.game)'),'The discard is a 7, and you have a 7. Make a pair: drag the discard onto the face-down card below your 7. (Or tap the discard, then that card.)');
-  // (with no pair to make, the discard is simply taken; and with Confirm on, the coach says to tap it)
-  h.run('state.game.discard={label:"K",suit:"S"}');assert.equal(h.run('tutorStep().text(state.game)'),'The discard is a King, worth 0 points. Take it: drag it onto one of your face-down cards. (Or tap the discard, then the card.)');
-  h.run('prefs.confirm=true');assert.match(h.run('tutorStep().text(state.game)'),/\(Or tap the discard, then the card\.\) Then tap Confirm\.$/);h.run('prefs.confirm=false;state.game.discard={label:"7",suit:"S"}');
-  // the swap played: Golfbot's turn, then yours again is the go-fish lesson
+  assert.equal(h.run('tutorStep().text(state.game)'),'The discard is a 7, and you already have a 7. Pair them up: drag the discard onto the face-down card below your 7. (You can also tap the discard, then that card.)');
+  // that move is the only one the lesson takes: the discard onto the card under the 7. Any other (another card of yours,
+  // a draw, a flip) is turned away, and the coach gives a shake so it is seen why
+  h.run('globalThis.shakes=0;globalThis.buzzes=[];haptic=(kind)=>buzzes.push(kind);board.el={querySelector:(selector)=>selector===".tutor-bubble"?{animate(){shakes++;}}:null}');
+  assert.equal(h.run('tutorRefuses("swap",{index:3})'),false);assert.equal(h.run('shakes'),0);
+  for(const [action,extra] of [['swap',{index:4}],['swap',{index:0}],['draw',{}],['flip',{index:1}]]) assert.equal(h.run(`tutorRefuses(${JSON.stringify(action)},${JSON.stringify(extra)})`),true,action);
+  assert.equal(h.run('shakes'),4);assert.deepEqual([...new Set(h.run('buzzes'))],['lose']);
+  // (asked without the shake, for the places a carried card may be put down: only the one)
+  assert.deepEqual([0,1,2,3,4,5].map((index)=>h.run(`tutorTakes("swap",{index:${index}})`)),[false,false,false,true,false,false]);assert.equal(h.run('shakes'),4);
+  // (move() asks before anything is sent; a move waiting on Confirm is never staged; a flip never starts to turn)
+  const sent=h.requests.length;
+  assert.equal(await h.run('move("draw")'),false);assert.equal(await h.run('flipMove([0,1])'),false);
+  h.run('board.staged=null;board.selected=[[0,1]];paintSelection=()=>{};stageMove({action:"swap",extra:{index:4},from:["discard",null],to:[0,4]})');assert.equal(h.run('board.staged'),null);
+  assert.equal(h.requests.length,sent);
+  // the lesson's steps alone: no other step turns anything away, nor does a table that is not the Tutorial's
+  h.run('tutor.step=9');assert.equal(h.run('tutorRefuses("flip",{index:1})'),false);
+  h.run('tutor.step=6;state.tutorial=false');assert.equal(h.run('tutorRefuses("draw",{})'),false);h.run('state.tutorial=true');
+  // (with no pair to make, the discard may go on any card; and with Confirm on, the coach says to tap it)
+  h.run('state.game.discard={label:"K",suit:"S"}');assert.equal(h.run('tutorStep().text(state.game)'),'The discard is a King, worth 0 points. Take it: drag it onto any of your face-down cards. (You can also tap the discard, then the card.)');
+  assert.equal(h.run('tutorRefuses("swap",{index:4})'),false);
+  h.run('prefs.confirm=true');assert.match(h.run('tutorStep().text(state.game)'),/\(You can also tap the discard, then the card\.\) Then tap Confirm\.$/);h.run('prefs.confirm=false;state.game.discard={label:"7",suit:"S"}');
+  // as the pair lesson comes up, Golfbot is asked to wait: what the coach says of the move is to be read first
+  const holds=()=>h.requests.filter((request)=>request.url==='/golf/api/lobbies/t/tutorial-hold').map((request)=>JSON.parse(request.options.body).hold);
+  h.run('TUTOR_STEPS[6].enter()');assert.deepEqual(holds(),[true]);
+  // the swap played: the coach says so, and stays until it is tapped away, Golfbot's turn still to come; the tap lets Golfbot go
   set({phase:'choose',turns:1,decision_player:1,discard:{label:'2',suit:'S'},players:[hand([0,2,3]),hand([1,4])]});
-  assert.match(h.run('tutorStep().text(state.game)'),/Your turn is over\. Now Golfbot plays\.$/);
+  assert.equal(h.run('tutorStep().text(state.game)'),"That's your turn done."); // (this hand's cards are not a pair: with one made it is "Nice! Your two 7s cancel out…", see the test above)
+  assert.equal(h.run('tutor.step'),7);assert.equal(h.run('tutorKind(tutorStep())'),'tap');
+  h.run('renderTutor=()=>{};tutor.shownAt=-1e9;onTutorTap()');
+  assert.deepEqual(holds(),[true,false]);assert.equal(h.run('tutor.step'),8);
+  assert.equal(h.run('tutorStep().text(state.game)'),"Now it's Golfbot's turn.");assert.equal(h.run('tutorStep().kind'),'wait');
+  // (its turn played, yours again is the go-fish lesson)
   set({phase:'choose',turns:2,decision_player:0,players:[hand([0,2,3]),hand([1,4,5])]});
-  assert.equal(h.run('tutorStep().text()'),'Your turn. This time, draw: double-tap the go-fish pile.');
+  assert.equal(h.run('tutorStep().text()'),"You're up again. This time, draw a card: double-tap the go-fish pile.");
   set({phase:'drawn',turns:2,held:{label:'K',suit:'C'},players:[hand([0,2,3]),hand([1,4,5])]});
-  assert.equal(h.run('tutorStep().text(state.game)'),'You drew a King, worth 0 points. Drag it onto one of your cards to keep it, or onto the discard pile to discard it. Or double-tap a face-down card to flip it first.');
+  assert.equal(h.run('tutorStep().text(state.game)'),"You drew a King, worth 0 points. Drag it onto one of your cards to keep it, or onto the discard pile if you don't want it. You can also flip a face-down card first.");
   // a face-down card flipped while holding the draw: keep one or the other (the same step, not a stray from it)
   set({phase:'drawn_revealed',turns:2,held:{label:'K',suit:'C'},players:[hand([0,2,3,4]),hand([1,4,5])],legal:{flip:[],swap:[4],trade:[[],[]]}});
   assert.equal(h.run('tutorStep().text(state.game)'),'You flipped a 7, worth 7 points. Drag the King onto it to replace it, or onto the discard pile to keep the 7.');
   assert.deepEqual(h.run('JSON.stringify(tutorStep().phases)'),'["drawn","drawn_revealed"]');
   set({phase:'choose',turns:4,decision_player:0,players:[hand([0,2,3,4]),hand([1,4,5])]});
-  assert.equal(h.run('tutorStep().text(state.game)'),'One more option: instead of taking a card, double-tap one of your face-down cards to flip it.');
+  assert.equal(h.run('tutorStep().text(state.game)'),"There's one more thing you can do: instead of taking a card, double-tap one of your face-down cards to flip it.");
   // flipped, the choices (and that cards can be dragged) are named, and the action buttons singled out
   set({phase:'revealed',turns:4,decision_player:0,players:[hand([0,2,3,4,5]),hand([1,4,5])]});
-  assert.equal(h.run('tutorStep().text(state.game)'),'Now pick one: Swap it with the discard, Draw from the go-fish pile, or End Turn. Use these buttons, or drag the cards.');
+  assert.equal(h.run('tutorStep().text(state.game)'),'Now pick one: swap it with the discard, draw from the go-fish pile, or end your turn. Use the buttons, or just drag the cards.');
   assert.equal(h.run('typeof tutorActionButtons'),'function');
   set({phase:'choose',turns:6,decision_player:0,players:[hand([0,1,2,3,4]),hand([1,4,5])]});
   assert.equal(h.run('tutorStep().title'),"That's the game");
-  assert.equal(h.run('tutorStep().text()'),"When one player's six cards are all face up, the other gets one last turn. Then every card is turned over, and the lowest score wins. Finish this game. Good luck!");
-  // every line the coach has is short: none over 165 characters, whatever the cards (the longest are the two with a move to explain)
+  assert.equal(h.run('tutorStep().text()'),'The game ends once someone has all six cards face up. Everyone else gets one more turn, then every card is revealed and the lowest score wins. Finish this one. Good luck!');
+  // every line the coach has is short: none over 175 characters, whatever the cards (the longest are the ones with a move to explain)
   for(const step of h.run('TUTOR_STEPS.map((step,i)=>i)')){
     for(const game of ['{phase:"drawn",held:{label:"10",suit:"C"},discard:{label:"10",suit:"S"},players:state.game.players,legal:{swap:[]}}','{phase:"drawn_revealed",held:{label:"Q",suit:"H"},discard:{label:"Q",suit:"S"},players:state.game.players,legal:{swap:[4]}}'])
-      assert.ok(h.run(`TUTOR_STEPS[${step}].text(${game}).length`)<=165,h.run(`TUTOR_STEPS[${step}].text(${game})`));
+      assert.ok(h.run(`TUTOR_STEPS[${step}].text(${game}).length`)<=175,h.run(`TUTOR_STEPS[${step}].text(${game})`));
   }
   h.run('tutor.step=TUTOR_STEPS.length');assert.equal(h.run('tutorStep()'),null);
   // a fresh deal at the same table starts the coach over; a table that is not the tutorial has none
@@ -2521,7 +2576,22 @@ test('Aces marks what has changed since it was last looked at: counts on its tab
   // Records: the record with a new holder has a NEW pill, the others none
   h.run('acesView="records";acesCheck()');
   assert.equal(h.run('refreshed'),1); // (PvP has left the front: a page of it kept in waiting is drawn again, unmarked)
-  assert.deepEqual([...h.run('acesFreshRecords()')],['luck']);assert.equal(h.run('acesPaneHtml()').match(/<span class="flag-new record-new c-s4">NEW<\/span>/g).length,1);
+  assert.deepEqual([...h.run('acesFreshRecords()')],['luck']);assert.equal(h.run('acesPaneHtml()').match(/<span class="flag-new record-new c-s4" data-record-new="luck">NEW<\/span>/g).length,1);
+  // its pill goes five seconds after it has been seen (on screen, with Records in front), and stays gone however the page is drawn again;
+  // one scrolled out of sight has not been seen, and waits
+  const pill=(top)=>({dataset:{recordNew:'luck'},gone:false,getBoundingClientRect:()=>({top,bottom:top+20}),remove(){this.gone=true;}});
+  h.run('globalThis.shownPills=[];page="home";deck="home";homeTab="aces";document.visibilityState="visible";innerHeight=800;reducedMotion={matches:true};root.querySelectorAll=(selector)=>selector.includes("[data-record-new]")?shownPills:[]');
+  const below=pill(900);h.context.shownPills=[below];
+  h.run('tendRecordPills(1000);tendRecordPills(9000)');assert.equal(below.gone,false);assert.deepEqual([...h.run('acesFreshRecords()')],['luck']);
+  const seen=pill(300);h.context.shownPills=[seen];
+  h.run('tendRecordPills(10000);tendRecordPills(14900)');assert.equal(seen.gone,false);
+  h.run('tendRecordPills(15000)');assert.equal(seen.gone,true);
+  assert.deepEqual([...h.run('acesFreshRecords()')],[]);assert.doesNotMatch(h.run('acesPaneHtml()'),/record-new/);
+  // (another view in front, or the page in the background: nothing is being looked at, and the wait starts over)
+  const later=pill(300);later.dataset.recordNew='other';h.context.shownPills=[later];
+  h.run('tendRecordPills(20000);acesView="pvp";tendRecordPills(24000);acesView="records";tendRecordPills(26000)');assert.equal(later.gone,false);
+  h.run('tendRecordPills(31000)');assert.equal(later.gone,true);
+  h.run('root.querySelectorAll=()=>[]');
   assert.deepEqual(counts(),{records:0,pvp:0,solo:0,puzzles:0});assert.equal(h.run('tabCount')[1],0);
   // back on PvP: it was seen, so nothing is marked on it now
   h.run('acesView="pvp";acesCheck()');
@@ -2894,4 +2964,64 @@ test('a player\'s page is as wide as the home screen; Match History\'s "ago" is 
   assert.match(rule('.page'),/max-width: 48rem;/);assert.match(rule('.page.scroll.profile-page'),/max-width: 48rem;/);
   const size=(block)=>block.match(/font: 700 ([\d.]+rem)/)?.[1];
   assert.equal(size(rule('.mh-when')),'1.3rem');assert.equal(size(rule('.mh-when')),size(rule('.friend-status')));
+});
+// the welcome: a newcomer's first screen, before the home screen
+test('someone new to Golf is welcomed first: Learn to Play! goes to the Tutorial, skip to the home screen, and it is not shown again',async()=>{
+  const h=harness();
+  assert.equal(h.run('NEW_HERE'),true); // (this harness keeps nothing: a device never played on)
+  h.run('globalThis.stored={};localStorage.getItem=(key)=>stored[key]??null;localStorage.setItem=(key,value)=>{stored[key]=String(value);};session={username:"Player",avatar:"a",account:null,room_id:null};prefs.tutorial=0;location.search=""');
+  // who it is for: a newcomer, not signed in, at no table, who has not started the Tutorial, with the site in reach
+  assert.equal(h.run('welcomeDue()'),true);
+  for(const [change,undo] of [['session.account={id:"1"}','session.account=null'],['session.room_id="t"','session.room_id=null'],['prefs.tutorial=20','prefs.tutorial=0'],['navigator.onLine=false','navigator.onLine=true']]){
+    h.run(change);assert.equal(h.run('welcomeDue()'),false,change);h.run(undo);
+  }
+  assert.equal(h.run('welcomeDue()'),true);
+  // (and only at the front door: a link to somewhere else in Golf is not interrupted)
+  const source=fs.readFileSync(path.join(__dirname,'app.js'),'utf8');
+  assert.match(source,/if \(path === "\/" && typeof welcomeDue === "function" && welcomeDue\(\)\) return welcomePage\(\);/);
+  const css0=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  // the screen: "Welcome to" over the wordmark, a line about the game, and skip beside Learn to Play!
+  const html=h.run('welcomeHtml()');
+  assert.match(html,/^<div class="page welcome-page">\s*<div class="welcome-mid">\s*<h1 class="tab-title welcome-title" aria-label="Welcome to Golf"><span class="arc" aria-hidden="true">/);
+  // (each letter of the title has its turn to come in: nine of them, the space apart)
+  assert.deepEqual([...html.matchAll(/<span class="arc-ch" style="--n:(\d+);transform:/g)].map((m)=>Number(m[1])),[0,1,2,3,4,5,6,7,8]);
+  assert.equal(html.match(/<span class="arc-ch space">/g).length,1);
+  assert.match(html,/<div class="welcome-logo"><span class="logo" role="img" aria-label="Golf">(?:(?!<\/div>)[^])*<span class="lg club">/);assert.doesNotMatch(html,/<a class="logo|data-nav="home"/);
+  assert.match(html,/<p class="tab-sub welcome-sub">A custom version of the classic card game, designed by <a href="https:\/\/spencersteadman\.com" target="_blank" rel="noopener">Spencer<svg class="[^"]*\bout-arrow\b[^"]*"[^]*?<\/svg><\/a> and <a href="https:\/\/sleptsov\.dev" target="_blank" rel="noopener">Alex<svg class="[^"]*\bout-arrow\b[^"]*"[^]*?<\/svg><\/a>\.<\/p>/);
+  // (the same two links as the home screen's credit)
+  assert.equal(h.run('madeBy("Spencer")').startsWith('<a href="https://spencersteadman.com" target="_blank" rel="noopener">Spencer<'),true);
+  assert.match(css0,/\.welcome-sub a \{\n  color: inherit;\n  text-decoration: none;\n  white-space: nowrap;\n\}/);
+  assert.match(html,/<div class="welcome-foot">\s*<button type="button" class="close-btn c-fw welcome-skip" data-welcome-skip aria-label="Skip the tutorial"><svg[^>]*>(?:(?!<\/svg>)[^])*<\/svg><span>skip<\/span><\/button>\s*<button type="button" class="btn c-p3 grow welcome-learn" data-welcome-learn>[^]*?<span>Learn to Play!<\/span>[^]*?<\/button>/);
+  // Learn to Play!: remembered, and into the Tutorial; skip: remembered, and to the home screen. Either way, once
+  h.run('globalThis.went=[];page="welcome";reducedMotion={matches:true};root.querySelector=()=>null;startTutorial=async()=>{went.push("tutorial");};home=()=>{went.push("home");};toast=(text)=>went.push("toast:"+text)');
+  await h.run('leaveWelcome(true)');
+  assert.deepEqual([...h.run('went')],['tutorial']);assert.equal(h.run('stored["golf-welcomed"]'),'1');assert.equal(h.run('welcomeDue()'),false);
+  await h.run('leaveWelcome(false)');assert.deepEqual([...h.run('went')],['tutorial']); // (already on its way)
+  h.run('welcomeSeen=false;went.length=0;page="welcome"');await h.run('leaveWelcome(false)');assert.deepEqual([...h.run('went')],['home']);
+  // (the Tutorial cannot be dealt: the home screen, with why)
+  h.run('welcomeSeen=false;went.length=0;page="welcome";startTutorial=async()=>{throw new Error("The server has too many tables.");}');
+  await h.run('leaveWelcome(true)');assert.deepEqual([...h.run('went')],['home','toast:The server has too many tables.']);
+  // (taken somewhere else while it was leaving: left where they are)
+  h.run('welcomeSeen=false;went.length=0;page="room"');await h.run('leaveWelcome(true)');assert.deepEqual([...h.run('went')],[]);
+  // `?welcome` shows it to anyone, to look at (until it has been left)
+  h.run('welcomeSeen=false;session.account={id:"1"};location.search="?welcome"');assert.equal(h.run('welcomeDue()'),true);
+  // it comes in a piece at a time, waits lightly alive, and leaves the way it is headed; with motion reduced it is simply there
+  const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  assert.match(css,/\.welcome-title \.arc-ch \{\n  animation: welcome-pop 0\.6s var\(--spring\) calc\(var\(--n, 0\) \* 55ms \+ 200ms\) both;/);
+  for(const name of ['welcome-pop','welcome-drop','welcome-rise','welcome-float']) assert.match(css,new RegExp(`@keyframes ${name} \\{`));
+  assert.match(css,/\.welcome-page\.leaving\.to-table \.welcome-mid \{/);assert.match(css,/\.welcome-page\.leaving\.to-home \.welcome-mid \{/);
+  assert.match(css,/:root\.reduce-motion \.welcome-page \* \{\n  animation: none !important;\n\}\n@media \(prefers-reduced-motion: reduce\) \{\n  \.welcome-page \* \{\n    animation: none !important;/);
+  // (nothing moved by `transform`, which the stickers inside use for their tilts and drift)
+  const block=css.slice(css.indexOf('/* ---------- the welcome'),css.indexOf('/* ---------- friends, beside the table'));
+  assert.doesNotMatch(block.replace(/\/\*[^]*?\*\//g,'').replace(/transform-origin/g,''),/transform/);
+  // the two buttons at the foot are not animated: no rule gives them, or anything in them, an animation, and leaving only fades them
+  const rules=block.replace(/\/\*[^]*?\*\//g,'');
+  for(const [,selector,body] of rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if(/welcome-(foot|skip|learn)/.test(selector)) assert.doesNotMatch(body,/animation|translate|scale|rotate/,selector.trim());
+  for(const gone of ['welcome-up','welcome-breathe','welcome-swing','welcome-swing-back','welcome-nudge']) assert.doesNotMatch(css,new RegExp(`${gone}\\b`));
+  assert.doesNotMatch(html.slice(html.indexOf('<div class="welcome-foot">')),/class="[^"]*\bidle\b/);
+  // a debug server's Settings can show it again
+  assert.match(source,/\$\{DEBUG \? `<p class="hint dark debug-label">Debug<\/p><div class="menu-list">[^`]*<button type="button" class="btn c-p1" data-welcome-demo>\$\{tilted\("figure\.golf", 26\)\} Show the welcome screen<\/button><\/div>` : ""\}/);
+  assert.match(source,/if \("welcomeDemo" in data\) return welcomeAgain\(\);/);
+  h.run('welcomeSeen=true;globalThis.shown=[];show=(name)=>shown.push(name)');h.run('welcomeAgain()');
+  assert.deepEqual([...h.run('shown')],['welcome']);assert.equal(h.run('welcomeSeen'),false);
 });

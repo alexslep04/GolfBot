@@ -153,6 +153,11 @@ class ClaimFlags(BaseModel):
     flags: list[str] = Field(max_length=64)
 
 
+class TutorialHold(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hold: bool
+
+
 class Emote(BaseModel):
     model_config = ConfigDict(extra="forbid")
     emote: Literal["unamused", "shocked", "laughing", "cackling", "nervous",
@@ -449,6 +454,9 @@ class Room:
     # table (see tutorial_start and tutorial_deal); only achievement milestones are saved.
     tutorial: bool = False
     tutorial_flag_store: MatchHistory | None = None
+    # the Tutorial's Golfbot holds its move while the page asks it to: the coach has said
+    # something that is to be read first (see the tutorial-hold request)
+    tutorial_hold: bool = False
     progression: object = None
     progression_players: list = field(default_factory=list)
     practice_account: str | None = None
@@ -1589,14 +1597,15 @@ def enforce_clock(room, tick=1.0, now=None):
 
 # The Tutorial's deal, the same every time (see tutorial_deal). Your hand is low, and every
 # rank in it has spares in the pile, so whichever two cards you flip the top discard can be
-# made to pair one of them (tutorial_match_discard). Golfbot's hand is high, and it keeps it:
-# at the Tutorial's table it draws a card and throws it away each turn (see bot_loop), so you
-# win once the cards are turned over. The pile's top runs Golfbot's draw, then yours, and so
-# on, with Kings for you.
+# made to pair one of them (tutorial_match_discard). Golfbot's hand is high. It plays its
+# turns sensibly but simply (tutorial_bot_move: it draws, keeps what betters its hand and
+# throws the rest away), and what it draws is nothing much: it trades a ten or two down to
+# a 7, a 6 and a 4, and you still win once the cards are turned over. The pile's top runs
+# Golfbot's draw, then yours, and so on, with Kings for you.
 TUTORIAL_HAND = ["6S", "3H", "AC", "4D", "5S", "2H"]
 TUTORIAL_BOT_HAND = ["QS", "JD", "10C", "9S", "8D", "7C"]
 TUTORIAL_DISCARD = "6D"
-TUTORIAL_DRAWS = ["JH", "KS", "QD", "KH", "10H", "KC", "9C", "KD", "8H", "AD", "7D", "2C"]  # the top first
+TUTORIAL_DRAWS = ["7H", "KS", "QD", "KH", "6C", "KC", "9C", "KD", "4C", "AD", "8H", "2C"]  # the top first
 
 
 def tutorial_card(text):
@@ -1616,6 +1625,36 @@ def tutorial_deal(game):
     game.discard_pile = [tutorial_card(TUTORIAL_DISCARD)]
     game.draw_pile = rest + [tutorial_card(text) for text in reversed(TUTORIAL_DRAWS)]  # (the top is the end)
     game.rng = random.Random(7)
+
+
+def tutorial_bot_keep(game, player=1):
+    """Where the Tutorial's Golfbot puts the card it has just drawn: the place in its hand, or
+    None to throw the card away. As a careful beginner would play it, from what is face up:
+    it makes a pair in a column where it can; else the card takes the place of its highest
+    card showing, if that is worth more. It never gives up a card it has not seen, so the
+    high cards it was dealt face down stay with it, and it stays a Golfbot to be beaten."""
+    held, hand = game.held_card, game.players[player]
+    partner = lambda i: i + 3 if i < 3 else i - 3
+    for i, slot in enumerate(hand):
+        other = hand[partner(i)]
+        if slot.visible and slot.card.rank == held.rank and not (other.visible and other.card.rank == held.rank):
+            return partner(i)
+    showing = [(slot.card.base_points, -i) for i, slot in enumerate(hand) if slot.visible]
+    if showing and max(showing)[0] > held.base_points:
+        return -max(showing)[1]  # (the highest card showing; of two as high, the first)
+    return None
+
+
+def tutorial_bot_move(game):
+    """One step of the Tutorial's Golfbot's turn (a step at a time, so each can be watched):
+    it draws from the go-fish pile, then keeps the card or throws it away (tutorial_bot_keep).
+    It never takes the discard, so the pile is drawn from in the order it was stacked."""
+    if game.phase == "choose":
+        return game.draw()
+    index = tutorial_bot_keep(game)
+    if index is None or index not in game.targets():
+        return game.discard()
+    return game.swap(index)
 
 
 def tutorial_match_discard(game):
@@ -2210,6 +2249,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         if room.bot_seats and (room.bot_task is None or room.bot_task.done()):
             room.bot_task = asyncio.create_task(debug_bot_loop(room))
             return
+        if room.tutorial and room.tutorial_hold:
+            return  # (the coach is being read: Golfbot moves once the page says to)
         if room.solo and (not room.practice or room.clients.get(room.seats[0])) and room.game and room.status == "playing" and room.game.phase != "setup" and room.game.decision_player == 1 and (room.bot_task is None or room.bot_task.done()):
             room.bot_task = asyncio.create_task(bot_loop(room))
 
@@ -2240,14 +2281,14 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                     if room.id not in store.rooms or room.status != "playing" or (room.practice and not room.clients.get(room.seats[0])) or game.phase == "setup" or game.decision_player != 1:
                         return
                     version = room.version
+                    if room.tutorial and room.tutorial_hold:
+                        return  # (held for the coach: letting go starts it again, see tutorial_hold)
                     if room.tutorial:
-                        # the Tutorial's Golfbot keeps the hand it was dealt: it draws a card and throws
-                        # it away, every turn (so the lessons, and the result, are the same each time),
-                        # one step a tick so that the player sees it take a turn at all
-                        if game.phase == "choose":
-                            game.draw()
-                        else:
-                            game.discard()
+                        # the Tutorial's Golfbot plays by a rule of its own and not by search (see
+                        # tutorial_bot_move): it draws, then keeps the card or throws it away, the
+                        # same way each time (so the lessons, and the result, are too), one step a
+                        # tick so that the player sees its turn played
+                        tutorial_bot_move(game)
                         room.track_scores()
                         room.record_result()
                         room.version += 1
@@ -4284,6 +4325,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 old.wins, old.history, old.champion, old.last_winner = [0, 0], [], None, None
                 old.series_complete, old.round_recorded, old.forfeited = False, False, None
                 old.match_id, old.started_at = secrets.token_urlsafe(12), time.time()
+                old.tutorial_hold = False
                 old.start_round()
                 old.version += 1
             await broadcast(old)
@@ -4302,6 +4344,21 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         store.rooms[room.id] = room
         session.room_id = room.id
         return snapshot(room, session.token)
+
+    @app.post("/api/lobbies/{room_id}/tutorial-hold")
+    async def tutorial_hold(room_id: str, body: TutorialHold, request: Request):
+        """The Tutorial's Golfbot waits (hold) or goes on (not): the page holds it while the
+        coach says something to be read first, and lets it go once that has been tapped
+        away. Asked for by the page, so one that never asks has a Golfbot that never waits."""
+        session = session_for(request)
+        room = find_room(room_id)
+        if not room.tutorial or session.token not in room.seats:
+            raise HTTPException(403, "Only the Tutorial's own table can hold Golfbot.")
+        async with room.lock:
+            room.tutorial_hold = body.hold
+        if not body.hold:
+            kick_bot(room)
+        return {"ok": True}
 
     @app.get("/api/practice")
     async def practice_info(request: Request):

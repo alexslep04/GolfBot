@@ -7467,10 +7467,14 @@ button:disabled > .haptic-switch {
 .friend-dot {
   width: 4.4rem;
 }
-/* online: a green dot, a sticker in the box's own green with a paper edge */
+/* online: a green dot, a sticker in the box's own green with a paper edge. (Its place is as
+   wide as the binoculars', which leaves the small dot a long way from the word before it:
+   the place reaches back over that gap, so "Online" sits close to its dot, and the dot
+   stays where it was, in line with the binoculars.) */
 .friend-dot {
   display: grid;
   place-items: center;
+  margin-left: -1.5rem;
   --fill: var(--fw);
   --stroke: var(--paper);
 }
@@ -8578,6 +8582,152 @@ button.mt-player:active {
 .emote-box.off .emote-none,
 .emote-choices > .emote-none {
   color: var(--fw);
+}
+
+/* ---------- the welcome (a newcomer's first screen: see welcomePage in tabs.js) ----------
+   "Welcome to" over the wordmark, a line about the game, and at the foot skip and Learn to
+   Play!. The middle comes in a piece at a time: the title's letters pop up one after another,
+   the wordmark's drop in and bounce, the line rises. Then it waits, lightly alive: the
+   wordmark floats. The buttons at the foot take no part in any of it: they are there from
+   the start and stay still. Leaving, the middle goes the way it is headed. (Each entrance
+   moves a wrapper by `translate`, `scale` and `rotate`, which add to the transforms the
+   stickers inside already have: their tilts and their idle drift go on undisturbed.) */
+.page.welcome-page {
+  justify-content: space-between;
+  min-height: 100dvh;
+  overflow: hidden;
+  animation: none;
+}
+.welcome-mid {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  /* (a little below the middle of what is left over the buttons, as the design has it) */
+  padding-top: 12vh;
+  text-align: center;
+}
+.welcome-title {
+  font-size: 4.4rem;
+  padding-bottom: 0;
+}
+.welcome-title .arc-ch {
+  animation: welcome-pop 0.6s var(--spring) calc(var(--n, 0) * 55ms + 200ms) both;
+}
+@keyframes welcome-pop {
+  from {
+    opacity: 0;
+    scale: 0.2;
+    translate: 0 1.6rem;
+    rotate: -20deg;
+  }
+}
+/* the wordmark, as on the home screen (its club reaches a little under its line: the room
+   below is for that), afloat once it has landed */
+.welcome-logo {
+  margin: 0.2rem 0 1.2rem;
+  animation: welcome-float 4.5s ease-in-out 2.2s infinite alternate;
+}
+@keyframes welcome-float {
+  to {
+    translate: 0 -0.5rem;
+    rotate: -1.5deg;
+  }
+}
+.welcome-logo .logo {
+  justify-content: center;
+}
+.welcome-logo .lg {
+  animation: welcome-drop 0.75s cubic-bezier(0.3, 1.55, 0.5, 1) both;
+}
+.welcome-logo .lg:nth-child(1) {
+  animation-delay: 0.85s;
+}
+.welcome-logo .lg:nth-child(2) {
+  animation-delay: 0.97s;
+}
+.welcome-logo .lg:nth-child(3) {
+  animation-delay: 1.09s;
+}
+.welcome-logo .lg:nth-child(4) {
+  animation-delay: 1.21s;
+}
+@keyframes welcome-drop {
+  from {
+    opacity: 0;
+    translate: 0 -5rem;
+    scale: 0.6 1.3;
+    rotate: 14deg;
+  }
+  55% {
+    opacity: 1;
+    scale: 1.12 0.88;
+  }
+}
+.welcome-sub {
+  max-width: 34rem;
+  margin: 0;
+  color: var(--p1t);
+  font-size: 1.5rem;
+  animation: welcome-rise 0.6s var(--glide) 1.7s both;
+}
+/* (our names are links to our own sites, as in the home screen's credit) */
+.welcome-sub a {
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.welcome-sub a:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 0.15em;
+  text-underline-offset: 0.2em;
+}
+@keyframes welcome-rise {
+  from {
+    opacity: 0;
+    translate: 0 1.2rem;
+  }
+}
+/* the foot: skip, small, on the left; Learn to Play! the rest of the way across */
+.welcome-foot {
+  display: flex;
+  align-items: center;
+  gap: 1.4rem;
+  padding: 0 0.4rem 0.4rem 0.8rem;
+}
+/* (the two buttons are simply there from the start, and stay still: nothing about them moves) */
+/* leaving: for the table, the middle is swept up and away; for the home screen, it simply
+   settles back. The foot only fades with it, where it stands. (Transitions, so whatever was
+   still coming in goes from where it has got to.) */
+.welcome-page.leaving .welcome-mid {
+  transition:
+    translate 0.38s cubic-bezier(0.5, 0, 0.75, 0),
+    scale 0.38s cubic-bezier(0.5, 0, 0.75, 0),
+    opacity 0.3s ease-in 0.06s;
+  opacity: 0;
+}
+.welcome-page.leaving .welcome-foot {
+  transition: opacity 0.3s ease-in 0.06s;
+  opacity: 0;
+  pointer-events: none;
+}
+.welcome-page.leaving.to-table .welcome-mid {
+  translate: 0 -5rem;
+  scale: 1.12;
+}
+.welcome-page.leaving.to-home .welcome-mid {
+  scale: 0.94;
+}
+/* motion reduced (the device's setting, or Settings > Reduce motion): everything is simply there */
+:root.reduce-motion .welcome-page * {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-page * {
+    animation: none !important;
+  }
 }
 
 /* ---------- friends, beside the table (large screens) ----------
@@ -10609,6 +10759,13 @@ button.st-status.st-watch:active {
 .tutor[hidden] {
   display: none;
 }
+/* While the coach is up, a card in flight (the deal, a card drawn or put down) flies inside
+   the table (see flyCard in motion.js) and under the shade, like the rest of the table: lit
+   only where the lesson's part is cut out. (A flyer on the page itself is over the whole
+   table, the shade too: the table is a layer of its own.) */
+.board.tutoring .flyer {
+  z-index: 59;
+}
 /* (something to do on the table: the taps go through to it) */
 .tutor.pass {
   pointer-events: none;
@@ -10629,17 +10786,16 @@ button.st-status.st-watch:active {
   stroke-linecap: round;
   stroke-dasharray: 2 9;
 }
+/* (a panel like any other in Golf, in the fairway's green: its edge, its paler inside and
+   its text are the panel's own; lifted off the shaded table as a dialog is) */
 .tutor-bubble {
   position: absolute;
   left: 50%;
   width: min(36rem, calc(100% - 2.4rem));
-  padding: 1.4rem 1.6rem 1.2rem;
-  border-radius: 2rem;
-  background: var(--c);
-  color: #fff;
+  padding: 1.4rem 1.4rem 1.2rem;
   font: 700 1.6rem/1.35 var(--text);
   text-align: center;
-  box-shadow: 0.3rem 0.3rem 0 var(--shadow);
+  box-shadow: 0.4rem 0.4rem 0 var(--shadow);
   transform: translateX(-50%);
 }
 /* (a new thing said is put in its place at once; the same one nudged as the table settles glides) */
@@ -10718,14 +10874,12 @@ button.st-status.st-watch:active {
   font: 700 2rem/1 var(--round);
   letter-spacing: 0.05rem;
 }
-/* the points: a deep shade of the bubble's color in a white edge, like a score on the table */
+/* the points: stickers in the panel's own colors, like a score on the table */
 .tutor-values .tv-pts {
   display: flex;
   align-items: center;
   height: 2.6rem;
   font: 700 2.6rem/1 var(--round);
-  --fill: color-mix(in srgb, var(--c) 50%, #000);
-  --stroke: #fff;
   --sw: 0.6rem;
   --shx: 0.2rem;
   --shy: 0.2rem;

@@ -1170,7 +1170,7 @@ document.addEventListener("visibilitychange", () => (touchDownAt = 0));
 /* A mouse drags the pages the same way: press anywhere on the home screen (the
    background too) and pull sideways. The click that would follow a drag is dropped. */
 let mousePage = null,
-  mousePageEnded = 0;
+  mousePageEnded = -Infinity; // (no drag yet: a click in the page's first moments is not one after a drag)
 function endMousePage() {
   const gesture = mousePage;
   mousePage = null;
@@ -1347,6 +1347,10 @@ async function homeClick(button, data, event) {
     await startTutorial();
     return true;
   }
+  if ("welcomeLearn" in data || "welcomeSkip" in data) {
+    await leaveWelcome("welcomeLearn" in data);
+    return true;
+  }
   if ("raceJoin" in data || "raceAgain" in data) {
     // (its button, pressed while in its queue, leaves the queue: as the other queues' do;
     // pressed before the mode is out, it says how long there is to go)
@@ -1444,7 +1448,7 @@ async function homeClick(button, data, event) {
 function playPaneHtml() {
   // (with no connection there is nothing here to show: only that, and what can still be played)
   if (offlineNow()) return offlineHomeHtml();
-  const credit = `<p class="credit">Designed by <a href="https://spencersteadman.com" target="_blank" rel="noopener">Spencer${textSymbol("arrow.up.right", "out-arrow")}</a> &amp; <a href="https://sleptsov.dev" target="_blank" rel="noopener">Alex${textSymbol("arrow.up.right", "out-arrow")}</a></p>`;
+  const credit = `<p class="credit">Designed by ${madeBy("Spencer")} &amp; ${madeBy("Alex")}</p>`;
   return `<div class="tab-body play-body">${patchChip()}${puzzleHtml()}${friendsHtml()}${matchesHtml()}${credit}</div>`;
 }
 /**
@@ -1576,6 +1580,85 @@ async function enterPuzzle() {
   if (session.room_id && !(await abandonExisting())) return;
   const next = await api("/api/puzzle", "POST", {});
   if (epoch === tableEpoch) enterRoom(next);
+}
+/* ---------- the welcome ----------
+   Someone who has never played Golf on this device is met by a screen of its own before
+   the home screen: "Welcome to" over the wordmark, a line saying what Golf is, and two
+   ways on: Learn to Play!, into the Tutorial, or skip, to the home screen. Once either is
+   taken it is not shown again (golf-welcomed; a debug server's Settings can bring it back:
+   welcomeAgain). The middle comes in one thing after another and waits lightly while it is
+   read; the buttons are still (see .welcome-page in style.css). */
+const WELCOMED = "golf-welcomed";
+/** Whether this device had ever been played on when the page was loaded (asked once, before anything is kept on it). */
+const NEW_HERE = (() => {
+  try {
+    return ![WELCOMED, "golf-name", "golf-avatar", "golf-prefs", "golf-played-patch", "golf-flags", "golf-deck"].some((key) => localStorage.getItem(key));
+  } catch {
+    return false; // (nothing can be kept here: never asked twice is better than asked every time)
+  }
+})();
+let welcomeSeen = false;
+/** Whether to show the welcome: a newcomer, not signed in, at no table, with the site in reach (the Tutorial needs it). `?welcome` shows it to anyone, to look at. */
+function welcomeDue() {
+  if (welcomeSeen || !session || offlineNow()) return false;
+  if (new URLSearchParams(location.search).has("welcome")) return true;
+  return NEW_HERE && !session.account && !session.room_id && !(prefs.tutorial > 0);
+}
+/** One of the two of us, as a link to our own site: the name, and an arrow that says it goes elsewhere. */
+const MAKERS = { Spencer: "https://spencersteadman.com", Alex: "https://sleptsov.dev" };
+function madeBy(name) {
+  return `<a href="${MAKERS[name]}" target="_blank" rel="noopener">${name}${textSymbol("arrow.up.right", "out-arrow")}</a>`;
+}
+function welcomeHtml() {
+  // (each letter of the title has its turn to come in: --n)
+  let n = 0;
+  const title = arcText("Welcome to", "welcome").replace(/<span class="arc-ch" style="/g, () => `<span class="arc-ch" style="--n:${n++};`);
+  const logo = logoHtml().replace(/^<a class="logo[^"]*" href="\." data-nav="home" aria-label="Golf home">/, `<span class="logo" role="img" aria-label="Golf">`).replace(/<\/a>$/, "</span>");
+  // (the buttons are still, down to their stickers: no idle drift)
+  const twin = [tilted("figure.golf", 30, { idle: false }), tilted("figure.golf", 30, { mirror: true, idle: false })];
+  return `<div class="page welcome-page">
+    <div class="welcome-mid">
+      <h1 class="tab-title welcome-title" aria-label="Welcome to Golf">${title}</h1>
+      <div class="welcome-logo">${logo}</div>
+      <p class="tab-sub welcome-sub">A custom version of the classic card game, designed by ${madeBy("Spencer")} and ${madeBy("Alex")}.</p>
+    </div>
+    <div class="welcome-foot">
+      <button type="button" class="close-btn c-fw welcome-skip" data-welcome-skip aria-label="Skip the tutorial">${icon("rectangle.portrait.and.arrow.right", 30, { idle: false })}<span>skip</span></button>
+      <button type="button" class="btn c-p3 grow welcome-learn" data-welcome-learn>${twin[0]}<span>Learn to Play!</span>${twin[1]}</button>
+    </div>
+  </div>`;
+}
+function welcomePage() {
+  document.title = "Welcome · Golf";
+  show("welcome", welcomeHtml());
+}
+/** Debug servers (Settings > Show the welcome screen): the welcome once more, as a newcomer meets it. */
+function welcomeAgain() {
+  welcomeSeen = false;
+  welcomePage();
+}
+const WELCOME_OUT_MS = 380;
+/** On from the welcome: into the Tutorial (`learn`), or to the home screen. It goes as it came, in a moment, and is not shown again. */
+async function leaveWelcome(learn) {
+  if (welcomeSeen) return;
+  welcomeSeen = true;
+  try {
+    localStorage.setItem(WELCOMED, "1");
+  } catch {}
+  const screen = root.querySelector(".welcome-page");
+  if (screen && !reducedMotion.matches) {
+    screen.classList.add("leaving", learn ? "to-table" : "to-home");
+    await new Promise((done) => setTimeout(done, WELCOME_OUT_MS));
+  }
+  if (page !== "welcome") return; // (taken somewhere else meanwhile: an invitation accepted, say)
+  history.replaceState({}, "", appPath("/"));
+  if (!learn) return home();
+  try {
+    await startTutorial();
+  } catch (error) {
+    home();
+    toast(error.message);
+  }
 }
 /** The Tutorial: a game against Golfbot with a coach over the table (see board.js), at a table of its own. */
 async function startTutorial() {
@@ -1963,7 +2046,8 @@ function renderStartLabel() {
   const label = startLabel();
   const sub = button.querySelector(".sub");
   if ((sub?.textContent || "") === label) return;
-  const twin = [tilted("figure.golf", 30), tilted("figure.golf", 30, { mirror: true })];
+  // (the buttons are still, down to their stickers: no idle drift)
+  const twin = [tilted("figure.golf", 30, { idle: false }), tilted("figure.golf", 30, { mirror: true, idle: false })];
   button.innerHTML = `${twin[0]}<span>Start a Game${label ? `<span class="sub">${e(label)}</span>` : ""}</span>${twin[1]}${startCorner()}`;
   // (the badge just redrawn gets its count back)
   const waiting = queueWaiting();
@@ -2263,10 +2347,37 @@ const acesFrom = (view) => (view in acesBase ? acesBase[view] : acesSeen?.[view]
 function acesMoves(view) {
   return homeData.boards ? boardMoves(acesNow(homeData.boards)[view] || [], acesFrom(view)) : {};
 }
-/** The records to mark as new. */
+/** The records to mark as new (not one whose pill has been seen and has gone: see tendRecordPills). */
 function acesFreshRecords() {
-  return homeData.boards ? recordChanges(acesNow(homeData.boards).records, acesFrom("records")) : [];
+  if (!homeData.boards) return [];
+  const holders = acesNow(homeData.boards).records;
+  return recordChanges(holders, acesFrom("records")).filter((key) => recordPillsGone.get(key) !== holders[key]);
 }
+/* A record's NEW pill goes five seconds after it has been seen: once its card has been on
+   screen, with Records in front, for that long. (It was up for as long as Records stayed
+   in front, which on a page left open was for good.) Kept by record, not by its card, so a
+   page drawn again meanwhile neither starts the wait over nor brings a pill back. */
+const RECORD_NEW_MS = 5000;
+const recordPillsSeen = new Map(); // record -> when its pill was first on screen
+const recordPillsGone = new Map(); // record -> the holder whose NEW has been seen
+function tendRecordPills(now = performance.now()) {
+  if (!acesInFront() || acesView !== "records" || document.visibilityState !== "visible") return recordPillsSeen.clear();
+  const holders = homeData.boards ? acesNow(homeData.boards).records : {};
+  for (const pill of root.querySelectorAll(`${LIVE_PANE}[data-pane="aces"] [data-record-new]`)) {
+    const key = pill.dataset.recordNew;
+    const box = pill.getBoundingClientRect();
+    // (on screen: a pill scrolled out of sight has not been seen yet)
+    if (!key || box.bottom <= 0 || box.top >= innerHeight) continue;
+    if (!recordPillsSeen.has(key)) recordPillsSeen.set(key, now);
+    if (now - recordPillsSeen.get(key) < RECORD_NEW_MS || pill.dataset.going) continue;
+    recordPillsGone.set(key, holders[key]);
+    pill.dataset.going = "1";
+    const gone = () => pill.remove();
+    if (!pill.animate || reducedMotion.matches) gone();
+    else pill.animate([{ scale: "1", opacity: 1 }, { scale: "0.4", opacity: 0 }], { duration: 260, easing: "ease-in", fill: "forwards" }).finished.then(gone, gone);
+  }
+}
+if (typeof setInterval === "function") setInterval(tendRecordPills, 500);
 const acesInFront = () => page === "home" && deck === "home" && homeTab === "aces";
 /** How much is new in a view since it was last looked at (nothing, for the view in front). */
 function acesNewCount(view) {
