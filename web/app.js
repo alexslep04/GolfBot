@@ -1558,6 +1558,9 @@ function splitRecapSheet(recap, preview = false) {
         <p class="split-place"><b>${ordinal(me.rank)}</b> of ${statNumber(recap.players)} ${recap.players === 1 ? "player" : "players"}</p>
         <div class="stat-tiles split-tiles"><div><b>${tally(me)}</b><span>series</span></div><div><b>${tally(me.games)}</b><span>games</span></div></div></section>`
     : `<section class="panel c-fw split-you split-sat-out"><p>You didn't play Ranked in Split ${n}. Split ${next.number} is on now: finish a Ranked series and you're on the board.</p></section>`;
+  // how long the new split has: in weeks when it is whole ones, else days (tonight at the end)
+  const days = Math.ceil((next.ends_at - Date.now() / 1000) / 86400),
+    endsIn = days <= 1 ? "tonight" : days === 7 ? "in a week" : days % 7 === 0 ? `in ${days / 7} weeks` : `in ${days} days`;
   openSplitRecap = preview ? null : n;
   openSheet(`<section class="sheet c-fw split-sheet" role="dialog" aria-modal="true" aria-labelledby="split-sheet-title">
     <div class="sheet-head claim-head"><h2 id="split-sheet-title">${headline}</h2></div>
@@ -1565,6 +1568,7 @@ function splitRecapSheet(recap, preview = false) {
     <h3 class="split-h3">Top of Split ${n}</h3>
     <div class="list leader-list split-top">${podium}</div>
     ${yours}
+    <p class="hint dark split-next">Split ${next.number} has begun · ends ${endsIn}</p>
     <button type="button" class="btn c-p3 claim-btn" data-sheet-close>${tilted("figure.golf", 28)}<span>${padTag("y")}On to Split ${next.number}!</span></button>
   </section>`);
   if (me && me.rank <= 3) haptic("win");
@@ -1599,7 +1603,7 @@ function splitFireworks() {
     // somewhere across the upper part of the screen: over the shade, and the head of the sheet
     const x = innerWidth * (0.15 + Math.random() * 0.7),
       y = innerHeight * (0.08 + Math.random() * 0.5),
-      size = Math.min(1.3, Math.max(0.7, Math.min(innerWidth, innerHeight) / 520)),
+      size = 1.5 * Math.min(1.3, Math.max(0.7, Math.min(innerWidth, innerHeight) / 520)),
       color = palette[Math.floor(Math.random() * palette.length)] || "#fff",
       count = 22 + Math.floor(Math.random() * 12),
       sparks = [];

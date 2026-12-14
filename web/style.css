@@ -596,9 +596,9 @@
   --ct: #4a545e;
 }
 .c-bronze {
-  --c: #c98a5b;
-  --c2: #f6e6da;
-  --ct: #6a4123;
+  --c: #d2812f;
+  --c2: #f9e4cc;
+  --ct: #6e421a;
 }
 * {
   box-sizing: border-box;
@@ -7966,11 +7966,13 @@ button:disabled > .haptic-switch {
 /* the end of a Ranked split (splitRecapSheet): the trophy over the headline, the top three
    as rows of the board (the winner's in yellow), your own split in a blue card with its
    three tiles, and On to the next split at the foot */
-.split-sheet .claim-head {
-  margin-bottom: 0.8rem;
-}
-/* (the headline on one line, centered: "You made the podium!" at most) */
-.split-sheet .claim-head h2 {
+/* (the headline on one line, centered: "You made the podium!" at most; a sheet's heading
+   otherwise floats left of where its Close button would be, and this sheet has none) */
+.split-sheet .claim-head > h2 {
+  float: none;
+  width: 100%;
+  max-width: none;
+  margin: 0 0 0.6rem;
   font-size: 2.6rem;
   white-space: nowrap;
   text-align: center;
@@ -8010,6 +8012,10 @@ button:disabled > .haptic-switch {
 }
 .split-sheet .split-sat-out p {
   margin: 0;
+}
+.split-sheet .split-next {
+  margin: 1.6rem 0 0;
+  text-align: center;
 }
 /* the recap's fireworks: over the shade and the sheet both, and no obstacle to a tap */
 .sheet-shade .fireworks {

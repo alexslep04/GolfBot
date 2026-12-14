@@ -1882,7 +1882,8 @@ test('a finished split\'s recap: the podium, your place, MMR and records, then o
   assert.match(sheet,/board-row c-p3 leader-row" style="--i:0"[\s\S]*?Hope<\/span><\/strong><small>Series 14W–4L–0D<\/small><small>Games 50W–30L–1D<\/small>/);
   assert.match(sheet,/board-row c-silver" style="--i:1"[\s\S]*?Nathan/);assert.match(sheet,/board-row c-bronze mine" style="--i:2"[\s\S]*?you-star[\s\S]*?Alice/);
   assert.equal((sheet.match(/lead-rate/g)||[]).length,3);assert.equal((sheet.match(/<span class="rank"><span class="tilt"/g)||[]).length,3);assert.doesNotMatch(sheet,/<span class="rank"><span class="stk/);
-  assert.doesNotMatch(sheet,/has begun|split-next/);
+  // the new split, in a line: whole weeks as weeks
+  assert.match(sheet,/<p class="hint dark split-next">Split 2 has begun · ends in 2 weeks<\/p>/);
   // your own split: final MMR big, then your place, series and games records
   assert.match(sheet,/<section class="panel c-p1 split-you"><p class="split-you-title">[\s\S]*?Your split<\/p>/);
   assert.match(sheet,/<p class="split-place"><b>3rd<\/b> of 9 players<\/p>/);
