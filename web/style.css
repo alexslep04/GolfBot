@@ -1210,7 +1210,8 @@ p {
 @media (hover: hover) {
   .btn:hover:not(:disabled),
   .chip:hover,
-  .list-item:is(button):hover {
+  .list-item:is(button):hover,
+  button.record-card:hover {
     transform: translate(-0.15rem, -0.15rem);
     box-shadow: 0.3rem 0.3rem 0 var(--shadow);
   }
@@ -7432,7 +7433,8 @@ button:disabled > .haptic-switch {
 .friend-row.puzzle .friend-status {
   color: var(--ct);
 }
-.friend-row.online .friend-status::before,
+/* (in a game: a red dot that beats, before the words; a friend who is online has a green
+   sticker dot at the row's end instead: see .friend-dot) */
 .friend-row.in_game .friend-status::before,
 .friend-row.puzzle .friend-status::before {
   content: "";
@@ -7444,10 +7446,6 @@ button:disabled > .haptic-switch {
   background: var(--p2);
   vertical-align: 0.1em;
   animation: live-dot 1.6s ease-in-out infinite;
-}
-.friend-row.online .friend-status::before {
-  background: var(--fw);
-  animation: none;
 }
 @keyframes live-dot {
   50% {
@@ -7462,6 +7460,19 @@ button:disabled > .haptic-switch {
   --fill: var(--p5b);
   --stroke: var(--p5);
   transition: transform 0.25s var(--spring);
+}
+/* the mark at a row's end, binoculars or a dot: each in the middle of a place as wide as the
+   other's, so that down the list they stand in one line */
+.friend-watch,
+.friend-dot {
+  width: 4.4rem;
+}
+/* online: a green dot, a sticker in the box's own green with a paper edge */
+.friend-dot {
+  display: grid;
+  place-items: center;
+  --fill: var(--fw);
+  --stroke: var(--paper);
 }
 .friend-watch:active {
   transform: scale(0.88);
@@ -7536,13 +7547,23 @@ button:disabled > .haptic-switch {
   --fill: var(--c2);
   --stroke: var(--c);
 }
+/* (a match you won, or lost: the icon in the color the end of a game says it in, "You Win!"'s
+   yellow or "You Lose"'s purple, each theme's own: see .result-title) */
+.mh-kind.won {
+  --fill: var(--p3);
+  --stroke: var(--paper);
+}
+.mh-kind.lost {
+  --fill: var(--sad);
+  --stroke: var(--paper);
+}
 .mh-players {
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
   min-width: 0;
 }
-/* each player: their avatar (the winner's in yellow, the rest in green), name and MMR */
+/* each player: their avatar (the winner's a trophy), name and MMR */
 .mh-player {
   display: flex;
   align-items: center;
@@ -7553,8 +7574,9 @@ button:disabled > .haptic-switch {
   --fill: var(--fw3);
   --stroke: var(--fw);
 }
-/* (the winner's trophy keeps the usual look: yellow in a white edge) */
-.mh-player.won {
+/* (the trophy of a match you won has the usual look, yellow in a white edge; anyone else's
+   is drawn as the avatars are) */
+.mh-player.won.you {
   --fill: var(--p3);
   --stroke: var(--paper);
 }
@@ -7588,10 +7610,11 @@ button:disabled > .haptic-switch {
 .mh-delta.down {
   color: var(--p2);
 }
+/* (how long ago, in the size the Friends box above it says "Active 7d ago" in: see .friend-status) */
 .mh-when {
   padding-right: 0.4rem;
   color: var(--fw);
-  font: 700 1.6rem/1.2 var(--text);
+  font: 700 1.3rem/1.2 var(--text);
   white-space: nowrap;
 }
 .mh-rule {
@@ -7729,6 +7752,13 @@ button:disabled > .haptic-switch {
   color: var(--ct);
   --fill: var(--c2);
   --stroke: var(--c);
+}
+/* (under a pointer, a tab that is not the one showing lifts, as the stickers to press at the
+   table do; pressed, it gives as before) */
+@media (hover: hover) {
+  .aces-tab:hover:where(:not(.on)) {
+    transform: translateY(-0.2rem) scale(1.06);
+  }
 }
 .aces-tab:active {
   transform: scale(0.96);
@@ -8550,6 +8580,106 @@ button.mt-player:active {
   color: var(--fw);
 }
 
+/* ---------- friends, beside the table (large screens) ----------
+   A slim list of your friends, to the right of the table, across from the action bar (see
+   boardFriendsHtml in board.js): avatar, name, and one mark (binoculars for someone in a
+   game, a green dot for someone online, none for someone who is not). Only where there is room for it: a screen wide
+   enough that the table's own width leaves a column free on each side. */
+.board-friends {
+  display: none;
+}
+@media (min-width: 900px) and (min-aspect-ratio: 1/1) {
+  .board-friends:not([hidden]) {
+    /* (as tall as the action bar across the table: board.js sets its height; the list
+       scrolls inside it when there are more friends than that has room for) */
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    position: absolute;
+    /* (as far to the right of what is on the table as the action bar is to its left) */
+    left: calc(100% - (62rem - 42.4rem) / 2 + 3.6rem);
+    top: 50%;
+    translate: 0 -50%;
+    /* (slim, and slimmer still where the screen leaves less than that beside the table) */
+    width: min(19.6rem, (100vw - 42.4rem) / 2 - 3.6rem - 1.2rem);
+    padding: 1.7rem 1rem 1rem 0.8rem;
+    box-shadow: 0.3rem 0.3rem 0 var(--shadow);
+  }
+  .board-friends > .box-label {
+    left: 1.2rem;
+  }
+  .bf-list {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    /* (a list that scrolls cuts off what hangs past it: the stickers' edges and shadows are
+       given the room inside it, and the list is drawn that much wider to stay where it was) */
+    padding: 0.4rem 0.9rem 0.6rem 0.5rem;
+    margin: -0.4rem -0.9rem -0.6rem -0.5rem;
+  }
+  .bf-list::-webkit-scrollbar {
+    display: none;
+  }
+  .bf-row {
+    flex: none;
+  }
+  .bf-row {
+    display: grid;
+    /* (an avatar's edge and shadow reach past its shape: its column is wider than it is drawn) */
+    /* (and the mark's column as wide as the wider mark, the binoculars: each mark stands in
+       the middle of it, so the dots and the binoculars are in one line down the list) */
+    grid-template-columns: 3.2rem minmax(0, 1fr) 3.6rem;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.9rem;
+    color: var(--fw-text);
+    font: 700 1.45rem/1.2 var(--text);
+    --fill: var(--fw3);
+    --stroke: var(--fw);
+  }
+  .bf-row b {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bf-ava,
+  .bf-state {
+    display: grid;
+    place-items: center;
+  }
+  /* (online: a green dot, in the panel's own green with a paper edge) */
+  .bf-row.online .bf-state {
+    --fill: var(--fw);
+    --stroke: var(--paper);
+  }
+  /* (not online: their avatar faded and greyed, in its colors alone, as in the Play tab's
+     Friends box (see .friend-row.offline), and their name quieter) */
+  .bf-row.offline {
+    color: color-mix(in srgb, var(--fw-text) 55%, var(--c2));
+  }
+  .bf-row.offline .bf-ava {
+    --fill: var(--c2);
+    --stroke: color-mix(in srgb, var(--c) 45%, var(--c2));
+    --shadow: rgb(0 0 0 / calc(var(--shadow-alpha) * 0.75));
+  }
+  @supports (color: oklch(from red l c h)) {
+    .bf-row.offline .bf-ava {
+      --fill: color-mix(in srgb, oklch(from var(--c2) l calc(c * 0.4) h) 75%, var(--c2));
+      --stroke: color-mix(in srgb, oklch(from var(--c) l calc(c * 0.4) h) 75%, var(--c2));
+    }
+  }
+  /* (in a game: binoculars, in Watch's orange) */
+  .bf-row.playing .bf-state {
+    --fill: var(--s4b, var(--fw3));
+    --stroke: var(--s4, var(--fw));
+  }
+}
+
 /* ---------- a player's profile (its own page, or a sheet at the table) ---------- */
 .profile-body {
   display: flex;
@@ -8598,6 +8728,19 @@ button.mt-player:active {
 .profile-rows .board-row {
   animation: none;
 }
+/* A profile just opened (profileEnter, in tabs.js): what is on it comes in from the top
+   down, one thing after another (--p: its turn), as a tab's rows and cards do. Their avatar
+   pops as it arrives; the cards pop for themselves, one by one from their grid's turn. */
+.profile-body.entering > .enters,
+.profile-body.entering .profile-rows .board-row {
+  animation: row-in 0.45s var(--spring) calc(min(var(--p, 0), 14) * 55ms + 60ms) both;
+}
+.profile-body.entering .profile-ava {
+  animation: card-pop 0.5s var(--spring) 60ms both;
+}
+.profile-body.entering .record-slot {
+  animation-delay: calc(min(var(--p, 0), 14) * 55ms + min(var(--i), 9) * 45ms + 60ms);
+}
 .profile-rows .rate small {
   margin-left: 0.3rem;
 }
@@ -8631,6 +8774,11 @@ button.mt-player:active {
 }
 .profile-sheet .tab-title.section {
   margin-top: 1.2rem;
+}
+/* (a player's page is as wide as the home screen, which your own, the You tab, is on: not
+   the wider frame other pages that scroll are given) */
+.page.scroll.profile-page {
+  max-width: 48rem;
 }
 .profile-page > [data-profile-holder] {
   padding-bottom: 3rem;
@@ -8766,6 +8914,9 @@ button.mt-player:active {
   will-change: auto;
 }
 :root.low-fps .tab-pane :is(.leader-list .board-row, .record-slot, .puzzle-hand .example-card, .pb-row, .friend-row, .mh-row, .watch-card) {
+  animation: none;
+}
+:root.low-fps .profile-body.entering :is(.enters, .profile-rows .board-row, .profile-ava, .record-slot) {
   animation: none;
 }
 
@@ -9467,10 +9618,14 @@ button.record-card {
   color: var(--ct);
   text-align: center;
   cursor: pointer;
-  transition: transform 0.28s var(--spring);
+  transition:
+    transform 0.28s var(--spring),
+    box-shadow 0.2s;
 }
 button.record-card:active {
   transform: scale(0.97);
+  box-shadow: none;
+  transition-duration: 0.08s;
 }
 
 /* a best that is the all-time record: a yellow trophy and the words, at the card's foot */
@@ -9726,6 +9881,38 @@ section.panel.stats-card {
   z-index: 4;
   pointer-events: none;
   transition: transform 0.25s var(--spring);
+}
+/* carried (held, then dragged: see tabs.js): over everything and lifted off the page, moved
+   and leaned by its springs as a card carried at the table is, never in the pointer's way,
+   and without the outline of one picked up */
+.deck-card.dragging {
+  z-index: 60;
+  pointer-events: none;
+}
+/* (let go: over the others until it is back in its place) */
+.deck-card.returning {
+  z-index: 55;
+}
+/* while a card of Your Deck is pressed or carried, nothing on the page is selected as text */
+:root.carrying,
+:root.carrying body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.deck-card.dragging::after {
+  content: none;
+}
+.deck-card.dragging > .card {
+  filter: drop-shadow(0.3rem 0.5rem 0 var(--shadow));
+}
+/* (the card it would swap with, let go here) */
+.deck-card.target.over::before {
+  background: color-mix(in srgb, var(--p1) 34%, transparent);
+  border-style: solid;
+}
+.deck-card.target.over::after {
+  transform: translate(-50%, -50%) scale(1.25);
 }
 button.deck-card {
   padding: 0;
@@ -10499,7 +10686,12 @@ button.st-status.st-watch:active {
 .tutor-values .example-card > .card {
   transform: scale(0.45);
 }
-/* (its rank is all such a small card says: set large, to be read at a glance) */
+/* (its rank is all such a small card says: set large, to be read at a glance; and a little
+   further in from the card's edges than the table's smaller rank is, so that it does not
+   sit hard against the border) */
+.tutor-values .marks {
+  padding: 1.75rem 1.3rem;
+}
 .tutor-values .corner {
   align-self: flex-start;
   width: auto;
@@ -10512,8 +10704,8 @@ button.st-status.st-watch:active {
   align-self: center;
 }
 .tutor-values .corner b {
-  font-size: 3.4rem;
-  letter-spacing: -0.14rem;
+  font-size: 3rem;
+  letter-spacing: -0.12rem;
 }
 .tutor-values .marks.edge .corner b {
   -webkit-text-stroke-width: 1.2rem;
@@ -10585,6 +10777,10 @@ button.st-status.st-watch:active {
 /* (not out yet: there, but dimmed; pressed, it says how long there is to go) */
 /* (but for the pill, and the unseen switch over the button that plays its tap on an iPhone:
    see .haptic-switch, which half shown lay over the button as a grey toggle) */
+/* with no connection, the ways to play that need the site are dimmed (Play Solo is not: see offline.js) */
+.btn.start-mode.offline > :not(.race-limited, .badge, .haptic-switch) {
+  opacity: 0.5;
+}
 .btn.race-mode.locked > :not(.race-limited, .haptic-switch) {
   opacity: 0.5;
 }

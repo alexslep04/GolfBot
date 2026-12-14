@@ -65,6 +65,29 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(matches[1]['points'], [-2, 11])
         self.assertEqual(matches[1]['rounds'], old['rounds'])
 
+    def test_your_matches_are_your_accounts_whichever_browser_they_were_played_in(self):
+        """Signed in, a match played on another device (or in the browser, and looked at from
+        the Home Screen app) is yours: it is listed with your own, and your seat is marked."""
+        self.room.participants = [{'id': 'account:alex', 'kind': 'account', 'display_name': 'Alex', 'unique_name': 'alex'},
+                                  {'id': 'browser:' + browser_key('guest-token')[:32], 'kind': 'guest', 'display_name': 'Guest'}]
+        self.finish([4, 10])
+        mine = lambda token, player=None: self.store.history.for_browser(token, mine=True, player=player)
+        # the browser it was played in, as ever; another browser of the same account's, by the account
+        self.assertEqual([match['viewer'] for match in mine('host-token')], [0])
+        self.assertEqual([match['viewer'] for match in mine('guest-token')], [1])
+        self.assertEqual(mine('alexs-phone'), [])
+        self.assertEqual([(match['names'], match['viewer']) for match in mine('alexs-phone', 'account:alex')], [(['Alex', 'Guest'], 0)])
+        # (the seat this browser sat in comes first: two accounts at one device are not mixed up)
+        self.assertEqual(mine('guest-token', 'account:alex')[0]['viewer'], 1)
+        # nobody else's: another account, or a signed-in stranger looking from their own browser
+        self.assertEqual(mine('outsider', 'account:someone-else'), [])
+        # everyone's list marks the account's seat too, and nobody's for a stranger
+        self.assertEqual(self.store.history.for_browser('alexs-phone', player='account:alex')[0]['viewer'], 0)
+        self.assertIsNone(self.store.history.for_browser('outsider', player='account:someone-else')[0]['viewer'])
+        payload = json.dumps(mine('alexs-phone', 'account:alex'))
+        for forbidden in ('host-token', 'guest-token', browser_key('host-token')):
+            self.assertNotIn(forbidden, payload)
+
     def test_shared_history_viewer_labels_and_no_card_or_session_secrets(self):
         self.finish([4, 10])
         others = self.store.history.for_browser('outsider')

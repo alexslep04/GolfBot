@@ -50,6 +50,7 @@ import puzzle as daily_puzzle
 import rule_puzzles
 import puzzle_race
 import flags as achievements
+import offline_bundle
 from claims import FlagClaims
 from friends import Friends
 
@@ -2597,6 +2598,18 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         return Response((ROOT / 'web' / 'sw.js').read_text(encoding='utf-8'), media_type='application/javascript',
                         headers={'Cache-Control': 'no-cache'})
 
+    # ---------- playing with no connection ----------
+    # A browser keeps the page's files, this checkout's game code and a Python to run it,
+    # and plays solo games by itself when the site cannot be reached (see offline_bundle.py).
+    @app.get("/api/offline")
+    async def offline_manifest():
+        return await asyncio.to_thread(offline_bundle.manifest, emote_versions())
+
+    @app.get("/api/offline/python")
+    async def offline_python():
+        # (asked for by its version, ?v=, which the page keeps it under: see web/offline.js)
+        return await asyncio.to_thread(offline_bundle.python_bundle)
+
     @app.get("/health")
     async def health():
         return {"status": "ok", "patch": PATCH_VERSION, "commit": commit, "playing": games_in_play()}
@@ -2830,7 +2843,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                             mine: bool = False, limit: int = Query(default=50, ge=1, le=50)):
         """Saved matches, newest first. `kind` keeps one sort: games against Golfbot,
         tournament matches, or everything else (tables between players); `mine`, only your own."""
-        matches = store.history.for_browser(session_for(request).token, limit=limit + 1, offset=offset, kind=kind, mine=mine)
+        session = session_for(request)
+        # (signed in, your matches are your account's, whichever device or browser they were played on)
+        player = 'account:' + session.account['id'] if session.account else None
+        matches = store.history.for_browser(session.token, limit=limit + 1, offset=offset, kind=kind, mine=mine, player=player)
         if mine:
             # your recent matches (the Play tab) show everyone's MMR beside their name
             for match in matches[:limit]:
@@ -5557,4 +5573,6 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     return host
 
 
-app = create_app(Store(os.environ.get("GOLFBOT_HISTORY_DB", ROOT / "data" / "matches.sqlite3")))
+# (A browser playing offline loads this module for its tables and rules alone, with no
+# site to serve: see offline_table.py.)
+app = None if os.environ.get("GOLFBOT_OFFLINE") else create_app(Store(os.environ.get("GOLFBOT_HISTORY_DB", ROOT / "data" / "matches.sqlite3")))

@@ -489,12 +489,28 @@ function dismissToast(translate = "0px calc(100% + 4rem)") {
 const SESSION_LOST = /^(Open the home page to create a session|Refresh the page and try again)\./;
 let reopening = null;
 async function api(url, method = "GET", body, retried = false) {
-  const response = await fetch(appPath(url), {
-    method,
-    credentials: "same-origin",
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  // (a table played in this browser, with no connection, answers for itself: see offline.js;
+  // and with none, a table that can be dealt here is, without asking the site)
+  const local = typeof offlineRoute === "function" ? offlineRoute(url, method, body) || ((navigator.onLine === false || offlineNextPuzzle(url)) && offlineDeal(url, method, body)) : null;
+  if (local) return local;
+  let response;
+  try {
+    response = await fetch(appPath(url), {
+      method,
+      credentials: "same-origin",
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (error) {
+    // the site was never reached: said so in words, and marked for what can go on without it
+    if (typeof unreachable !== "function") throw error;
+    siteReached(false);
+    // (what can be played without the site is dealt in this browser instead)
+    const dealt = offlineDeal(url, method, body);
+    if (dealt) return dealt;
+    throw unreachable();
+  }
+  if (typeof siteReached === "function") siteReached(true);
   let data;
   try {
     data = await response.json();
@@ -2764,6 +2780,7 @@ function applyPreset(preset) {
 async function playSolo() {
   const epoch = tableEpoch;
   if (document.getElementById("username")) saveName(name());
+  // (with no connection, the game is dealt in this browser: see offlineDeal)
   const next = await api("/api/solo", "POST", {
     practice: true,
     best_of: null,
@@ -2847,7 +2864,7 @@ function passPlayPage(step = passStep) {
   if (passStep === 0) {
     show(
       "passplay",
-      `<div class="page scroll">${subHeader("Pass & Play", "friends")}<div class="stack wide">
+      `<div class="page scroll">${subHeader("Pass & Play", typeof offlineNow === "function" && offlineNow() ? "home" : "friends")}<div class="stack wide">
       ${selectField("Players", `data-pass-count aria-label="Number of players"`, [2, 3, 4, 5, 6, 7, 8].map((n) => [n, `${n} players`, n === passPlayers.length]), "person.2.fill")}
       <div class="stack" data-rules-picker>${rulesPicker()}</div>
       <div class="row">${entryButton("data-pass-next", "Choose players")}</div>
@@ -3067,7 +3084,8 @@ async function abandonExisting({confirmed = false} = {}) {
     const leaving = state?.id === roomId ? state : await api(`/api/lobbies/${roomId}/state`);
     // a signed-in player's Practice game is saved to their account, so it just leaves;
     // a guest is offered sign-in first, and a rated table warns about the MMR cost
-    const guestPractice = leaving.practice && !session.account;
+    // (not a game played with no connection: that one is kept on this device, whoever plays it)
+    const guestPractice = leaving.practice && !session.account && !leaving.offline;
     // a Ranked table (or a tournament match) always warns while its series is
     // undecided: leaving loses the series, and the game being played
     const ratedWarning = (leaving.rated || leaving.tournament) && ["playing", "round_over"].includes(leaving.status);
@@ -3176,6 +3194,8 @@ function closeSocket() {
 }
 function connectRoom(id) {
   closeSocket();
+  // (a table played in this browser has no socket: its worker tells the page of Golfbot's moves)
+  if (typeof offlineTable === "function" && offlineTable(id)) return;
   const ws = new WebSocket(
     `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${appPath(`/ws/${id}`)}`,
   );
@@ -3237,6 +3257,12 @@ function accept(next) {
   renderVoidOffer();
   // pass & play: when the turn moves to someone else, the device is handed over
   if (next.local) holdForPass(next);
+  else if (passShown || passPending !== null) {
+    // (another table than the Pass & Play one last sat at: its "pass it on" card is not left up over this one)
+    passShown = passPending = null;
+    clearTimeout(passTimer);
+    document.querySelector(".pass-shade")?.remove();
+  }
   if (next.spectator) {
     // spectators see no hidden cards from any seat, so whose hand sits at the bottom is theirs to pick
     next.viewer = Math.min(watchSeat, next.names.length - 1);
@@ -4136,6 +4162,8 @@ const statNumber = (value) =>
     : new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(
         value,
       );
+/** A record of wins, losses and draws, each count with its letter: "12W-7L-1D". */
+const recordText = (wins, losses, draws) => `${statNumber(wins ?? 0)}W-${statNumber(losses ?? 0)}L-${statNumber(draws ?? 0)}D`;
 const statPercent = (value) =>
   value === null
     ? "—"
@@ -4172,27 +4200,27 @@ function ruleActivationsHtml(entry, scope, named = true) {
 function statsTable(entries, scope, title, color) {
   const rating = (entry, kind) => {
     const shown = entry.ratings?.[kind];
-    return shown ? `${statNumber(shown.rating)}${shown.provisional ? "?" : ""} <small>±${statNumber(shown.rd)} · ${shown.wins}–${shown.losses}–${shown.draws}</small>` : "—";
+    return shown ? `${statNumber(shown.rating)}${shown.provisional ? "?" : ""} <small>±${statNumber(shown.rd)} · ${recordText(shown.wins, shown.losses, shown.draws)}</small>` : "—";
   };
   const first = (wins, games, rate) => (games ? `${statPercent(rate)} <small>(${statNumber(wins)} of ${statNumber(games)})</small>` : "—");
   const metrics = [
     // the two Ranked ratings belong to the player, not to the games selected below
     ...(scope === "overall" && entries.some((entry) => entry.ratings)
       ? [
-          ["MMR (series rating) · W–L–D", (s, entry) => rating(entry, "series")],
-          ["Game rating · W–L–D", (s, entry) => rating(entry, "game")],
+          ["MMR (series rating)", (s, entry) => rating(entry, "series")],
+          ["Game rating", (s, entry) => rating(entry, "game")],
         ]
       : []),
     ["Games played", (s) => statNumber(s.rounds)],
     [
-      "Game record (W–L–D)",
-      (s) => `${s.round_wins}–${s.round_losses}–${s.round_draws}`,
+      "Game record",
+      (s) => recordText(s.round_wins, s.round_losses, s.round_draws),
     ],
     ["Game win rate", (s) => statPercent(s.round_win_rate)],
     [
-      "Series record (W–L–D) · win rate",
+      "Series record · win rate",
       (s) =>
-        `${s.match_wins}–${s.match_losses}–${s.match_draws || 0} · ${statPercent(s.match_win_rate)}`,
+        `${recordText(s.match_wins, s.match_losses, s.match_draws)} · ${statPercent(s.match_win_rate)}`,
     ],
     ["Average points per game", (s) => statNumber(s.average_points)],
     ["Average opponent points", (s) => statNumber(s.average_opponent_points)],
@@ -5239,6 +5267,9 @@ function route() {
   if (invite) return arriveByInvite(decodeURIComponent(invite));
   const id = path.match(/^\/lobby\/([^/]+)$/)?.[1];
   if (id) {
+    // (a game played in this browser, with no connection: sat back down at, where it was left)
+    // (one that was not kept, a puzzle, is simply gone)
+    if (typeof offlineTable === "function" && offlineTable(id)) return offlineSavedId() === id || offlineSeated === id ? resume(id) : home();
     linkedLobby = id; // arrived by its address: an invite link
     return publicLobby(id);
   }
@@ -5290,6 +5321,8 @@ function bootData() {
     ]);
     avatars = avatarInfo.avatars;
     if (boot.queue) presenceState.queue = boot.queue;
+    // (opened with no connection: the table to go back to is the one kept on this device)
+    if (typeof offlineBoot === "function") offlineBoot();
     // (the Puzzle Rush, a limited-time mode: when it is released, and when it goes)
     if (typeof raceWindowTold === "function") raceWindowTold(session.race_window);
     try {
@@ -5331,6 +5364,9 @@ function bootData() {
     }
     await firstPoll;
     autoJoinQueue();
+    // (once the page is up and settled: keep what solo games need to be played with no connection)
+    if (typeof keepForOffline === "function" && navigator.onLine !== false && !navigator.connection?.saveData)
+      setTimeout(() => keepForOffline().catch(() => {}), 3000);
   } catch (error) {
     booted();
     root.innerHTML = `<div class="empty">${e(error.message)}<p>Refresh to reconnect to your server.</p></div>`;

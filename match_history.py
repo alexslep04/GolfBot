@@ -126,19 +126,34 @@ class MatchHistory:
         'pvp': "WHERE NOT COALESCE(json_extract(payload, '$.solo'), 0) AND json_extract(payload, '$.tournament') IS NULL",
     }
 
-    def for_browser(self, token, limit=100, offset=0, kind=None, mine=False):
-        """List everyone's matches (or with `mine`, only this browser's); identify the viewer's seat only if they played."""
+    def for_browser(self, token, limit=100, offset=0, kind=None, mine=False, player=None):
+        """List everyone's matches (or with `mine`, only the viewer's own); identify the viewer's
+        seat only if they played. The viewer is this browser and, signed in, their account
+        (`player`: its player id): a match they played on another device, or in another
+        browser, is theirs as much as one played in this one."""
         key = browser_key(token)
         # (a series voided before a game was finished is saved as the void alone: nothing to list)
         where, params = (self.KINDS.get(kind, '') or "WHERE 1") + " AND json_array_length(json_extract(payload, '$.rounds')) > 0", []
         if mine:
-            where += " AND (host=? OR guest=? OR id IN (SELECT match_id FROM match_seats WHERE browser=?))"
+            where += " AND (host=? OR guest=? OR id IN (SELECT match_id FROM match_seats WHERE browser=?)"
             params = [key, key, key]
+            if player:
+                where += " OR EXISTS (SELECT 1 FROM json_each(json_extract(payload, '$.participants')) WHERE json_extract(value, '$.id')=?)"
+                params.append(player)
+            where += ")"
         with self.lock:
             rows = self.connection.execute("SELECT id, host, guest, payload FROM matches " + where + " ORDER BY COALESCE(json_extract(payload, '$.last_game_ended_at'), (SELECT MAX(json_extract(value, '$.ended_at')) FROM json_each(json_extract(payload, '$.rounds'))), updated) DESC, updated DESC, id LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
             viewers = {match_id: seat for match_id, seat in self.connection.execute('SELECT match_id, seat FROM match_seats WHERE browser=?', (key,))} if key else {}
-        return [{**self._upgrade(json.loads(payload)), "viewer": viewers.get(match_id, (0 if host == key else 1 if guest == key else None) if key else None)}
-                for match_id, host, guest, payload in rows]
+
+        def seat_of(match_id, host, guest, match):
+            """The viewer's seat: the one this browser sat in, or else the one their account did."""
+            seat = viewers.get(match_id, (0 if host == key else 1 if guest == key else None) if key else None)
+            if seat is None and player:
+                seat = next((p for p, who in enumerate(match.get('participants') or []) if isinstance(who, dict) and who.get('id') == player), None)
+            return seat
+
+        matches = [(match_id, host, guest, self._upgrade(json.loads(payload))) for match_id, host, guest, payload in rows]
+        return [{**match, "viewer": seat_of(match_id, host, guest, match)} for match_id, host, guest, match in matches]
 
     def solo_streak(self, token):
         """Games in a row this browser has won against Golfbot, newest first; a loss or draw ends it."""
