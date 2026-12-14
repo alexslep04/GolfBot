@@ -1867,7 +1867,7 @@ function startGameHtml() {
   // (`id` names the sub line, for the queue buttons: renderHomeLive keeps it up to date)
   const mode = (attrs, color, symbol, title, sub, extra = "", id = "") => {
     const [a, b] = twin(symbol);
-    return `<button type="button" class="btn ${color} start-mode" ${attrs}>${a}<span>${title}<span class="sub"${id ? ` id="${id}"` : ""}${id && !sub ? " hidden" : ""}>${sub}</span></span>${b}${extra}</button>`;
+    return `<button type="button" class="btn ${color} start-mode" ${attrs}>${a}<span>${title}${sub || id ? `<span class="sub"${id ? ` id="${id}"` : ""}${id && !sub ? " hidden" : ""}>${sub}</span>` : ""}</span>${b}${extra}</button>`;
   };
   const queued = ["waiting", "offer"].includes(presenceState.queue?.status);
   return `<div class="start-game${startOpen ? " open" : ""}" data-start-game>
@@ -1876,8 +1876,8 @@ function startGameHtml() {
       ${mode('data-nav="friends"', "c-p1", "figure.2", "Play with Friends", "or Pass &amp; Play", `<span id="lobby-count" class="badge" hidden></span>`)}
       ${mode('data-queue-toggle="ranked"', "c-p3", "sparkles", "Play Ranked", queuedIn("ranked") ? e(queueLabel()) : RANKED_SUB, `<span id="queue-count" class="badge" hidden></span>`, "queue-sub")}
       ${mode('data-queue-toggle="quick"', "c-s4", "bolt.fill", "Quick Play", queuedIn("quick") ? e(queueLabel()) : QUICK_PLAY_SUB, `<span id="quick-count" class="badge" hidden></span>`, "quick-sub")}
-      ${mode('data-nav="solo"', "c-p2", "dumbbell.fill", "Play Solo", "Test your skills vs Golfbot")}
-      ${mode("data-rule-puzzles", "c-p4", "puzzlepiece.fill", "Play Puzzles", "One move: find the best play")}
+      ${mode('data-nav="solo"', "c-p2", "dumbbell.fill", "Play Solo", "")}
+      ${mode("data-rule-puzzles", "c-p4", "puzzlepiece.fill", "Play Puzzles", "")}
       ${raceWindowNow().over ? "" : mode("data-race-join", `c-s5 race-mode${raceWindowNow().open ? "" : " locked"}`, "flag.pattern.checkered", "Puzzle Race", raceSub(), `<span class="flag-new race-limited c-p2" data-race-pill>${racePillHtml()}</span><span id="race-count" class="badge" hidden></span>`, "race-sub")}
       ${document.documentElement.dataset?.debug !== undefined ? mode("data-debug-bots", "c-fw", "ladybug.fill", "Debug Table", "You and seven bots") : ""}
     </div>

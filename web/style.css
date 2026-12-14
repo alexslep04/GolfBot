@@ -3080,24 +3080,27 @@ button.tag-rules:active > .tag-in {
   inset: 0;
   background: center / 100% 100% no-repeat;
 }
+/* (both a little quieter than the pictures are drawn: the grain is there, not looked at) */
 .grain::before {
   background-image: url(assets/card-grain-dark.png);
   mix-blend-mode: color-burn;
+  opacity: 0.65;
 }
 .grain::after {
   background-image: url(assets/card-grain-light.png);
   mix-blend-mode: overlay;
+  opacity: 0.65;
 }
 /* (on the dark themes' cards, and a card of a dark color of its own, the same patches
    stand out far more: turned down, to be as quiet there. On each layer, not the holder,
    which must not become a group.) */
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .grain::before,
 .face.front.skin.inked > .grain::before {
-  opacity: 0.3;
+  opacity: 0.2;
 }
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .grain::after,
 .face.front.skin.inked > .grain::after {
-  opacity: 0.5;
+  opacity: 0.33;
 }
 /* The shadow is its own flat layer behind the card, so a tilting or flipping
    card can never dip through it. */

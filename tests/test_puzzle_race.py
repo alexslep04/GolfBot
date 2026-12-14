@@ -116,6 +116,9 @@ class RaceServerTests(unittest.TestCase):
         # (a debug server has it at any time, with a bot to race: nobody else need be there. The
         # bot has no table; the player is sat at theirs at once, and the countdown is on)
         with mock.patch.dict('os.environ', {'GOLFBOT_DEBUG': '1'}):
+            # (tried before the release, not a week on: a table is made by the real clock, and
+            # one a week old by this test's would be put away as idle whenever the server tidied up)
+            self.clock = opens - 600
             joined = self.ann.post('/api/race/join', json={'username': 'Ann'})
             self.assertEqual(joined.status_code, 200)
             seen = joined.json()
