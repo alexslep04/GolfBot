@@ -10540,7 +10540,7 @@ button.st-status.st-watch:active {
   display: none;
 }
 
-/* ---------- Puzzle Race: a limited-time mode (board.js, renderRace; tabs.js, the waiting) ---------- */
+/* ---------- Puzzle Rush: a limited-time mode (board.js, renderRace; tabs.js, the waiting) ---------- */
 /* Its button in Start a Game, with a LIMITED TIME pill on its corner */
 .btn.race-mode {
   position: relative;

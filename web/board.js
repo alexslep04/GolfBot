@@ -512,7 +512,7 @@ function mountBoard() {
     <section class="b-top">
       <div class="race-panel" data-race hidden></div>
       <div class="b-main">
-        <div class="tag race-bar c-s5" data-race-bar hidden><span class="tag-in"><span class="race-title">${tilted("flag.pattern.checkered", 26, { key: "race-flag" })}<span>Puzzle Race</span></span></span></div>
+        <div class="tag race-bar c-s5" data-race-bar hidden><span class="tag-in"><span class="race-title">${tilted("flag.pattern.checkered", 26, { key: "race-flag" })}<span>Puzzle Rush</span></span></span></div>
         <button type="button" class="tag tag-rules" data-rules-for="opp"><span class="tag-in"><span class="txt"></span><span class="icons"></span></span></button>
         <div class="hand" data-hand="opp">${hand("opp", HAND_TILT[1])}</div>
       </div>
@@ -657,7 +657,7 @@ function boardView() {
     me = state.viewer,
     opp = opponentSeat();
   // (each card in the custom design of the player it belongs to: see tableSkin)
-  // (a Puzzle Race that has not started: every card lies face down, and the puzzle's own are
+  // (a Puzzle Rush that has not started: every card lies face down, and the puzzle's own are
   // turned over as the countdown ends)
   const down = typeof raceNotYet === "function" && raceNotYet(state.puzzle?.race);
   const hand = (player) =>
@@ -2233,7 +2233,7 @@ function renderRulePuzzle(holder, info, last) {
 function puzzleLevelBadgeHtml(level, { color = "c-p3", live = false } = {}) {
   return `<span class="pz-level-badge ${color}" role="img" aria-label="Level ${level}"><span class="pz-level-word">${stickerText("level", { key: "pz-level-word" })}</span><span class="pz-level-num"${live ? " data-pz-num" : ""}>${stickerText(String(level), { split: true, key: "pz-level-num" })}</span></span>`;
 }
-/* ---------- Puzzle Race (see puzzle_race.py; the waiting for one is in tabs.js) ----------
+/* ---------- Puzzle Rush (see puzzle_race.py; the waiting for one is in tabs.js) ----------
    A race is played at a puzzle's table, but nobody is across it: a puzzle is one move, and
    PuzzleBot makes none. So its side of the table is put away, and the race stands there
    instead: how long is left, and everyone's points, the leader first. Each puzzle played
@@ -2570,7 +2570,7 @@ function renderRaceResult(holder, race) {
       .join("");
     const sticker = (attrs, symbol, label) => `<button type="button" class="close-btn c-fw" ${attrs}>${icon(symbol, 30)}<span>${label}</span></button>`;
     const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
-    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result race-result" role="dialog" aria-label="Race result" style="--t:-${lag}s">${heading}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle Race · ${raceLength(race.duration)}</p><div class="list leader-list race-final">${rows}</div><div class="stack"><div class="summary-actions">${sticker("data-leave", "rectangle.portrait.and.arrow.right", "Quit")}<button type="button" class="btn c-s5 summary-main" data-race-again>${tilted("flag.pattern.checkered", 28)}<span>${padTag("y")}Race again</span></button>${sticker('data-summary-toggle aria-label="View the board"', "binoculars.fill", "View")}</div></div></div>${summaryEmotesHtml()}</section>`;
+    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result race-result" role="dialog" aria-label="Race result" style="--t:-${lag}s">${heading}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle Rush · ${raceLength(race.duration)}</p><div class="list leader-list race-final">${rows}</div><div class="stack"><div class="summary-actions">${sticker("data-leave", "rectangle.portrait.and.arrow.right", "Quit")}<button type="button" class="btn c-s5 summary-main" data-race-again>${tilted("flag.pattern.checkered", 28)}<span>${padTag("y")}Race again</span></button>${sticker('data-summary-toggle aria-label="View the board"', "binoculars.fill", "View")}</div></div></div>${summaryEmotesHtml()}</section>`;
   });
   fitSummary();
 }
@@ -4003,7 +4003,7 @@ function renderPuzzleTip() {
       localStorage.setItem(puzzleHelpKey(), "1");
     } catch {}
   }
-  // (not in a Puzzle Race: there is no time to read it)
+  // (not in a Puzzle Rush: there is no time to read it)
   const show = page === "room" && state?.puzzle && !state.puzzle.race && !state.spectator && !over && !prefs.hideTips && !puzzleHelpSeen() && sheetRoot.hidden;
   const gear = show ? board.el?.querySelector("[data-game-menu]") : null;
   if (!gear) {

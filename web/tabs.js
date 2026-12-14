@@ -1322,7 +1322,7 @@ async function homeClick(button, data, event) {
     // pressed before the mode is out, it says how long there is to go)
     const out = raceWindowNow();
     if ("raceJoin" in data && raceWaiting()) await leaveRace();
-    else if (!out.open) toast(out.over ? "Puzzle Race has ended." : `Puzzle Race unlocks in ${raceUnlockWords(out.opensIn)}.`);
+    else if (!out.open) toast(out.over ? "Puzzle Rush has ended." : `Puzzle Rush unlocks in ${raceUnlockWords(out.opensIn)}.`);
     else await joinRace();
     return true;
   }
@@ -1567,7 +1567,7 @@ async function startRulePuzzle() {
   if (here) accept(next);
   else if (epoch === tableEpoch) enterRoom(next);
 }
-/* ---------- Puzzle Race: a limited-time mode (see puzzle_race.py) ----------
+/* ---------- Puzzle Rush: a limited-time mode (see puzzle_race.py) ----------
    Two or more players, the same rule puzzles, two minutes: the most points wins. Joining
    puts you in the queue for the race that is gathering, shown as the other queues are: a
    pill at the top, with Leave on it. Once there are two, everyone is sat at a table of
@@ -1638,14 +1638,15 @@ let raceLobby = null, // the race being queued for, as last told (null: not in i
   raceTimer = 0;
 /** Whether this player is in the queue for a race (not yet sat at a table for one). */
 const raceWaiting = () => !!raceLobby && ["gathering", "countdown"].includes(raceLobby.status) && !raceLobby.room_id;
-/** What the Puzzle Race button says under its name: what the mode is, or that you are queued for it. */
+/** What the Puzzle Rush button says under its name: what the mode is, or that you are queued for it. */
 const raceSub = () => (raceWaiting() ? "In queue… tap to leave" : RACE_SUB);
 /** The race's queue, drawn wherever a queue is: the pill, and its button in Start a Game. */
 function paintRaceQueue() {
   renderQueueBanner();
   const sub = document.getElementById("race-sub");
   if (sub && sub.textContent !== raceSub()) sub.textContent = raceSub();
-  renderStartLabel();
+  // (and the counts of who is waiting, on its button, Start a Game and the Play tab: with you among them)
+  renderHomeLive();
 }
 /** Join the queue for the race that is gathering (leaving any table, and any other queue, you were in). */
 async function joinRace() {
@@ -1689,11 +1690,16 @@ async function followRace(race) {
     return;
   }
   raceLobby = ["gathering", "countdown"].includes(race.status) ? race : null;
-  if (raceWaiting()) raceTimer = setInterval(pollRace, 1000);
+  if (raceWaiting()) {
+    raceTimer = setInterval(pollRace, 1000);
+    // (who is waiting is known here before the server next says: you, at the least)
+    presenceState.race_waiting = Math.max(1, race.players?.length || 0);
+  }
   paintRaceQueue();
 }
 /** Leave the race's queue. */
 async function leaveRace() {
+  if (raceWaiting()) presenceState.race_waiting = Math.max(0, (presenceState.race_waiting || 0) - 1);
   raceLobby = null;
   clearInterval(raceTimer);
   paintRaceQueue();
@@ -1878,7 +1884,7 @@ function startGameHtml() {
       ${mode('data-queue-toggle="quick"', "c-s4", "bolt.fill", "Quick Play", queuedIn("quick") ? e(queueLabel()) : QUICK_PLAY_SUB, `<span id="quick-count" class="badge" hidden></span>`, "quick-sub")}
       ${mode('data-nav="solo"', "c-p2", "dumbbell.fill", "Play Solo", "")}
       ${mode("data-rule-puzzles", "c-p4", "puzzlepiece.fill", "Play Puzzles", "")}
-      ${raceWindowNow().over ? "" : mode("data-race-join", `c-s5 race-mode${raceWindowNow().open ? "" : " locked"}`, "flag.pattern.checkered", "Puzzle Race", raceSub(), `<span class="flag-new race-limited c-p2" data-race-pill>${racePillHtml()}</span><span id="race-count" class="badge" hidden></span>`, "race-sub")}
+      ${raceWindowNow().over ? "" : mode("data-race-join", `c-s5 race-mode${raceWindowNow().open ? "" : " locked"}`, "flag.pattern.checkered", "Puzzle Rush", raceSub(), `<span class="flag-new race-limited c-p2" data-race-pill>${racePillHtml()}</span><span id="race-count" class="badge" hidden></span>`, "race-sub")}
       ${document.documentElement.dataset?.debug !== undefined ? mode("data-debug-bots", "c-fw", "ladybug.fill", "Debug Table", "You and seven bots") : ""}
     </div>
     <button type="button" class="btn start-btn c-p3${startOpen ? " dimmed" : ""}" data-start-toggle aria-expanded="${startOpen}" aria-controls="start-modes">${startOpen ? `<span>Close</span>` : `${twin("figure.golf")[0]}<span>Start a Game${queued ? `<span class="sub">${e(queueStartLabel())}</span>` : ""}</span>${twin("figure.golf")[1]}${startCorner()}`}</button>

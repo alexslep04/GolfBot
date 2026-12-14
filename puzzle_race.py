@@ -1,4 +1,4 @@
-"""Puzzle Race: a limited-time mode where two or more players race each other at rule puzzles.
+"""Puzzle Rush: a limited-time mode where two or more players race each other at rule puzzles.
 
 Everyone in a race is dealt the same puzzles in the same order, each at a table of their
 own, and plays them at their own pace for DURATION seconds. A puzzle is one move, marked

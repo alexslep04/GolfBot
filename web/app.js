@@ -818,7 +818,7 @@ function queueLabel() {
 }
 // the two queues: Ranked (a rated series of five) and Quick Play (casual games, one after
 // another, nothing at stake); a player waits in one at a time
-const QUEUE_NAMES = { ranked: "Ranked", quick: "Quick Play", race: "Puzzle Race" };
+const QUEUE_NAMES = { ranked: "Ranked", quick: "Quick Play", race: "Puzzle Rush" };
 const QUICK_PLAY_SUB = "Nothing at stake!";
 const RANKED_SUB = "Play a series, gain MMR!";
 /** Which queue the player is in, or has a match offered from: "Ranked" or "Quick Play". */
@@ -835,9 +835,9 @@ function queueStartLabel() {
   const label = queueLabel();
   return label ? `${queueModeName()} · ${label}` : "";
 }
-/** How many are waiting to play, in both queues together. */
+/** How many are waiting to play: in both queues together, and for a Puzzle Rush to start. */
 function queueWaiting() {
-  return (presenceState.queue_size || 0) + (presenceState.quick_queue_size || 0);
+  return (presenceState.queue_size || 0) + (presenceState.quick_queue_size || 0) + (presenceState.race_waiting || 0);
 }
 /** The count on a home button's corner (hidden at zero). */
 function setCount(id, count, label) {
@@ -859,8 +859,8 @@ function renderHomeLive() {
   const ranked = presenceState.queue_size || 0;
   const quick = presenceState.quick_queue_size || 0;
   const waiting = queueWaiting();
-  // (each queue's count on its own button; both together on Start a Game while it is
-  // closed, and on the Play tab's icon)
+  // (each queue's count on its own button; all of them together, with those waiting for a
+  // Puzzle Rush, on Start a Game while it is closed and on the Play tab's icon)
   setCount("queue-count", ranked, `${ranked} ${ranked === 1 ? "player" : "players"} in the Ranked queue`);
   setCount("quick-count", quick, `${quick} ${quick === 1 ? "player" : "players"} waiting for Quick Play`);
   for (const id of ["queue-count-start", "queue-count-tab"]) setCount(id, waiting, `${waiting} ${waiting === 1 ? "player" : "players"} in queue`);
@@ -869,7 +869,7 @@ function renderHomeLive() {
   // the same count on Spectate: games in play you could watch
   const watchable = presenceState.spectatable_games || 0;
   setCount("spectate-count", watchable, `${watchable} ${watchable === 1 ? "game" : "games"} to watch`);
-  // (how many are waiting for a Puzzle Race to start, on its button)
+  // (how many are waiting for a Puzzle Rush to start, on its button)
   const racers = presenceState.race_waiting || 0;
   setCount("race-count", racers, `${racers} ${racers === 1 ? "player" : "players"} waiting to race`);
   // (and what is new on Aces since it was last looked at, on its tab)
@@ -879,7 +879,7 @@ function renderHomeLive() {
 function renderQueueBanner() {
   const banner = document.getElementById("queue-banner");
   // (a match being accepted for the player shows as the queue still does: see quietOffer;
-  // and the queue for a Puzzle Race is drawn as the other two are: see tabs.js)
+  // and the queue for a Puzzle Rush is drawn as the other two are: see tabs.js)
   const queue = typeof raceWaiting === "function" && raceWaiting() ? { status: "waiting", mode: "race" } : shownQueue();
   const onBoard = page === "room" && !!state?.game;
   const offering = queue?.status === "offer";
@@ -1157,7 +1157,7 @@ function queuePillHtml(queue, compact = false) {
   const race = queue.mode === "race";
   const name = queueModeName(queue);
   // (each queue's pill in the color of its button in Start a Game: Ranked's yellow, Quick Play's
-  // orange, the Puzzle Race's blue)
+  // orange, the Puzzle Rush's blue)
   const color = quick ? "c-s4" : race ? "c-s5" : "c-p3";
   const tint = quick ? " quick" : race ? " race" : "";
   const leave = `<button type="button" class="act side-act queue-leave" ${race ? "data-race-leave" : "data-queue-leave"} aria-label="Leave the ${name} queue"><span class="act-ico">${icon("rectangle.portrait.and.arrow.right", 24, { sw: 3.4 })}</span><span class="side-label">Leave</span></button>`;
@@ -1179,7 +1179,7 @@ function queuePillHtml(queue, compact = false) {
 }
 /** Join a queue: Ranked (the default) or Quick Play. In the other one already, this one takes its place. */
 async function joinQueue(mode = "ranked") {
-  // (one queue at a time: out of a Puzzle Race's, into this one)
+  // (one queue at a time: out of a Puzzle Rush's, into this one)
   if (typeof raceWaiting === "function" && raceWaiting()) await leaveRace();
   saveName(name());
   presenceState.queue = await api("/api/queue/join", "POST", {
@@ -1374,7 +1374,7 @@ async function pollPresence() {
     if (typeof raceWindowTold === "function") raceWindowTold(presenceState.race_window);
     // a tournament match that is ready takes its players to their table
     await followTournament();
-    // (a Puzzle Race waited for from before this page was opened, or one that has started)
+    // (a Puzzle Rush waited for from before this page was opened, or one that has started)
     if (typeof followRace === "function" && (raceWaiting() || (presenceState.race?.status !== "off" && page !== "room"))) await followRace(presenceState.race);
     // (a match the player was never shown, called off or declined: they are still in the queue,
     // as far as they knew they always were, so there is nothing to tell them)
@@ -3118,7 +3118,7 @@ function accept(next) {
     state?.game?.phase !== next.game?.phase ||
     state?.game?.decision_player !== next.game?.decision_player;
   // a game just finished and saved: any flag it earned is announced (see loadMyFlags)
-  // (not a puzzle of a Puzzle Race: nothing of it is saved, and one ends every few seconds)
+  // (not a puzzle of a Puzzle Rush: nothing of it is saved, and one ends every few seconds)
   const finished = state?.id === next.id && state.status === "playing" && ["round_over", "finished"].includes(next.status) && !next.spectator && !next.puzzle?.race;
   state = next;
   if (finished && typeof loadMyFlags === "function") setTimeout(loadMyFlags, 700);
@@ -5160,7 +5160,7 @@ function bootData() {
     ]);
     avatars = avatarInfo.avatars;
     if (boot.queue) presenceState.queue = boot.queue;
-    // (the Puzzle Race, a limited-time mode: when it is released, and when it goes)
+    // (the Puzzle Rush, a limited-time mode: when it is released, and when it goes)
     if (typeof raceWindowTold === "function") raceWindowTold(session.race_window);
     try {
       // signed in, the account's saved display name wins; otherwise this device's

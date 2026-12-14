@@ -770,7 +770,7 @@ class Room:
         last.update({key: told.get(key) for key in ("top", "place", "moves", "value")})
         race = self.puzzle.get("race")
         if race:
-            # (a Puzzle Race's puzzle scores in the race, and is not kept with the player's own)
+            # (a Puzzle Rush's puzzle scores in the race, and is not kept with the player's own)
             last["race_points"] = race.score(self.seats[0], last["best"], last["top3"], time.time())
             self.puzzle["last"] = last
             return
@@ -898,7 +898,7 @@ class RulePuzzleMaker:
     one is there when it is asked for. They are made in a process of their own, one at a
     time; the rules come round in a shuffled order, each once before any comes again.
     (With none kept ahead, a store in memory as the tests use, each is made as it is asked for.)
-    The bank is deep enough to deal a Puzzle Race from (see puzzle_race.py): its players go
+    The bank is deep enough to deal a Puzzle Rush from (see puzzle_race.py): its players go
     through puzzles far faster than they can be made, so a race draws on what is ready."""
     AHEAD = 32
 
@@ -1011,7 +1011,7 @@ class Store:
         self.puzzle_maker = PuzzleMaker(self.puzzles, 1 if str(history_path) == ":memory:" else daily_puzzle.CANDIDATES)
         self.rule_puzzles = rule_puzzles.PuzzleResults(self.history)
         self.rule_puzzle_maker = RulePuzzleMaker(ahead=0 if str(history_path) == ":memory:" else RulePuzzleMaker.AHEAD)
-        # Puzzle Races, gathering, under way or just over: {id: puzzle_race.Race}
+        # Puzzle Rushs, gathering, under way or just over: {id: puzzle_race.Race}
         self.races = {}
         self.friends = Friends(self.history)
         self.friends_changed = 0  # friends made or lost since the server started (see watch_records)
@@ -1398,7 +1398,7 @@ def snapshot(room, token, watch=False):
                            "last": room.puzzle.get("last")}
         state["round"] = room.puzzle.get("count", 1)
         if room.puzzle.get("race"):
-            # (a Puzzle Race: everyone's points, and how long is left; and what its players are
+            # (a Puzzle Rush: everyone's points, and how long is left; and what its players are
             # saying, each from a table of their own)
             state["puzzle"]["race"] = room.puzzle["race"].view(room.seats[0], time.time())
             state["emotes"] = room.puzzle["race"].emotes_for(room.seats[0], time.time())
@@ -1935,7 +1935,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         return {"username": session.username, "room_id": session.room_id if session.room_id in store.rooms else None,
                 "avatar": session.avatar, "account": session.account, "google_client_id": google_client_id,
                 "csrf_token": session.csrf_token, "google_nonce": session.google_nonce, "patch": PATCH_VERSION,
-                # the Puzzle Race, a limited-time mode: when it is released, and when it goes
+                # the Puzzle Rush, a limited-time mode: when it is released, and when it goes
                 "race_window": puzzle_race.window(time.time(), debug_mode()),
                 # this player's own stats profile: their account, or this browser as a guest
                 "player_id": 'account:' + session.account['id'] if session.account else 'browser:' + browser_id(session),
@@ -3483,7 +3483,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             'invited': [store.sessions[item['target']].public_id for item in store.invitations.values()
                         if item['host'] == session.token and item['target'] in store.sessions],
             'queue': queue_view(session),
-            # the Puzzle Race this player is waiting for or in, and how many are waiting for one
+            # the Puzzle Rush this player is waiting for or in, and how many are waiting for one
             'race': await race_seen(session),
             'race_waiting': sum(len(race.players) for race in store.races.values() if race.open),
             'race_window': puzzle_race.window(time.time(), debug_mode()),
@@ -3818,7 +3818,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         session.room_id = room.id
         return snapshot(room, session.token)
 
-    # ---------- Puzzle Race (puzzle_race.py): a limited-time mode ----------
+    # ---------- Puzzle Rush (puzzle_race.py): a limited-time mode ----------
     def race_of(token):
         """The race a player is waiting for or in (the newest, if they have been in several)."""
         found = [race for race in store.races.values() if token in race.players]
@@ -3855,7 +3855,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     def race_room(race, token, spec):
         """A table of their own for one of a race's players, dealt the race's first puzzle."""
         session = store.sessions[token]
-        room = Room(secrets.token_urlsafe(9), "Puzzle Race", rule_puzzles.new_game(spec).rules, None, "host",
+        room = Room(secrets.token_urlsafe(9), "Puzzle Rush", rule_puzzles.new_game(spec).rules, None, "host",
                     True, [token, None], [session.username, "PuzzleBot"], ready=[False, True], wins=[0, 0],
                     participants=[None, {'id': 'bot:puzzlebot', 'kind': 'bot', 'display_name': 'PuzzleBot'}],
                     departed=[False, False], avatars=[session.avatar, PUZZLE_BOT_AVATAR],
@@ -3968,18 +3968,18 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     @app.get("/api/race")
     async def race_state(request: Request):
-        """The Puzzle Race you are waiting for or in. (Asking is being here: a player
+        """The Puzzle Rush you are waiting for or in. (Asking is being here: a player
         waiting for one to start is kept in it for as long as they go on asking.)"""
         return await race_seen(session_for(request))
 
     @app.post("/api/race/join")
     async def race_join(body: Join, request: Request):
-        """Join the Puzzle Race that is gathering (the first to join starts one gathering)."""
+        """Join the Puzzle Rush that is gathering (the first to join starts one gathering)."""
         session = session_for(request)
         out = puzzle_race.window(time.time(), debug_mode())
         if not out["open"]:
             # (a limited-time mode: not before it is released, nor once it has gone)
-            raise HTTPException(403, "Puzzle Race is not out yet." if out["opens_in"] else "Puzzle Race has ended.")
+            raise HTTPException(403, "Puzzle Rush is not out yet." if out["opens_in"] else "Puzzle Rush has ended.")
         await advance_races()
         leave_old(session, 'joining a race')
         set_name(session, body.username)
@@ -4215,7 +4215,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         room = find_room(room_id)
         race = room.puzzle.get("race") if room.puzzle else None
         if race and race.status != "running":
-            # (a Puzzle Race is played only while its time is running: not before it starts, nor after)
+            # (a Puzzle Rush is played only while its time is running: not before it starts, nor after)
             raise HTTPException(409, "The race is over." if race.status == "over" else "The race has not started yet.")
         async with room.lock:
             scored = race and room.status == "playing"
@@ -4301,7 +4301,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                                    **({"seat": seat, "slot": slot, "name": session.username} if watching else {})}
             race = room.puzzle.get("race") if room.puzzle and not watching else None
             if race:
-                # (a Puzzle Race: it is said to everyone in the race, each at a table of their own)
+                # (a Puzzle Rush: it is said to everyone in the race, each at a table of their own)
                 race.emote(session.token, body.emote, time.time() + EMOTE_SECONDS)
             # Cosmetic events must not invalidate a simultaneous card action.
             await broadcast(room)
@@ -4505,7 +4505,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 store.rooms.pop(room.id, None)
                 race = room.puzzle.get("race")
                 if race:
-                    # (a Puzzle Race's table: the race is left with it, and the others in it are told)
+                    # (a Puzzle Rush's table: the race is left with it, and the others in it are told)
                     race.leave(session.token)
                     await tell_race(race)
                 return {"left": True}

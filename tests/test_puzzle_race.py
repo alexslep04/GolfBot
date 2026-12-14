@@ -1,4 +1,4 @@
-"""Puzzle Race: two or more players, the same rule puzzles, the most points when the time is up."""
+"""Puzzle Rush: two or more players, the same rule puzzles, the most points when the time is up."""
 import time
 import unittest
 from contextlib import ExitStack
@@ -101,7 +101,7 @@ class RaceServerTests(unittest.TestCase):
         # before it is released nobody can join; the page is told how long there is to go
         self.clock = opens - 600
         refused = self.ann.post('/api/race/join', json={'username': 'Ann'})
-        self.assertEqual((refused.status_code, refused.json()['detail']), (403, 'Puzzle Race is not out yet.'))
+        self.assertEqual((refused.status_code, refused.json()['detail']), (403, 'Puzzle Rush is not out yet.'))
         told = self.ann.post('/api/presence', json={'username': 'Ann'}).json()['race_window']
         self.assertEqual((told['open'], told['opens_in']), (False, 600.0))
         self.assertEqual(self.ann.get('/api/session').json()['race_window']['open'], False)
@@ -112,7 +112,7 @@ class RaceServerTests(unittest.TestCase):
         # gone: refused again
         self.clock = closes + 5
         gone = self.ann.post('/api/race/join', json={'username': 'Ann'})
-        self.assertEqual((gone.status_code, gone.json()['detail']), (403, 'Puzzle Race has ended.'))
+        self.assertEqual((gone.status_code, gone.json()['detail']), (403, 'Puzzle Rush has ended.'))
         # (a debug server has it at any time, with a bot to race: nobody else need be there. The
         # bot has no table; the player is sat at theirs at once, and the countdown is on)
         with mock.patch.dict('os.environ', {'GOLFBOT_DEBUG': '1'}):
