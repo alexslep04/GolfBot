@@ -1575,8 +1575,8 @@ function splitRecapSheet(recap, preview = false) {
   splitFireworks();
 }
 /**
- * Fireworks over the recap, while it is up: a burst every couple of seconds somewhere over
- * the screen, now and then two in different places, in the game's colors. Light on purpose:
+ * Fireworks over the recap, while it is up: a burst every second or two somewhere over
+ * the screen, often two in different places, in the game's colors. Light on purpose:
  * small sparks that fall and fade, never more than a few bursts at once. The canvas is part
  * of the sheet's markup, so it goes when the sheet is put away; none with motion reduced.
  */
@@ -1591,7 +1591,7 @@ function splitFireworks() {
   const theme = getComputedStyle(document.documentElement);
   const palette = ["--p1", "--p2", "--p3", "--p4", "--fw"].map((name) => theme.getPropertyValue(name).trim()).filter(Boolean);
   const bursts = [];
-  let nextAt = performance.now() + 700,
+  let nextAt = performance.now() + 500,
     dpr = 1;
   const fit = () => {
     dpr = Math.min(devicePixelRatio || 1, 2);
@@ -1603,7 +1603,7 @@ function splitFireworks() {
     // somewhere across the upper part of the screen: over the shade, and the head of the sheet
     const x = innerWidth * (0.15 + Math.random() * 0.7),
       y = innerHeight * (0.08 + Math.random() * 0.5),
-      size = 1.5 * Math.min(1.3, Math.max(0.7, Math.min(innerWidth, innerHeight) / 520)),
+      size = 1.9 * Math.min(1.3, Math.max(0.7, Math.min(innerWidth, innerHeight) / 520)),
       color = palette[Math.floor(Math.random() * palette.length)] || "#fff",
       count = 22 + Math.floor(Math.random() * 12),
       sparks = [];
@@ -1622,8 +1622,8 @@ function splitFireworks() {
     if (now >= nextAt) {
       burst(now);
       // now and then a second one, a beat later, somewhere else
-      if (Math.random() < 0.4) setTimeout(() => canvas.isConnected && burst(performance.now()), 250 + Math.random() * 350);
-      nextAt = now + 1800 + Math.random() * 1600;
+      if (Math.random() < 0.55) setTimeout(() => canvas.isConnected && burst(performance.now()), 250 + Math.random() * 350);
+      nextAt = now + 1100 + Math.random() * 1100;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, innerWidth, innerHeight);

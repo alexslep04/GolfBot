@@ -8013,9 +8013,13 @@ button:disabled > .haptic-switch {
 .split-sheet .split-sat-out p {
   margin: 0;
 }
+/* (in the sheet's text color, not the pale green a sheet's hints take: it has to read
+   against the sheet) */
 .split-sheet .split-next {
   margin: 1.6rem 0 0;
   text-align: center;
+  color: var(--ct);
+  font-weight: 600;
 }
 /* the recap's fireworks: over the shade and the sheet both, and no obstacle to a tap */
 .sheet-shade .fireworks {
