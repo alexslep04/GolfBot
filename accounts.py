@@ -1,12 +1,10 @@
 """Persistent Google identities and opaque local login sessions."""
 import hashlib
-import itertools
 import json
 import re
 import secrets
 import sqlite3
 import time
-import unicodedata
 
 LOGIN_DAYS = 30
 ACCOUNT_COOKIE = 'golf_account'
@@ -25,10 +23,7 @@ def verify_google_token(credential, client_id, nonce):
             or not isinstance(claims.get('sub'), str) or not claims['sub']
             or not secrets.compare_digest(str(claims.get('nonce', '')), nonce)):
         raise ValueError('Invalid Google sign-in.')
-    # who they are to Google (never shown), and their first name there: a unique name is made
-    # from it when the name on this device makes none
-    given = claims.get('given_name') or (claims.get('name') or '').split(' ')[0]
-    return {'sub': claims['sub'], 'given_name': str(given) if given else None}
+    return claims['sub']
 
 
 class Accounts:
@@ -57,16 +52,15 @@ class Accounts:
         return {'id': row[0], 'unique_name': row[1], 'display_name': row[2]} if row else None
 
     def login(self, google_sub):
-        """The account of `google_sub` (made now if they had none), a login token for it, and whether it was made now."""
         with self.lock, self.db:
-            created = self.db.execute('INSERT OR IGNORE INTO accounts (id, google_sub, unique_name, created_at) VALUES (?, ?, NULL, ?)',
-                                      (secrets.token_hex(16), google_sub, time.time())).rowcount == 1
+            self.db.execute('INSERT OR IGNORE INTO accounts (id, google_sub, unique_name, created_at) VALUES (?, ?, NULL, ?)',
+                            (secrets.token_hex(16), google_sub, time.time()))
             row = self.db.execute('SELECT id, unique_name, display_name FROM accounts WHERE google_sub=?', (google_sub,)).fetchone()
             token = secrets.token_urlsafe(32)
             self.db.execute('DELETE FROM account_sessions WHERE expires <= ?', (time.time(),))
             self.db.execute('INSERT INTO account_sessions VALUES (?, ?, ?)',
                             (hashlib.sha256(token.encode()).hexdigest(), row[0], time.time() + LOGIN_DAYS * 86400))
-        return self.public(row), token, created
+        return self.public(row), token
 
     def from_token(self, token):
         if not token or not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
@@ -82,34 +76,9 @@ class Accounts:
                 self.db.execute('DELETE FROM account_sessions WHERE token_hash=?', (hashlib.sha256(token.encode()).hexdigest(),))
 
     def choose_name(self, account_id, name):
-        """Give the account the unique name asked for, if it is one and free."""
         name = name.strip().lower()
         if not UNIQUE_NAME.fullmatch(name):
             raise ValueError('Use 3–12 letters, numbers or underscores for your unique name.')
-        account = self._set_name(account_id, name)
-        if account is None:
-            raise ValueError('That unique name is already taken.')
-        return account
-
-    def assign_name(self, account_id, *wanted):
-        """Give the account a unique name made from the first of `wanted` that makes one: its
-        lowercase letters, numbers and _ (accents dropped to plain letters, anything else left
-        out), numbered when someone has that name; 'golfer' when none makes one. Nobody chooses
-        a unique name: it is their name when they sign in. The account, as public()."""
-        stems = []
-        for name in wanted:
-            plain = unicodedata.normalize('NFKD', str(name or '')).encode('ascii', 'ignore').decode().lower()
-            stem = re.sub(r'[^a-z0-9_]', '', plain)
-            if stem and stem not in stems:
-                stems.append(stem)
-        stem = next((stem for stem in stems if len(stem) >= 3), (stems[0] + '00')[:3] if stems else 'golfer')
-        for n in itertools.count(1):
-            account = self._set_name(account_id, stem[:12] if n == 1 else f'{stem[:12 - len(str(n))]}{n}')
-            if account is not None:
-                return account
-
-    def _set_name(self, account_id, name):
-        """The account with `name` as its unique name, or None when another account has it."""
         with self.lock, self.db:
             row = self.db.execute('SELECT id, unique_name, display_name FROM accounts WHERE id=?', (account_id,)).fetchone()
             if row is None:
@@ -118,8 +87,8 @@ class Accounts:
                 raise ValueError('Your unique name is permanent. Your display name can change each game.')
             try:
                 self.db.execute('UPDATE accounts SET unique_name=? WHERE id=?', (name, account_id))
-            except sqlite3.IntegrityError:
-                return None
+            except sqlite3.IntegrityError as error:
+                raise ValueError('That unique name is already taken.') from error
         return {'id': account_id, 'unique_name': name, 'display_name': row[2]}
 
     def save_display_name(self, account_id, name):

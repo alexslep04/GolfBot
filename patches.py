@@ -21,7 +21,7 @@ PATCH_NOTES = [{
         ]},
         {"title": "Small things", "notes": [
             "On the leaderboards, tap the leader or any row to open that player. Solo shows your best streak with your current one beside it.",
-            "Your unique name is made from your name when you sign in: nothing to choose. Your display name can change any time in Settings.",
+            "A new account's display name starts as its unique name; change it any time in Settings.",
         ]},
     ],
     "changes": [],

@@ -198,11 +198,12 @@ test('Sign in goes straight to Google where it can, and says why where it cannot
   h.run('session.google_client_id="id";session.room_id="room";state=null');said='';
   await h.run('signIn()');assert.match(said,/Leave your current table/);assert.equal(h.run('canSignIn()'),false);
   h.run('session.room_id=null');assert.equal(h.run('canSignIn()'),true);
-  // signed in: the button is the account's (its sheet has Sign out); the unique name came with the account, nothing is chosen
+  // signed in: the button is the account's (its sheet has Sign out); a new account picks its unique name
   h.run('session.account={id:"1",unique_name:"ann"}');
   assert.match(h.run('youPaneHtml()'),/data-account-sheet>.*@ann<span class="sub">Your account/);assert.doesNotMatch(h.run('youPaneHtml()'),/data-signin/);
   h.run('accountSheet()');assert.match(h.nodes.get('sheet').innerHTML,/data-signout/);
-  assert.equal(h.run('typeof uniqueNameSheet'),'undefined');assert.doesNotMatch(fs.readFileSync(path.join(__dirname,'app.js'),'utf8'),/account-name-form|api\/account\/name|data-unique-name/);
+  h.run('session.account={id:"1",unique_name:null}');assert.match(h.run('youPaneHtml()'),/data-unique-name>/);
+  h.run('uniqueNameSheet()');assert.match(h.nodes.get('sheet').innerHTML,/id="account-name-form"/);
   assert.equal(h.run('typeof accountPage'),'undefined');
 });
 
@@ -1612,6 +1613,9 @@ test('an invite link welcomes the player with Google\'s button laid over Sign in
   assert.match(sheet,/@nathan invited you to play Golf/);assert.match(sheet,/Sign in to make an account and you'll be friends right away/);
   assert.match(sheet,/data-signin>.*Sign in to play together<\/button><span class="google-cover" data-google-cover/);
   assert.equal(h.run('mounted'),1); // (Google's button over it as soon as the sheet is up, not whenever the Play tab next redraws)
+  // an account from before that never chose its unique name chooses it here (friends at once then)
+  h.run('session.account={id:"1",unique_name:null}');await h.run('arriveByInvite("nathan")');
+  assert.match(h.nodes.get('sheet').innerHTML,/Choose your unique name and you'll be friends/);assert.match(h.nodes.get('sheet').innerHTML,/data-unique-name>/);assert.doesNotMatch(h.nodes.get('sheet').innerHTML,/data-signin/);
   // inside Instagram's browser Google signs nobody in: the link is copied, to open in Safari or Chrome
   h.run('session.account=null;navigator.userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0"');
   await h.run('arriveByInvite("nathan")');
@@ -1649,18 +1653,4 @@ test('a page whose session the server has lost (it was restarted) opens one agai
   // once: a session the server will not give is given up on, with its reason
   h.context.fetch=async()=>({ok:false,status:401,json:async()=>({detail:'Open the home page to create a session.'})});
   await assert.rejects(h.run('api("/api/presence","POST",{})'),/Open the home page/);
-});
-
-// Signing in: the account comes with its unique name (made from the player's name), so nothing is asked.
-test('Google signing someone in gives them an account that already has its name, says so, and makes the invite link\'s friends',async()=>{
-  const h=harness();const said=[];h.context.toastSaid=t=>{said.push(t);};h.run('toast=t=>toastSaid(t)');
-  const timers=[];h.context.setTimeout=(fn,ms)=>{timers.push([fn,ms]);return 1;};
-  h.run('session={username:"Player",avatar:"a",account:null,csrf_token:"c",room_id:null};page="x";syncPrefs=()=>{};');
-  h.context.localStorage={getItem:(key)=>key==='golf-invited-by'?'nathan':null,setItem(){},removeItem(key){h.context.removed=key;}};
-  h.context.fetch=async(url,options)=>{h.requests.push({url,options});return {ok:true,json:async()=>({username:'Alex',avatar:'a',account:{id:'9',unique_name:'alex',display_name:'Alex'},csrf_token:'c2',google_nonce:'n',room_id:null,invited_by:{unique_name:'nathan',display_name:'Nathan'}})};};
-  await h.run('googleSignedIn({credential:"tok"})');
-  assert.equal(h.requests.at(-1).url,'/golf/api/auth/google');assert.deepEqual(JSON.parse(h.requests.at(-1).options.body),{credential:'tok',invited_by:'nathan',csrf_token:'c'});
-  assert.equal(h.run('session.account.unique_name+" "+session.username'),'alex Alex');assert.equal(h.context.removed,'golf-invited-by');
-  assert.deepEqual(said,['Signed in as @alex']);assert.equal(h.nodes.get('sheet').innerHTML,''); // (no sheet asks anything)
-  timers.find(([,ms])=>ms===1800)[0]();assert.equal(said.at(-1),'You and @nathan are now friends!');
 });

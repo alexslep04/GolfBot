@@ -253,13 +253,15 @@ class VoidReply(BaseModel):
     accept: bool
 
 
-DEFAULT_NAME = "Player"  # a device's name until one is chosen on it
-
-
 class GoogleCredential(BaseModel):
+    credential: str = Field(min_length=1, max_length=8192)
+    csrf_token: str = Field(min_length=1, max_length=128)
+
+
+class AccountName(BaseModel):
+    unique_name: str = Field(min_length=3, max_length=12)
     # the unique name of whoever's invite link brought this player to Golf, if one did
     invited_by: str | None = Field(default=None, max_length=25)
-    credential: str = Field(min_length=1, max_length=8192)
     csrf_token: str = Field(min_length=1, max_length=128)
 
 
@@ -280,7 +282,7 @@ class Logout(BaseModel):
 @dataclass
 class Session:
     token: str
-    username: str = DEFAULT_NAME
+    username: str = "Player"
     room_id: str | None = None
     touched: float = field(default_factory=time.time)
     account: dict | None = None
@@ -2480,10 +2482,9 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             raise HTTPException(401, 'Refresh the page to sign in again.')
         nonce = session.google_nonce
         try:
-            identity = await asyncio.to_thread(verify_google_token, body.credential, google_client_id, nonce)
+            subject = await asyncio.to_thread(verify_google_token, body.credential, google_client_id, nonce)
         except Exception as error:
             raise HTTPException(401, 'Google sign-in could not be verified. Please try again.') from error
-        subject, given_name = identity['sub'], identity.get('given_name')
         if session.nonce_spent or session.google_nonce != nonce:
             raise HTTPException(401, 'Refresh the page to sign in again.')
         def complete_signin(room=None):
@@ -2491,17 +2492,11 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 raise HTTPException(409, 'Your table changed. Please try signing in again.')
             session.nonce_spent = True
             store.accounts.logout(request.cookies.get(ACCOUNT_COOKIE))
-            session.account, login_token, created = store.accounts.login(subject)
+            session.account, login_token = store.accounts.login(subject)
             if session.account.get('display_name'):
                 session.username = session.account['display_name']
             else:
-                # a first sign-in: the name this device goes by, or their first name at Google
-                # when none was ever chosen here
-                set_name(session, given_name if session.username == DEFAULT_NAME and given_name else session.username)
-            if not session.account.get('unique_name'):
-                # nobody chooses a unique name: it is made from their name (see Accounts.assign_name)
-                session.account = store.accounts.assign_name(
-                    session.account['id'], None if session.username == DEFAULT_NAME else session.username, given_name)
+                set_name(session, session.username)
             if room is not None:
                 identity = account_practice_profile(session)
                 store.progression.retain_guest_practice(room.progression_players[0], identity, room.patch)
@@ -2510,18 +2505,44 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 room.practice_account = session.account['id']
                 room.version += 1
                 room.save_practice()
-            return login_token, created
+            return login_token
 
         if practice_room is not None:
             async with practice_room.lock:
-                login_token, created = complete_signin(practice_room)
+                login_token = complete_signin(practice_room)
                 await broadcast(practice_room)
         else:
-            login_token, created = complete_signin()
-        # (brought here by someone's invite link: friends with them, and a new account is a sign-up to their name)
-        invited = accept_invite(session, body.invited_by, signup=created)
+            login_token = complete_signin()
         response.set_cookie(ACCOUNT_COOKIE, login_token, path=request.scope.get('root_path', '') + '/',
                             httponly=True, secure=request.url.scheme == 'https', samesite='lax', max_age=LOGIN_DAYS * 86400)
+        return session_view(session)
+
+    @app.post('/api/account/name')
+    async def choose_unique_name(body: AccountName, request: Request):
+        session = session_for(request)
+        csrf(session, body.csrf_token)
+        if session.account is None:
+            raise HTTPException(401, 'Sign in with Google first.')
+        try:
+            session.account = store.accounts.choose_name(session.account['id'], body.unique_name)
+            store.progression.merge_stay()
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        # a new account's display name starts as its unique name (changed whenever they like)
+        set_name(session, session.account['unique_name'])
+        # (brought here by someone's invite link: friends with them, and a sign-up to their name)
+        invited = accept_invite(session, body.invited_by, signup=True)
+        room = store.rooms.get(session.room_id)
+        if room and room.practice and room.practice_account == session.account['id']:
+            async with room.lock:
+                if room.seats[0] == session.token and not room.departed[0]:
+                    identity = account_practice_profile(session)
+                    room.participants[0] = identity.copy()
+                    room.progression_players[0] = identity
+                    store.progression.profile(identity, room.patch)
+                    room.version += 1
+                    room.save_practice()
+                    await broadcast(room)
         return {**session_view(session), 'invited_by': invited}
 
     def accept_invite(session, inviter_name, signup=False):

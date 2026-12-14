@@ -21,11 +21,11 @@ class PracticeSigninTests(unittest.TestCase):
         return self.store.rooms[response.json()['id']]
 
     def login(self, subject='subject'):
-        with patch('server.verify_google_token', return_value={'sub': subject}):
+        with patch('server.verify_google_token', return_value=subject):
             return self.client.post('/api/auth/google', json={
                 'credential': 'proof', 'csrf_token': self.session['csrf_token']})
 
-    def test_adopts_the_guest_game_under_the_new_account_and_resumes(self):
+    def test_adopts_unnamed_account_then_names_and_resumes(self):
         room = self.practice()
         guest = room.progression_players[0].copy()
         self.store.progression.practice_result('guest-win', guest, 0)
@@ -36,9 +36,8 @@ class PracticeSigninTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         account = response.json()['account']
         identity = 'account:' + account['id']
-        self.assertEqual(account['unique_name'], 'guest')  # (from the name they played under: nothing to choose)
+        self.assertIsNone(account['unique_name'])
         self.assertEqual(room.participants[0]['id'], identity)
-        self.assertEqual(room.participants[0]['unique_name'], 'guest')
         self.assertEqual(room.progression_players[0]['id'], identity)
         self.assertEqual(room.practice_account, account['id'])
         self.assertIs(room.game, game)
@@ -50,6 +49,10 @@ class PracticeSigninTests(unittest.TestCase):
         # A completed guest event cannot become a second account result.
         self.store.progression.practice_result('guest-win', room.progression_players[0], 0)
         self.assertEqual(self.store.progression.profile(room.progression_players[0])['current_streak'], 1)
+        named = self.client.post('/api/account/name', json={
+            'unique_name': 'tester', 'csrf_token': self.session['csrf_token']})
+        self.assertEqual(named.status_code, 200, named.text)
+        self.assertEqual(room.participants[0]['unique_name'], 'tester')
         self.client.post(f'/api/lobbies/{room.id}/leave').raise_for_status()
         saved = self.store.progression.load_practice(account['id'])
         self.assertEqual(saved['room']['participants'][0]['id'], identity)
@@ -120,7 +123,7 @@ class PracticeSigninTests(unittest.TestCase):
         room = self.practice()
         def verify(*args):
             room.rated = True
-            return {'sub': 'subject'}
+            return 'subject'
         with patch('server.verify_google_token', side_effect=verify):
             result = self.client.post('/api/auth/google', json={'credential': 'proof', 'csrf_token': self.session['csrf_token']})
         self.assertEqual(result.status_code, 409)

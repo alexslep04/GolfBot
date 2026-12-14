@@ -14,29 +14,22 @@ from server import Store, create_app
 
 
 class AccountTests(unittest.TestCase):
-    def login(self, client, subject='google-private-sub', given=None, **body):
-        """Sign `client` in as `subject` (whose first name at Google is `given`, when it has one)."""
+    def login(self, client, subject='google-private-sub'):
         session = client.get('/golf/api/session').json()
-        with patch('server.verify_google_token', return_value={'sub': subject, 'given_name': given}) as verify:
-            response = client.post('/golf/api/auth/google', json={'credential': 'test-token', 'csrf_token': session['csrf_token'], **body})
+        with patch('server.verify_google_token', return_value=subject) as verify:
+            response = client.post('/golf/api/auth/google', json={'credential': 'test-token', 'csrf_token': session['csrf_token']})
             self.assertEqual(response.status_code, 200, response.text)
             verify.assert_called_once_with('test-token', 'test.apps.googleusercontent.com', session['google_nonce'])
         return response
 
-    def named(self, client, name):
-        """`client` goes by `name` on its device (as the page tells the server, before any sign-in)."""
-        client.get('/golf/api/session').raise_for_status()
-        client.post('/golf/api/presence', json={'username': name}).raise_for_status()
+    def name(self, client, name):
+        session = client.get('/golf/api/session').json()
+        return client.post('/golf/api/account/name', json={'unique_name': name, 'csrf_token': session['csrf_token']})
 
     def test_google_token_checks_expected_audience_nonce_subject_and_issuer(self):
         claims = {'sub': 'private-subject', 'iss': 'https://accounts.google.com', 'nonce': 'expected'}
         with patch('google.oauth2.id_token.verify_oauth2_token', return_value=claims) as verify:
-            self.assertEqual(verify_google_token('credential', 'client', 'expected'), {'sub': 'private-subject', 'given_name': None})
-            # (their first name at Google, for a unique name when the device's name makes none)
-            verify.return_value = {**claims, 'name': 'Alex Example'}
-            self.assertEqual(verify_google_token('credential', 'client', 'expected')['given_name'], 'Alex')
-            verify.return_value = {**claims, 'name': 'Alex Example', 'given_name': 'Alexander'}
-            self.assertEqual(verify_google_token('credential', 'client', 'expected')['given_name'], 'Alexander')
+            self.assertEqual(verify_google_token('credential', 'client', 'expected'), 'private-subject')
             self.assertEqual(verify.call_args.kwargs['audience'], 'client')
             for invalid in ({**claims, 'nonce': 'wrong'}, {**claims, 'iss': 'attacker'}, {**claims, 'sub': ''}):
                 verify.return_value = invalid
@@ -50,13 +43,11 @@ class AccountTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'history.sqlite3'
             with TestClient(create_app(Store(path), 'test.apps.googleusercontent.com'), base_url='https://sleptsov.dev') as client:
-                self.named(client, 'My Name!')
                 response = self.login(client)
                 cookie = response.headers['set-cookie']
                 for flag in ('HttpOnly', 'Secure', 'SameSite=lax', 'Path=/golf/'):
                     self.assertIn(flag, cookie)
-                # (the unique name is made from their name at sign-in: nothing to choose)
-                self.assertEqual(response.json()['account']['unique_name'], 'myname')
+                self.assertEqual(self.name(client, 'My_Name').json()['account']['unique_name'], 'my_name')
                 account_id = response.json()['account']['id']
                 login_cookie = client.cookies.get(ACCOUNT_COOKIE)
                 session_cookie = dict(client.cookies)
@@ -64,7 +55,8 @@ class AccountTests(unittest.TestCase):
             with TestClient(create_app(restored, 'test.apps.googleusercontent.com'), base_url='https://sleptsov.dev') as client:
                 client.cookies.update(session_cookie)
                 session = client.get('/golf/api/session').json()
-                self.assertEqual(session['account'], {'id': account_id, 'unique_name': 'myname', 'display_name': 'My Name!'})
+                # (a new account's display name starts as its unique name)
+                self.assertEqual(session['account'], {'id': account_id, 'unique_name': 'my_name', 'display_name': 'my_name'})
                 row = restored.history.connection.execute('SELECT token_hash FROM account_sessions').fetchone()
                 self.assertNotEqual(row[0], login_cookie)
                 self.assertNotIn('google-private-sub', json.dumps(session))
@@ -72,38 +64,22 @@ class AccountTests(unittest.TestCase):
                 client.post('/golf/api/auth/logout', json={'csrf_token': session['csrf_token']}).raise_for_status()
                 self.assertIsNone(restored.accounts.from_token(login_cookie))
 
-    def test_unique_names_come_from_the_name_at_sign_in_with_nobody_choosing(self):
-        """The name a device goes by becomes the account's unique name (its letters, numbers and
-        _, lowercase, accents made plain), numbered when someone has it already; a device still
-        called Player takes their first name at Google, as its display name too; and an account
-        is 'golfer' when neither makes a name. It is kept: signing in elsewhere changes nothing."""
+    def test_unique_names_reserve_separate_accounts_and_require_signin(self):
         store = Store()
-        app = create_app(store, 'test.apps.googleusercontent.com')
-        def account(subject, name=None, given=None):
-            client = TestClient(app, base_url='https://sleptsov.dev')
-            self.addCleanup(client.close)
-            if name:
-                self.named(client, name)
-            response = self.login(client, subject, given=given).json()
-            return response['account']['unique_name'], response['username']
-        self.assertEqual(account('one', 'Tester'), ('tester', 'Tester'))
-        self.assertEqual(account('two', 'TESTER!'), ('tester2', 'TESTER!'))
-        self.assertEqual(account('three', given='Tester'), ('tester3', 'Tester'))
-        self.assertEqual(account('four', 'José Ñandú 🏌️'), ('josenandu', 'José Ñandú 🏌️'))
-        self.assertEqual(account('five', 'Al', 'Alexander'), ('alexander', 'Al'))  # (too short for one: Google's)
-        self.assertEqual(account('six', 'Jo'), ('jo0', 'Jo'))
-        self.assertEqual(account('seven', '🏌️🏌️'), ('golfer', '🏌️🏌️'))
-        self.assertEqual(account('eight'), ('golfer2', 'Player'))
-        # (a long name is cut to a unique name's twelve, and a number takes its room)
-        made, _, _ = store.accounts.login('nine')
-        self.assertEqual(store.accounts.assign_name(made['id'], 'abcdefghijklmnop')['unique_name'], 'abcdefghijkl')
-        made, _, _ = store.accounts.login('ten')
-        self.assertEqual(store.accounts.assign_name(made['id'], 'ABCDEFGHIJKLMNOP', 'Other')['unique_name'], 'abcdefghijk2')
-        other = TestClient(app, base_url='https://sleptsov.dev')
-        self.addCleanup(other.close)
-        self.named(other, 'Someone Else')
-        self.assertEqual(self.login(other, 'one').json()['account']['unique_name'], 'tester')
-        self.assertEqual(other.get('/golf/api/session').json()['username'], 'Tester')  # (and the account's display name)
+        with TestClient(create_app(store, 'test.apps.googleusercontent.com'), base_url='https://sleptsov.dev') as first:
+            second = TestClient(first.app, base_url='https://sleptsov.dev')
+            try:
+                self.assertEqual(self.name(second, 'guest').status_code, 401)
+                self.login(first, 'one')
+                self.assertEqual(first.post('/golf/api/solo', json={'username': 'Alias'}).status_code, 409)
+                self.assertEqual(self.name(first, 'tester').status_code, 200)
+                self.login(second, 'two')
+                self.assertEqual(self.name(second, 'TESTER').status_code, 422)
+                self.assertEqual(self.name(second, 'invalid name').status_code, 422)
+                self.assertEqual(self.name(second, 'second').status_code, 200)
+                self.assertEqual(self.name(first, 'renamed').status_code, 422)
+            finally:
+                second.close()
 
     def test_login_requires_csrf_valid_google_proof_and_fresh_nonce(self):
         store = Store()
@@ -115,7 +91,7 @@ class AccountTests(unittest.TestCase):
                 verify.assert_not_called()
                 verify.side_effect = ValueError('forged')
                 self.assertEqual(client.post('/api/auth/google', json=body).status_code, 401)
-                verify.side_effect, verify.return_value = None, {'sub': 'valid-sub'}
+                verify.side_effect, verify.return_value = None, 'valid-sub'
                 self.assertEqual(client.post('/api/auth/google', json=body).status_code, 200)
                 self.assertEqual(client.post('/api/auth/google', json=body).status_code, 401)
             self.assertEqual(client.post('/api/auth/logout', json={'csrf_token': session['csrf_token']}, headers={'Origin': 'https://evil.test'}).status_code, 403)
@@ -130,7 +106,7 @@ class AccountTests(unittest.TestCase):
             # (another look at the session, as another tab of the same browser takes, keeps the nonce)
             self.assertEqual(client.get('/api/session').json()['google_nonce'], session['google_nonce'])
             later = time.time() + 3600
-            with patch('server.verify_google_token', return_value={'sub': 'sub'}) as verify, patch('time.time', return_value=later):
+            with patch('server.verify_google_token', return_value='sub') as verify, patch('time.time', return_value=later):
                 response = client.post('/api/auth/google', json={'credential': 'token', 'csrf_token': session['csrf_token']})
             self.assertEqual(response.status_code, 200, response.text)
             verify.assert_called_once_with('token', 'test.apps.googleusercontent.com', session['google_nonce'])
@@ -143,7 +119,8 @@ class AccountTests(unittest.TestCase):
         app = create_app(store, 'test.apps.googleusercontent.com')
         with TestClient(app, base_url='https://sleptsov.dev') as phone:
             phone.get('/golf/api/session').raise_for_status()
-            self.login(phone, given='Spence')
+            self.login(phone)
+            self.name(phone, 'spence').raise_for_status()
             phone.post('/golf/api/name', json={'username': 'Spenis'}).raise_for_status()
             me = 'account:' + phone.get('/golf/api/session').json()['account']['id']
             # a puzzle finished under the old name and look
@@ -162,11 +139,13 @@ class AccountTests(unittest.TestCase):
             for client in (phone, laptop):
                 client.get('/golf/api/session').raise_for_status()
             phone.post('/golf/api/presence', json={'username': 'Pocket'}).raise_for_status()
-            self.login(phone)  # the guest name becomes the account's display name (and makes its unique name)
+            self.login(phone)  # the guest name becomes the account's first saved name...
             self.assertEqual(phone.get('/golf/api/session').json()['username'], 'Pocket')
+            # ...until its unique name is chosen, which the display name then starts as
+            self.name(phone, 'pocket_golf').raise_for_status()
             self.login(laptop)
-            self.assertEqual(laptop.get('/golf/api/session').json()['username'], 'Pocket')
-            self.assertEqual(set(store.accounts.display_names(store.accounts.by_unique_name('pocket')['id'])), {'Pocket'})
+            self.assertEqual(laptop.get('/golf/api/session').json()['username'], 'pocket_golf')
+            self.assertEqual(set(store.accounts.display_names(store.accounts.by_unique_name('pocket_golf')['id'])), {'Pocket', 'pocket_golf'})
             phone.post('/golf/api/name', json={'username': 'Spence'}).raise_for_status()
             # a device still sending the old name does not win it back
             presence = laptop.post('/golf/api/presence', json={'username': 'Pocket'}).json()
@@ -183,6 +162,7 @@ class AccountTests(unittest.TestCase):
             client.get('/golf/api/session')
             self.assertEqual(client.get('/golf/api/account/display-names').status_code, 401)  # guests have no list
             self.login(client)
+            self.name(client, 'namer')
             # a clock that ticks on every call, so each save has its own moment
             import itertools, time as clock
             start = clock.time()
@@ -208,8 +188,8 @@ class AccountTests(unittest.TestCase):
     def test_two_display_names_share_account_stats_but_matching_guest_name_does_not(self):
         store = Store()
         with TestClient(create_app(store, 'test.apps.googleusercontent.com'), base_url='https://sleptsov.dev') as client:
-            self.named(client, 'uniq_player')
-            account = self.login(client).json()['account']
+            self.login(client)
+            account = self.name(client, 'uniq_player').json()['account']
             for display, score in (('Alias One', 2), ('Alias Two', 8)):
                 state = client.post('/golf/api/solo', json={'username': display}).json()
                 room = store.rooms[state['id']]

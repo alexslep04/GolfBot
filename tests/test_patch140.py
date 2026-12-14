@@ -141,7 +141,7 @@ class Patch140Tests(unittest.TestCase):
         self.assertEqual(self.store.progression.leaderboard()['pvp'], [])
 
     def test_advanced_stats_show_both_ratings_for_an_account(self):
-        account, token, _ = self.store.accounts.login('subject')
+        account, token = self.store.accounts.login('subject')
         self.store.accounts.choose_name(account['id'], 'tester')
         self.client.cookies.set(ACCOUNT_COOKIE, token)
         me = {'id': 'account:' + account['id'], 'kind': 'account', 'unique_name': 'tester'}
@@ -229,9 +229,9 @@ class Patch140Tests(unittest.TestCase):
 
     def test_the_newest_account_is_the_newest_recruit(self):
         self.assertIsNone(self.store.accounts.newest())
-        first, _, _ = self.store.accounts.login('one')
+        first, _ = self.store.accounts.login('one')
         self.store.accounts.choose_name(first['id'], 'first')
-        second, _, _ = self.store.accounts.login('two')
+        second, _ = self.store.accounts.login('two')
         self.assertEqual(self.store.accounts.newest()['unique_name'], 'first')  # no unique name yet: not counted
         self.store.accounts.choose_name(second['id'], 'second')
         newest = self.store.accounts.newest()

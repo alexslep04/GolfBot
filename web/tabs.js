@@ -2205,9 +2205,10 @@ document.addEventListener("click", (event) => {
 });
 function youProfileHtml() {
   const unique = session.account?.unique_name;
-  // (an account has its unique name from its first sign-in: there is nothing to choose)
   const account = session.account
-    ? `<button type="button" class="btn small c-p1 you-signin" data-account-sheet>${tilted("person.crop.circle.fill", 22)}<span>${unique ? `@${e(unique)}` : "Signed in"}<span class="sub">Your account</span></span></button>`
+    ? unique
+      ? `<button type="button" class="btn small c-p1 you-signin" data-account-sheet>${tilted("person.crop.circle.fill", 22)}<span>@${e(unique)}<span class="sub">Your account</span></span></button>`
+      : `<button type="button" class="btn small c-p1 you-signin" data-unique-name>${tilted("person.crop.circle.fill", 22)}<span>Choose your unique name<span class="sub">Your games are kept under it</span></span></button>`
     : signInButton("small c-p1 you-signin", `${tilted("person.crop.circle.fill", 22)}<span>Sign in<span class="sub">Keep your stats and add friends</span></span>`);
   return `
     <form id="display-name-form" class="stack profile-form you-profile">
