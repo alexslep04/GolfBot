@@ -30,7 +30,7 @@ function harness({debug=false}={}) {
     setTimeout(){return 1;},clearTimeout(){},setInterval(){},clearInterval(){},confirm:()=>true,
     fetch:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>({pvp:[{label:'Alice <admin>',mmr:1210,provisional:true,wins:3,draws:1,losses:2,win_rate:.5,games:{wins:11,draws:2,losses:9}},{id:'account:2',label:'Bob',mmr:990,provisional:false,wins:1,draws:0,losses:3,win_rate:.25,games:{wins:5,draws:0,losses:9}}],solo:[],patch:'1.2.0',split:{number:1,starts_at:null,ends_at:Date.now()/1000+9.5*86400}})};}
   });
-  for(const file of ['icons.js','ui.js','board.js','gamepad.js','tournament.js','tabs.js','app.js']) {
+  for(const file of ['icons.js','ui.js','board.js','gamepad.js','tournament.js','tabs.js','offline.js','app.js']) {
     // debug: a debug server's page, as far as ui.js's theme list goes (app.js's
     // debug tools need more of a browser than this harness has)
     if(debug && file==='ui.js') context.document.documentElement.dataset.debug='';
@@ -1239,7 +1239,7 @@ test('the home screen has five tabs, Play in the middle; the one showing is lift
   assert.ok(!start.includes('data-nav="passplay"'));
   const source=fs.readFileSync(path.join(__dirname,'app.js'),'utf8');
   assert.match(source,/Host a Tournament<\/span><\/button>\s*<button type="button" class="btn c-s7 c-passplay" data-nav="passplay">/);
-  assert.match(source,/subHeader\("Pass & Play", "friends"\)/);
+  assert.match(source,/subHeader\("Pass & Play", typeof offlineNow === "function" && offlineNow\(\) \? "home" : "friends"\)/);
 });
 
 test('the Daily Puzzle shows its starting hand, every score fetched in a scrolling list, and your best',()=>{
@@ -2497,4 +2497,207 @@ test('Puzzle Rush: a limited-time button, a queue pill like the other queues, an
   assert.deepEqual([h.run('boardView().table["0:0"].key'),h.run('boardView().table["0:1"].key')],['X','X']);
   h.run('state.puzzle.race.status="running"');
   assert.notEqual(h.run('boardView().table["0:0"].key'),'X');assert.equal(h.run('boardView().table["0:1"].key'),'X');
+});
+// Your Deck: a card is carried as an emote is in Settings > Emotes (held a moment by a finger, moved a little by a mouse)
+test('a card of Your Deck is carried onto the card it swaps with; let go anywhere else, or called off, it goes back',()=>{
+  const h=harness();
+  assert.match(h.run('deckHtml()'),/Tap a card, then the card to swap it with, or hold and drag it there/);
+  // (a mouse pressed on such a card is picking it up, not turning the pages; a finger's swipe is free until the card is held)
+  h.run('globalThis.card=(key,which,slot,box,equip)=>({dataset:{deckKey:key,deckCard:which,deckSlot:slot,...(equip?{deckEquip:equip}:{})},isConnected:true,style:{translate:"10px 20px"},classList:{add(){},remove(){},toggle(){},contains:()=>false},getBoundingClientRect:()=>({left:box[0],top:box[1],right:box[0]+50,bottom:box[1]+70}),closest(selector){return selector.includes("[data-deck-pick]")?this:null;}})');
+  h.run('globalThis.queen=card("classic:QS","QS","deck",[100,100]);globalThis.goose=card("goose-qs","QS","box",[100,300],"QS:goose-qs");globalThis.ace=card("gold-as","AS","box",[160,300],"AS:gold-as")');
+  h.run('page="home";deck="home";homeTab="you";startOpen=false;root.querySelector=(selector)=>selector==="[data-home]"?{}:selector.includes("data-you-shown")?{querySelectorAll:()=>[queen,goose,ace],contains:()=>true}:null');
+  assert.equal(h.run('pagerBlocked(queen,"mouse")'),true);assert.equal(h.run('pagerBlocked(queen,"touch")'),false);
+  // where it would land: only a card it can swap with (the same card, in the other place), and only under the pointer
+  assert.equal(h.run('deckDropAt({el:queen},125,335)===goose'),true);
+  assert.equal(h.run('deckDropAt({el:queen},185,335)'),null); // (another card's design)
+  assert.equal(h.run('deckDropAt({el:queen},125,135)'),null); // (itself)
+  assert.equal(h.run('deckDropAt({el:goose},125,135)===queen'),true);
+  assert.equal(h.run('deckDropAt({el:queen},125,250)'),null); // (between them)
+  // let go over it: the two swap (the design is the one from the box), and the click that follows is no tap
+  h.run('globalThis.swaps=[];globalThis.sprung=[];swapDeckCard=(choice)=>swaps.push(choice);paintDeckPick=()=>{};motionFor=()=>({to(targets){sprung.push(targets);return this;},kick(){return this;}});globalThis.reducedMotion={matches:true};deckDragEnded=0;globalThis.getSelection=()=>({removeAllRanges(){}});haptic=()=>{}');
+  h.run('deckPick="classic:QS";deckDrag={el:queen,pointer:1,active:true,moved:true,over:goose};deckDragEnd({pointerId:2,type:"pointerup"})');
+  assert.equal(h.run('!!deckDrag'),true); // (another pointer's)
+  h.run('deckDragEnd({pointerId:1,type:"pointerup"})');
+  assert.deepEqual([...h.run('swaps')],['QS:goose-qs']);assert.equal(h.run('deckDrag'),null);assert.equal(h.run('deckPick'),null);assert.ok(h.run('deckDragEnded')>0);
+  h.run('deckDrag={el:goose,pointer:1,active:true,moved:true,over:queen};deckDragEnd({pointerId:1,type:"pointerup"})');
+  assert.deepEqual([...h.run('swaps')],['QS:goose-qs','QS:goose-qs']);
+  // let go over nothing, or called off over a card: nothing swaps, and it is put down where it was
+  h.run('deckPick="classic:QS";deckDrag={el:queen,pointer:1,active:true,moved:true,over:null};deckDragEnd({pointerId:1,type:"pointerup"})');
+  h.run('sprung.length=0;deckPick="classic:QS";deckDrag={el:queen,pointer:1,active:true,moved:true,over:goose};deckDragEnd({pointerId:1,type:"pointercancel"})');
+  assert.equal(h.run('swaps.length'),2);assert.equal(h.run('deckPick'),null);
+  // (it glides back on its springs, upright again, as a card let go at the table does)
+  assert.deepEqual(JSON.parse(JSON.stringify(h.run('sprung'))),[{x:0,lean:0}]);
+  // carried, it moves as a card does at the table: on its springs, leaning into the way it goes by how fast, upright again when it stops;
+  // and from the press to the letting go, nothing on the page is selected as text
+  // (every listener for the event hears it, as on a page; the ones for other screens want more of a page than this harness is)
+  const fire=(type,event)=>h.listeners[type].forEach((listener)=>{try{listener(event);}catch{}});
+  const root=h.context.document.documentElement;const marks=new Set();root.classList={add:(name)=>marks.add(name),remove:(name)=>marks.delete(name),toggle:(name,on)=>(on?marks.add(name):marks.delete(name)),contains:(name)=>marks.has(name)};
+  h.run('sprung.length=0;globalThis.kicked=[];motionFor=()=>({to(targets){sprung.push(targets);return this;},kick(impulse){kicked.push(impulse);return this;}});seeDeckCard=()=>{};deckPick=null;deckDrag=null;globalThis.clock=1000;performance.now=()=>clock');
+  fire('pointerdown',{target:h.run('queen'),button:0,pointerId:7,pointerType:'mouse',clientX:120,clientY:130});
+  assert.equal(marks.has('carrying'),true);assert.equal(h.run('deckDrag.active'),false);
+  let stopped=0;fire('selectstart',{preventDefault(){stopped++;}});assert.equal(stopped,1);
+  h.run('clock+=16');fire('pointermove',{pointerId:7,pointerType:'mouse',clientX:122,clientY:131}); // (not far enough to be a carry yet)
+  assert.equal(h.run('deckDrag.active'),false);assert.equal(h.run('sprung.length'),0);
+  h.run('clock+=16');fire('pointermove',{pointerId:7,pointerType:'mouse',clientX:150,clientY:140});
+  assert.equal(h.run('deckDrag.active'),true);assert.equal(h.run('deckPick'),'classic:QS');
+  assert.deepEqual(JSON.parse(JSON.stringify(h.run('sprung[0]'))),{scale:1.14,lift:1,y:-6});assert.deepEqual(JSON.parse(JSON.stringify(h.run('kicked'))),[{scale:2.4}]);
+  const first=h.run('sprung.at(-1)');assert.equal(first.x,30);assert.equal(first.y,4);assert.ok(first.lean>0&&first.lean<=20,String(first.lean));
+  h.run('clock+=16');fire('pointermove',{pointerId:7,pointerType:'mouse',clientX:60,clientY:140}); // (flung back the other way: it leans that way, and no further than a table's card)
+  assert.equal(h.run('sprung.at(-1).x'),-60);assert.equal(h.run('sprung.at(-1).lean'),-20);
+  // over the card it can swap with: a little pop, and letting go there swaps them
+  h.run('clock+=16');fire('pointermove',{pointerId:7,pointerType:'mouse',clientX:125,clientY:335});
+  assert.equal(h.run('deckDrag.over===goose'),true);assert.deepEqual(JSON.parse(JSON.stringify(h.run('kicked.at(-1)'))),{scale:1.2});
+  fire('pointerup',{pointerId:7,type:'pointerup'});
+  assert.deepEqual([...h.run('swaps')].at(-1),'QS:goose-qs');assert.equal(h.run('deckDrag'),null);assert.equal(marks.has('carrying'),false);
+  stopped=0;fire('selectstart',{preventDefault(){stopped++;}});assert.equal(stopped,0); // (and text can be selected again)
+  h.run('swaps.length=2');
+  // held and let go where it was: it stays picked up, as a tap would leave it; a swipe that never held it carries nothing
+  h.run('deckDragEnded=0;deckPick="classic:QS";deckDrag={el:queen,pointer:1,active:true,moved:false,held:false,over:null};deckDragEnd({pointerId:1,type:"pointerup"})');
+  assert.equal(h.run('deckPick'),'classic:QS');assert.ok(h.run('deckDragEnded')>0);
+  h.run('deckDragEnded=0;deckDrag={el:queen,pointer:1,active:false,moved:false,over:null};deckDragEnd()');
+  assert.equal(h.run('deckDrag'),null);assert.equal(h.run('deckDragEnded'),0);assert.equal(h.run('swaps.length'),2);
+});
+// Playing with no connection: solo games dealt in this browser (offline.js, offline-worker.js, sw.js)
+test('with no connection Play Solo is dealt on this device, and its table answers the page as the server would',async()=>{
+  const h=harness();
+  h.run('globalThis.flips=0;offlineChanged=()=>{flips++;};globalThis.stored={};localStorage.getItem=(key)=>stored[key]??null;localStorage.setItem=(key,value)=>{stored[key]=String(value);};localStorage.removeItem=(key)=>{delete stored[key];}');
+  assert.equal(h.run('offlineTable("offline-abc")'),true);assert.equal(h.run('offlineTable("abc")'),false);assert.equal(h.run('offlineTable(null)'),false);
+  // a request that never reaches the site says so in words, and is marked; the next that does clears it
+  assert.equal(h.run('offlineNow()'),false);
+  h.run('globalThis.realFetch=fetch;fetch=async()=>{throw new TypeError("Failed to fetch");}');
+  const failed=await h.run('api("/api/leaderboards").then(()=>null,(error)=>[error.message,error.offline])');
+  assert.deepEqual([...failed],["Can't reach Golf. Check your connection.",true]);
+  assert.equal(h.run('offlineNow()'),true);assert.equal(h.run('flips'),1);
+  assert.equal(h.run('offlineNote("Loading…")'),"You're offline.");
+  h.run('fetch=realFetch');await h.run('api("/api/leaderboards")');
+  assert.equal(h.run('offlineNow()'),false);assert.equal(h.run('flips'),2);assert.equal(h.run('offlineNote("Loading…")'),'Loading…');
+  h.run('navigator.onLine=false');
+  assert.equal(h.run('offlineNow()'),true);assert.equal(h.run('unreachable().message'),"You're offline.");
+  // the home screen says only that, and what can still be played (nothing, until what that takes is kept here)
+  h.run('page="home";startOpen=true;presenceState.queue={status:"off"};raceLobby=null');
+  assert.equal(h.run('offlineReady()'),false);
+  assert.match(h.run('playPaneHtml()'),/^<div class="tab-body play-body offline-home"><header class="tab-head"><h1 class="tab-title" aria-label="You&#39;re Offline">[^]*<\/h1><p class="tab-sub">Open Golf with a connection once, and it can be played offline\.<\/p><\/header><\/div>$/);
+  for(const here of ['data-nav="passplay"','data-nav="solo"','data-rule-puzzles']) assert.match(h.run('startGameHtml()'),new RegExp(`class="btn c-\\w+ offline start-mode" ${here}`));
+  h.run('globalThis.Worker=function(){};stored["golf-offline"]=JSON.stringify({version:"v1",engine:"https://cdn.example/py/",python:"https://example.test/golf/api/offline/python?v=1"})');
+  assert.equal(h.run('offlineReady()'),true);
+  const offlineHome=h.run('playPaneHtml()');
+  assert.match(offlineHome,/<p class="tab-sub">Play Puzzles, Solo or Pass &amp; Play matches!<\/p><\/header><\/div>$/);
+  assert.doesNotMatch(offlineHome,/Daily Puzzle|Friends|Match History|Tutorial|credit/);
+  // Start a Game: Play with Friends is Pass & Play, straight to its screen; it, Play Solo and Play Puzzles can be played, the rest are dimmed
+  const list=h.run('startGameHtml()');
+  assert.match(list,/<button type="button" class="btn c-p1 start-mode" data-nav="passplay">[^]*?<span>Pass &amp; Play<\/span>/);
+  assert.doesNotMatch(list,/data-nav="friends"|Play with Friends/);
+  assert.match(list,/class="btn c-p2 start-mode" data-nav="solo">/);assert.match(list,/class="btn c-p4 start-mode" data-rule-puzzles>/);
+  for(const needs of ['data-queue-toggle="ranked"','data-queue-toggle="quick"','data-race-join']) assert.match(list,new RegExp(`class="btn c-\\w+ offline[\\w -]* start-mode" ${needs}`));
+  assert.equal(h.run('startLabel()'),'');
+  // (with a connection: the home screen and the list as ever)
+  h.run('navigator.onLine=true');
+  assert.match(h.run('playPaneHtml()'),/Daily Puzzle/);assert.match(h.run('startGameHtml()'),/data-nav="friends"[^]*?Play with Friends/);assert.doesNotMatch(h.run('startGameHtml()'),/ offline[\w -]* start-mode|data-nav="passplay"/);
+  // Play Solo with no connection: no request is made of the site; the table is dealt here and sat down at
+  h.run('navigator.onLine=false;globalThis.calls=[];globalThis.entered=null;enterRoom=(next)=>{entered=next;};toast=(text)=>{globalThis.said=text;};offlineCall=async(call,...args)=>{calls.push([call,...args]);return call==="resume"?null:{id:"offline-x1",status:"playing",offline:true,version:1};}');
+  const before=h.requests.length;
+  await h.run('playSolo()');
+  assert.equal(h.requests.length,before);assert.equal(h.run('entered.id'),'offline-x1');assert.equal(h.run('said'),'Setting up the table on this device…');
+  assert.deepEqual(JSON.parse(JSON.stringify(h.run('calls'))),[['start',{username:'Alice',avatar:'a',deck:{}}]]);
+  assert.equal(h.run('offlineSeated'),'offline-x1');
+  // (a run against Golfbot kept on this device is picked up before a new one is dealt; a Pass & Play game kept here is not Play Solo's to pick up)
+  h.run('calls=[];stored["golf-offline-table"]=JSON.stringify({kind:"solo",save:{room:{id:"offline-old"}}});offlineCall=async(call,...args)=>{calls.push(call);return {id:"offline-old",status:"playing",offline:true,version:9};}');
+  assert.equal(h.run('offlineSavedId()'),'offline-old');assert.equal(h.run('offlineSavedKind()'),'solo');
+  await h.run('playSolo()');assert.deepEqual([...h.run('calls')],['resume']);assert.equal(h.run('entered.id'),'offline-old');
+  h.run('calls=[];stored["golf-offline-table"]=JSON.stringify({kind:"passplay",save:{room:{id:"offline-pp"}}})');
+  await h.run('playSolo()');assert.deepEqual([...h.run('calls')],['start']);
+  // Pass & Play and a puzzle are dealt here the same way: what the page sends the site goes to the table in this browser
+  h.run('calls=[];offlineCall=async(call,...args)=>{calls.push([call,...args]);return {id:"offline-"+call,status:"playing",offline:true,version:1};}');
+  assert.equal((await h.run('api("/api/pass-play","POST",{names:["Ann","Bo"],avatars:["a","b"],house_rules:true,first:"random",rules:{}})')).id,'offline-pass_play');
+  assert.equal((await h.run('api("/api/rule-puzzle","POST",{})')).id,'offline-puzzle');
+  assert.deepEqual(JSON.parse(JSON.stringify(h.run('calls'))),[['pass_play',{names:['Ann','Bo'],avatars:['a','b'],house_rules:true,first:'random',rules:{}}],['puzzle',{username:'Alice',avatar:'a',deck:{}}]]);
+  assert.equal(h.requests.length,before);
+  // (nothing else is: a match with rules of its own against Golfbot, the Tutorial, a table for friends)
+  for(const [url,body] of [['/api/solo',{practice:false}],['/api/tutorial',{}],['/api/lobbies',{}]]) assert.equal(h.run(`offlineDeal(${JSON.stringify(url)},"POST",${JSON.stringify(body)})`),null);
+  h.run('fetch=async()=>{throw new TypeError("Failed to fetch");}');
+  assert.deepEqual([...await h.run('api("/api/tutorial","POST",{}).then(()=>null,(error)=>[error.message,error.offline])')],["You're offline.",true]);
+  h.run('fetch=realFetch');
+  // with a connection it is the server's game, as ever; one in name only (the request never arrives) and it is dealt here after all
+  h.run('navigator.onLine=true;stored["golf-offline-table"]=JSON.stringify({kind:"solo",save:{room:{id:"offline-old"}}})');
+  await h.run('playSolo()');assert.equal(h.requests.at(-1).url,'/golf/api/solo');
+  h.run('calls=[];fetch=async()=>{throw new TypeError("Failed to fetch");}');
+  assert.equal((await h.run('api("/api/pass-play","POST",{names:["Ann","Bo"]})')).id,'offline-pass_play');assert.equal(h.run('offlineNow()'),true);
+  h.run('fetch=realFetch');await h.run('api("/api/leaderboards")');
+  // the next puzzle at a table being played here is dealt here, connection or not
+  const asked=h.requests.length;
+  h.run('calls=[];page="room";state={id:"offline-puzzle",puzzle:{kind:"move"}}');
+  assert.equal((await h.run('api("/api/rule-puzzle","POST",{})')).id,'offline-puzzle');assert.equal(h.requests.length,asked);
+  h.run('state={id:"a-server-table",puzzle:{kind:"move"}}');await h.run('api("/api/rule-puzzle","POST",{})');assert.equal(h.requests.at(-1).url,'/golf/api/rule-puzzle');
+  h.run('state=null;page="home";offlineCall=async(call,...args)=>{calls.push(call);return {id:"offline-old",status:"playing",offline:true,version:9};};offlineSeated="offline-old"');
+  // its table has no socket, and answers api() itself: the same addresses, no request of the site
+  h.run('connectRoom("offline-old")'); // (there is no WebSocket in this harness to open)
+  h.run('calls=[];offlineCall=async(call,...args)=>{calls.push([call,...args]);if(call==="act"&&args[0].version!==9)return Promise.reject(Object.assign(new Error("The table changed. Please try your action again."),{status:409}));return {id:"offline-old",version:10};}');
+  const made=h.requests.length;
+  await h.run('api("/api/lobbies/offline-old/action","POST",{action:"draw",version:9})');
+  await h.run('api("/api/lobbies/offline-old/preview","POST",{action:"swap",index:2,version:9})');
+  await h.run('api("/api/lobbies/offline-old/emote","POST",{emote:"gg"})');
+  await h.run('api("/api/lobbies/offline-old/state")');
+  assert.deepEqual(JSON.parse(JSON.stringify(h.run('calls'))),[['act',{action:'draw',version:9}],['preview',{action:'swap',index:2,version:9}],['emote','gg'],['state']]);
+  assert.deepEqual([...await h.run('api("/api/lobbies/offline-old/action","POST",{action:"draw",version:3}).then(()=>null,(error)=>[error.message,error.status])')],['The table changed. Please try your action again.',409]);
+  assert.equal(h.requests.length,made);
+  assert.equal(h.run('offlineRoute("/api/lobbies/abc123/action","POST",{})'),null);assert.equal(h.run('offlineRoute("/api/solo","POST",{})'),null);
+  // (a table that is not the one here, nor the one kept: gone, as the server says of one it has closed)
+  assert.deepEqual([...await h.run('api("/api/lobbies/offline-other/state").then(()=>null,(error)=>[error.message,error.status])')],['That table is not being played any more.',404]);
+  // what the worker hands back with a table is put by, so the game is still there next time
+  assert.deepEqual(JSON.parse(JSON.stringify(h.run('offlineKept({id:"offline-old",version:11,kept:"{\\"save\\":{\\"room\\":{\\"id\\":\\"offline-old\\"}}}"})'))),{id:'offline-old',version:11});
+  assert.equal(h.run('offlineSavedId()'),'offline-old');
+  // getting up: the table is forgotten
+  assert.deepEqual(JSON.parse(JSON.stringify(await h.run('api("/api/lobbies/offline-old/leave","POST")'))),{ok:true});
+  assert.equal(h.run('offlineSavedId()'),null);assert.equal(h.run('offlineSeated'),null);
+  // opened with no connection: the page was told of the session long ago, so the table to go back to is the one kept here
+  h.run('navigator.onLine=false;session.room_id="a-server-table";presenceState.queue={status:"waiting",mode:"ranked"};siteOut=false;offlineBoot()');
+  assert.equal(h.run('session.room_id'),null);assert.equal(h.run('presenceState.queue.status'),'off');assert.equal(h.run('siteOut'),true);
+  h.run('stored["golf-offline-table"]=JSON.stringify({save:{room:{id:"offline-kept"}}});offlineBoot()');assert.equal(h.run('session.room_id'),'offline-kept');
+  h.run('navigator.onLine=true;siteOut=false;session.room_id="a-server-table";offlineBoot()');assert.equal(h.run('session.room_id'),'a-server-table');
+});
+test('the service worker hands back what was kept when the site cannot be reached, and nothing but the network\'s when it can',async()=>{
+  const kept=new Map(),put=[],asked=[];
+  let up=true;
+  const strip=(url)=>url.split('?')[0];
+  const urlOf=(request)=>typeof request==='string'?new URL(request,'https://example.test/golf/sw.js').href:request.url;
+  const cache={
+    async match(request,options={}){const url=urlOf(request);if(kept.has(url))return kept.get(url).clone();if(options.ignoreSearch)for(const [key,value] of kept)if(strip(key)===strip(url))return value.clone();return undefined;},
+    async put(request,response){put.push(urlOf(request));kept.set(urlOf(request),response);},
+  };
+  const handlers={};
+  const context=vm.createContext({URL,Response,Promise,setTimeout,console,caches:{open:async()=>cache},
+    fetch:async(request)=>{asked.push(urlOf(request));if(!up)throw new TypeError('Failed to fetch');return new Response(`network:${urlOf(request)}`,{headers:{'content-type':urlOf(request).includes('/static/')?'text/plain':'text/html; charset=utf-8'}});},
+    self:{addEventListener:(type,handler)=>{handlers[type]=handler;},registration:{scope:'https://example.test/golf/'},skipWaiting(){},clients:{claim(){}}}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'sw.js'),'utf8'),context,{filename:'sw.js'});
+  const get=async(url,{mode='cors',method='GET'}={})=>{let answer;handlers.fetch({request:{url,method,mode},respondWith:(promise)=>{answer=promise;}});return answer===undefined?undefined:answer.then((response)=>response.text(),(error)=>`error:${error.message}`);};
+  // what the service worker leaves alone: anything but a GET, the API, other sites
+  assert.equal(await get('https://example.test/golf/api/solo',{method:'POST'}),undefined);
+  assert.equal(await get('https://example.test/golf/api/presence'),undefined);
+  assert.equal(await get('https://accounts.example/gsi/client'),undefined);
+  assert.equal(await get('https://example.test/golf/privacy',{mode:'navigate'}),undefined);
+  // the page: the site's, and kept; the site out of reach, the one kept, marked as such
+  assert.equal(await get('https://example.test/golf/',{mode:'navigate'}),'network:https://example.test/golf/');
+  await new Promise((done)=>setImmediate(done));
+  assert.deepEqual(put,['https://example.test/golf/offline-shell']);
+  kept.set('https://example.test/golf/offline-shell',new Response('<!doctype html>\n<html lang="en"><body>kept</body></html>'));
+  up=false;
+  assert.equal(await get('https://example.test/golf/lobby/offline-abc',{mode:'navigate'}),'<!doctype html>\n<html data-offline-shell lang="en"><body>kept</body></html>');
+  // a file named by its version never changes: what is kept answers, with no request made; one not kept is fetched and kept
+  kept.set('https://example.test/golf/static/app.js?v=abc',new Response('kept app'));
+  kept.set('https://example.test/golf/static/assets/card-back.png?k=123',new Response('kept back'));
+  kept.set('https://cdn.jsdelivr.net/pyodide/v1/full/pyodide.mjs',new Response('kept python'));
+  up=true;asked.length=0;put.length=0;
+  assert.equal(await get('https://example.test/golf/static/app.js?v=abc'),'kept app');
+  assert.equal(await get('https://cdn.jsdelivr.net/pyodide/v1/full/pyodide.mjs'),'kept python');
+  assert.deepEqual(asked,[]);
+  assert.equal(await get('https://example.test/golf/static/style.css?v=new'),'network:https://example.test/golf/static/style.css?v=new');
+  assert.deepEqual(put,['https://example.test/golf/static/style.css?v=new']);
+  // any other file is the network's while there is one (so a new picture is seen at once)…
+  assert.equal(await get('https://example.test/golf/static/assets/card-back.png'),'network:https://example.test/golf/static/assets/card-back.png');
+  // …and what is kept when there is not: under whatever version it was kept, or the one asked for is not there
+  up=false;
+  assert.equal(await get('https://example.test/golf/static/assets/card-back.png'),'kept back');
+  assert.equal(await get('https://example.test/golf/static/assets/card-back.png?v=2'),'kept back');
+  assert.equal(await get('https://example.test/golf/static/app.js?v=older'),'kept app');
+  assert.equal(await get('https://example.test/golf/static/assets/never-kept.png'),'error:Failed to fetch');
 });

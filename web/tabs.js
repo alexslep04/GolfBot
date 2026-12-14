@@ -810,7 +810,8 @@ async function fetchTab(tab, lazy = false) {
     if (lazy && same) return;
     whenHomeQuiet(`draw:${key}`, () => shows.includes(homeTab) && redrawPane(homeTab));
   } catch (error) {
-    if (page === "home" && homeTab === tab) toast(error.message);
+    // (with no connection the page says so where what did not load would be: see offlineNote)
+    if (page === "home" && homeTab === tab && !error.offline) toast(error.message);
   }
 }
 /** Your friends' player ids, as one string (to tell when they change). */
@@ -1070,10 +1071,10 @@ function adoptHomePage(p) {
 const pagerBlocked = (target, how) =>
   !onDeck() || (deck === "home" && startOpen) || !sheetRoot.hidden || !root.querySelector("[data-home]") || !!document.querySelector("dialog[open]") ||
   // anything that scrolls sideways itself keeps the gesture (a table only when it is too wide
-  // for its card); so does text being edited, and an emote a mouse could be picking up (a
-  // finger holds an emote first, so its swipes are free)
+  // for its card); so does text being edited, and an emote or a card of Your Deck a mouse could
+  // be picking up (a finger holds one first, so its swipes are free)
   scrollsSideways(target.closest?.(".table-wrap")) ||
-  !!target.closest?.(how === "wheel" ? ".avatar-strip" : how === "mouse" ? ".avatar-strip, input:not(.haptic-switch), [data-emote-item]" : ".avatar-strip, input:not(.haptic-switch)");
+  !!target.closest?.(how === "wheel" ? ".avatar-strip" : how === "mouse" ? ".avatar-strip, input:not(.haptic-switch), [data-emote-item], [data-deck-pick]" : ".avatar-strip, input:not(.haptic-switch)");
 const scrollsSideways = (el) => !!el && el.scrollWidth > el.clientWidth + 1;
 /** How fast the last stretch of a gesture went, in px/ms, from its [time, position] samples. */
 function sampleSpeed(samples, now) {
@@ -1113,8 +1114,8 @@ document.addEventListener(
       const dx = touch.clientX - gesture.x,
         dy = touch.clientY - gesture.y;
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      // (an emote held long enough to be picked up is being carried: that is not a swipe)
-      if (Math.abs(dx) < Math.abs(dy) * 1.2 || emoteDrag?.active || !beginPager()) return void (touchPage = null);
+      // (an emote, or a card of Your Deck, held long enough to be picked up is being carried: that is not a swipe)
+      if (Math.abs(dx) < Math.abs(dy) * 1.2 || emoteDrag?.active || deckDrag?.active || !beginPager()) return void (touchPage = null);
       gesture.on = true;
       gesture.x = touch.clientX; // (it moves from here, with no jump)
     }
@@ -1292,7 +1293,7 @@ async function homeClick(button, data, event) {
     return true;
   }
   if ("deckPick" in data) {
-    deckTap(button);
+    if (performance.now() - deckDragEnded >= 400) deckTap(button); // (the end of a drag is no tap)
     return true;
   }
   if ("startToggle" in data) {
@@ -1412,6 +1413,8 @@ async function homeClick(button, data, event) {
 
 /* ---------- Play ---------- */
 function playPaneHtml() {
+  // (with no connection there is nothing here to show: only that, and what can still be played)
+  if (offlineNow()) return offlineHomeHtml();
   const credit = `<p class="credit">Designed by <a href="https://spencersteadman.com" target="_blank" rel="noopener">Spencer${textSymbol("arrow.up.right", "out-arrow")}</a> &amp; <a href="https://sleptsov.dev" target="_blank" rel="noopener">Alex${textSymbol("arrow.up.right", "out-arrow")}</a></p>`;
   return `<div class="tab-body play-body">${patchChip()}${puzzleHtml()}${friendsHtml()}${matchesHtml()}${credit}</div>`;
 }
@@ -1500,7 +1503,7 @@ const tutorialButtonHtml = () =>
     : `<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>${tilted("hand.tap.fill", 30, { mirror: true })}<span>Tutorial<span class="sub">${tutorialSub()}</span></span>${tilted("hand.tap.fill", 30)}</button>`;
 function puzzleHtml() {
   const info = homeData.puzzle;
-  if (!info) return `<section class="home-section puzzle-section">${tabTitle("Daily Puzzle", "", "puzzle")}<div class="loading">Dealing today's puzzle…</div>${tutorialButtonHtml()}</section>`;
+  if (!info) return `<section class="home-section puzzle-section">${tabTitle("Daily Puzzle", "", "puzzle")}<div class="loading">${offlineNote("Dealing today's puzzle…", "You're offline. Today's puzzle needs a connection.")}</div>${tutorialButtonHtml()}</section>`;
   const hand = exampleHand(info.hand.map((slot) => (slot.card ? slot.card.label + slot.card.suit : null)));
   // every score fetched so far, a set gap apart, in a list that scrolls inside the card
   // (more are fetched as its end comes into view: see morePuzzleScores)
@@ -1722,7 +1725,7 @@ let friendsExpanded = false;
 function friendsHtml() {
   const info = homeData.friends;
   const add = `<button type="button" class="friends-add" data-friends-sheet>${icon("person.fill.badge.plus", 22, { idle: false })}<span>${info?.incoming?.length ? `Friend requests (${info.incoming.length})` : "Add a friend"}</span></button>`;
-  if (!info) return boxed("c-fw", "Friends", `<div class="loading">Loading friends…</div>`, "friends-box");
+  if (!info) return boxed("c-fw", "Friends", `<div class="loading">${offlineNote("Loading friends…")}</div>`, "friends-box");
   if (!info.signed_in)
     return boxed("c-fw", "Friends", `<p class="friends-empty">Sign in to add friends and see when they're playing.</p>${signInButton("small c-p1", `${tilted("person.crop.circle.fill", 22)}Sign in`)}`, "friends-box");
   // (the first ten, busiest first; the rest behind "View X more")
@@ -1794,7 +1797,7 @@ document.addEventListener("submit", async (event) => {
 /** Your last few matches: what kind of game, who played (the winner in yellow) with their MMR, and how long ago. */
 function matchesHtml() {
   const matches = homeData.matches;
-  if (!matches) return boxed("c-fw", "Match History", `<div class="loading">Loading…</div>`, "history-box");
+  if (!matches) return boxed("c-fw", "Match History", `<div class="loading">${offlineNote("Loading…")}</div>`, "history-box");
   const rows = matches.map((match, i) => {
     const names = match.names.map((name, seat) => (match.solo && seat === 1 ? "Golfbot" : name));
     // the rules it was played with: House, Vanilla or custom
@@ -1875,19 +1878,24 @@ function startGameHtml() {
     const [a, b] = twin(symbol);
     return `<button type="button" class="btn ${color} start-mode" ${attrs}>${a}<span>${title}${sub || id ? `<span class="sub"${id ? ` id="${id}"` : ""}${id && !sub ? " hidden" : ""}>${sub}</span>` : ""}</span>${b}${extra}</button>`;
   };
-  const queued = ["waiting", "offer"].includes(presenceState.queue?.status);
+  // (with no connection: Play Solo, Play Puzzles and Pass & Play are dealt on this device, see
+  // offline.js, once what that takes is kept here; the rest need the site)
+  const out = offlineNow();
+  const needsSite = (color) => (out ? `${color} offline` : color);
+  const playsHere = (color) => (out && !offlineReady() ? `${color} offline` : color);
+  const label = startLabel();
   return `<div class="start-game${startOpen ? " open" : ""}" data-start-game>
     <div class="start-modes" id="start-modes" ${startOpen ? "" : "hidden"}>
       ${session.room_id ? mode('data-nav="resume"', "c-fw", "play.fill", "Resume your table", "Pick up where you left off") : ""}
-      ${mode('data-nav="friends"', "c-p1", "figure.2", "Play with Friends", "or Pass &amp; Play", `<span id="lobby-count" class="badge" hidden></span>`)}
-      ${mode('data-queue-toggle="ranked"', "c-p3", "sparkles", "Play Ranked", queuedIn("ranked") ? e(queueLabel()) : RANKED_SUB, `<span id="queue-count" class="badge" hidden></span>`, "queue-sub")}
-      ${mode('data-queue-toggle="quick"', "c-s4", "bolt.fill", "Quick Play", queuedIn("quick") ? e(queueLabel()) : QUICK_PLAY_SUB, `<span id="quick-count" class="badge" hidden></span>`, "quick-sub")}
-      ${mode('data-nav="solo"', "c-p2", "dumbbell.fill", "Play Solo", "")}
-      ${mode("data-rule-puzzles", "c-p4", "puzzlepiece.fill", "Play Puzzles", "")}
-      ${raceWindowNow().over ? "" : mode("data-race-join", `c-s5 race-mode${raceWindowNow().open ? "" : " locked"}`, "flag.pattern.checkered", "Puzzle Rush", raceSub(), `<span class="flag-new race-limited c-p2" data-race-pill>${racePillHtml()}</span><span id="race-count" class="badge" hidden></span>`, "race-sub")}
-      ${document.documentElement.dataset?.debug !== undefined ? mode("data-debug-bots", "c-fw", "ladybug.fill", "Debug Table", "You and seven bots") : ""}
+      ${out ? mode('data-nav="passplay"', playsHere("c-p1"), "person.2.fill", "Pass &amp; Play", "") : mode('data-nav="friends"', "c-p1", "figure.2", "Play with Friends", "or Pass &amp; Play", `<span id="lobby-count" class="badge" hidden></span>`)}
+      ${mode('data-queue-toggle="ranked"', needsSite("c-p3"), "sparkles", "Play Ranked", queuedIn("ranked") ? e(queueLabel()) : RANKED_SUB, `<span id="queue-count" class="badge" hidden></span>`, "queue-sub")}
+      ${mode('data-queue-toggle="quick"', needsSite("c-s4"), "bolt.fill", "Quick Play", queuedIn("quick") ? e(queueLabel()) : QUICK_PLAY_SUB, `<span id="quick-count" class="badge" hidden></span>`, "quick-sub")}
+      ${mode('data-nav="solo"', playsHere("c-p2"), "dumbbell.fill", "Play Solo", "")}
+      ${mode("data-rule-puzzles", playsHere("c-p4"), "puzzlepiece.fill", "Play Puzzles", "")}
+      ${raceWindowNow().over ? "" : mode("data-race-join", `${needsSite("c-s5")} race-mode${raceWindowNow().open ? "" : " locked"}`, "flag.pattern.checkered", "Puzzle Rush", raceSub(), `<span class="flag-new race-limited c-p2" data-race-pill>${racePillHtml()}</span><span id="race-count" class="badge" hidden></span>`, "race-sub")}
+      ${document.documentElement.dataset?.debug !== undefined ? mode("data-debug-bots", needsSite("c-fw"), "ladybug.fill", "Debug Table", "You and seven bots") : ""}
     </div>
-    <button type="button" class="btn start-btn c-p3${startOpen ? " dimmed" : ""}" data-start-toggle aria-expanded="${startOpen}" aria-controls="start-modes">${startOpen ? `<span>Close</span>` : `${twin("figure.golf")[0]}<span>Start a Game${queued ? `<span class="sub">${e(queueStartLabel())}</span>` : ""}</span>${twin("figure.golf")[1]}${startCorner()}`}</button>
+    <button type="button" class="btn start-btn c-p3${startOpen ? " dimmed" : ""}" data-start-toggle aria-expanded="${startOpen}" aria-controls="start-modes">${startOpen ? `<span>Close</span>` : `${twin("figure.golf")[0]}<span>Start a Game${label ? `<span class="sub">${e(label)}</span>` : ""}</span>${twin("figure.golf")[1]}${startCorner()}`}</button>
   </div>`;
 }
 /** Start a Game says when you are in a queue, Ranked or Quick Play (a match found shows on the pill up top). */
@@ -1897,10 +1905,22 @@ const QUEUE_BADGE = `<span id="queue-count-start" class="badge" hidden></span>`;
 // in the list it opens), beside the Ranked queue's count
 const startCorner = () =>
   `<span class="start-corner">${session.room_id ? `<span class="resume-badge c-fw" role="img" aria-label="You have a table to resume">${tilted("play.fill", 30, { key: "resume-badge" })}</span>` : ""}${QUEUE_BADGE}</span>`;
+/** What Start a Game says under its name: the queue you are in, if any. */
+const startLabel = () => (raceWaiting() ? raceSub() : ["waiting", "offer"].includes(presenceState.queue?.status) ? queueStartLabel() : "");
+/** Draw Start a Game and its list again as they now stand (the connection came or went). */
+function redrawStartGame() {
+  const holder = root.querySelector("[data-start-game]");
+  if (!holder) return;
+  const template = document.createElement("template");
+  template.innerHTML = startGameHtml();
+  if (!template.content?.firstElementChild) return;
+  holder.replaceWith(template.content.firstElementChild);
+  renderHomeLive();
+}
 function renderStartLabel() {
   const button = root.querySelector(".start-btn");
   if (!button || startOpen) return;
-  const label = raceWaiting() ? raceSub() : ["waiting", "offer"].includes(presenceState.queue?.status) ? queueStartLabel() : "";
+  const label = startLabel();
   const sub = button.querySelector(".sub");
   if ((sub?.textContent || "") === label) return;
   const twin = [tilted("figure.golf", 30), tilted("figure.golf", 30, { mirror: true })];
@@ -2284,7 +2304,7 @@ function acesPaneHtml() {
     puzzles: tabTitle("Puzzle Levels", "The highest levels from Play Puzzles", "aces-puzzles"),
   }[acesView];
   // (the strip of views at the top of each, under the logo: it moves with its page)
-  if (!boards) return `<div class="tab-body aces-body" data-aces="${acesView}">${acesTabsHtml()}${head}<div class="loading">Loading…</div></div>`;
+  if (!boards) return `<div class="tab-body aces-body" data-aces="${acesView}">${acesTabsHtml()}${head}<div class="loading">${offlineNote("Loading…")}</div></div>`;
   const body = acesView === "records" ? recordsBody(boards.records, boards.personal, acesFreshRecords()) : leaderboardBody(acesView, boards, acesMoves(acesView));
   return `<div class="tab-body aces-body" data-aces="${acesView}">${acesTabsHtml()}${head}<div class="leader-body">${body}</div></div>`;
 }
@@ -2487,7 +2507,7 @@ function deckHtml() {
       <section class="emote-box off deck-box"><span class="box-label">Collected ${e(plural)}</span>${spare.length ? `<div class="deck-grid">${spare.join("")}</div>` : `<p class="emote-all">No custom ${e(plural.toLowerCase())} collected yet.</p>`}</section>
     </section>`;
   }).join("");
-  return `${tabTitle("Your Deck", "Tap a card, then the card to swap it with another", "you-deck")}${suits}`;
+  return `${tabTitle("Your Deck", "Tap a card, then the card to swap it with, or hold and drag it there", "you-deck")}${suits}`;
 }
 /** Wear a collected design: it swaps places with the one on that card, each sliding to where it goes. */
 function swapDeckCard(choice) {
@@ -2535,16 +2555,17 @@ function deckPickedAs() {
 const deckScope = () => root.querySelector(`${LIVE_PANE}[data-pane="you"] [data-you-shown="deck"]`);
 /** Whether `a` and `b` can swap: the same card, one in the deck and one in the box. */
 const deckPartners = (a, b) => !!a && !!b && a.dataset.deckCard === b.dataset.deckCard && a.dataset.deckSlot !== b.dataset.deckSlot;
+/** How a card picked up is held, for its springs: a little bigger, and up off the page. */
+const deckLifted = () => ({ scale: 1.07, lift: 0.8, y: -0.6 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 10) });
 /** Show what is picked up as it stands: lifted and outlined, its partners marked "Swap". */
 function paintDeckPick() {
   const scope = deckScope();
   if (!scope) return;
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
   const picked = deckPick ? scope.querySelector(`[data-deck-key="${deckPick}"]`) : null;
   if (deckPick && !picked) deckPick = null; // (it is not there any more: swapped in elsewhere)
   for (const el of scope.querySelectorAll("[data-deck-pick]")) {
     const on = el === picked;
-    if (on !== el.classList.contains("selected")) motionFor(el).to(on ? { scale: 1.07, lift: 0.8, y: -0.6 * rem } : { scale: 1, lift: 0, y: 0 });
+    if (on !== el.classList.contains("selected")) motionFor(el).to(on ? deckLifted() : { scale: 1, lift: 0, y: 0 });
     el.classList.toggle("selected", on);
     el.classList.toggle("target", !on && deckPartners(picked, el));
   }
@@ -2578,6 +2599,132 @@ document.addEventListener("click", (event) => {
     paintDeckPick();
   }
 });
+/* Dragging in Your Deck. It starts as it does in Settings > Emotes: a mouse carries a card
+   once it has moved a little; a finger holds it for a moment first, so a swipe that starts
+   on a card still scrolls the page. Carried, the card moves as one does at the table (the
+   same springs: it pops as it is picked up, trails the pointer a touch, and leans into the
+   way it is going, by how fast). It is picked up (the cards it can swap with show "Swap"):
+   let go over one of those, the two swap; let go anywhere else, it glides back. */
+let deckDrag = null;
+let deckDragEnded = 0; // when a carried card was last let go: the click that follows is no tap
+/** While a card is pressed or carried, nothing on the page is selected as text (see :root.carrying). */
+function deckCarrying(on) {
+  document.documentElement.classList.toggle("carrying", on);
+  if (on) getSelection?.()?.removeAllRanges();
+}
+function liftDeckCard(drag) {
+  if (!drag.el.isConnected) return void endDeckPress(); // (the page was drawn again under the finger)
+  drag.active = true;
+  drag.held = deckPick === drag.el.dataset.deckKey; // (it had been picked up with a tap already)
+  seeDeckCard(drag.el);
+  deckPick = drag.el.dataset.deckKey;
+  paintDeckPick();
+  drag.el.classList.remove("returning");
+  drag.el.classList.add("dragging");
+  deckCarrying(true);
+  // the pickup "pop", as at the table: overshoot the lifted size, then settle into the hand
+  drag.rest = deckLifted();
+  motionFor(drag.el).to({ ...drag.rest, scale: 1.14, lift: 1 }).kick({ scale: 2.4 });
+  haptic("grab");
+}
+/** The press is over (or was never a carry): what was put by for it is let go. */
+function endDeckPress() {
+  clearTimeout(deckDrag?.timer);
+  clearTimeout(deckDrag?.settle);
+  deckDrag = null;
+  deckCarrying(false);
+}
+/** The card the carried one would swap with, let go at (x, y): the one of its partners the pointer is over. */
+function deckDropAt(drag, x, y) {
+  const within = (el) => {
+    const r = el.getBoundingClientRect();
+    return x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3;
+  };
+  return [...(deckScope()?.querySelectorAll("[data-deck-pick]") || [])].find((el) => deckPartners(drag.el, el) && within(el)) || null;
+}
+function deckDragEnd(event) {
+  const drag = deckDrag;
+  if (!drag || (event && event.pointerId !== drag.pointer)) return;
+  endDeckPress();
+  if (!drag.active) return; // a tap, or a swipe: nothing was carried
+  const { el, over } = drag;
+  el.classList.remove("dragging");
+  over?.classList.remove("over");
+  if (!drag.moved) {
+    // picked up and let go where it was: it stays picked up, as a tap would have left it
+    // (one a tap had picked up already is put down by the click that follows, as by a tap)
+    motionFor(el).to({ ...deckLifted(), x: 0, lean: 0 });
+    if (!drag.held) deckDragEnded = performance.now();
+    return;
+  }
+  deckDragEnded = performance.now();
+  deckPick = null;
+  if (over && event && event.type !== "pointercancel" && el.isConnected && over.isConnected && deckPartners(el, over)) {
+    // (the design is whichever of the two lay in the box; each slides from where it is, the carried one from where it was let go)
+    haptic("drop");
+    return swapDeckCard((over.dataset.deckSlot === "box" ? over : el).dataset.deckEquip);
+  }
+  // let go anywhere else (or called off): it glides back where it was, over the others until it is there
+  el.classList.add("returning");
+  const motion = motionFor(el);
+  motion.to({ x: 0, lean: 0 });
+  motion.onRest = () => el.classList.remove("returning");
+  paintDeckPick();
+}
+document.addEventListener("pointerdown", (event) => {
+  const el = event.target.closest?.("[data-deck-pick]");
+  if (!el || deckDrag || event.button > 0 || !deckScope()?.contains(el)) return;
+  const drag = (deckDrag = { el, pointer: event.pointerId, startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, time: performance.now(), velocity: 0, active: false, moved: false, over: null });
+  // (a finger held on a card would otherwise select the words nearest it; a mouse pulled off one, whatever it crosses)
+  deckCarrying(true);
+  if (event.pointerType === "touch") drag.timer = setTimeout(() => deckDrag === drag && liftDeckCard(drag), 220);
+});
+document.addEventListener("pointermove", (event) => {
+  const drag = deckDrag;
+  if (!drag || event.pointerId !== drag.pointer) return;
+  if (!drag.el.isConnected) return deckDragEnd(); // (the page was drawn again under it)
+  const dx = event.clientX - drag.startX,
+    dy = event.clientY - drag.startY;
+  if (!drag.active) {
+    if (event.pointerType === "touch") {
+      if (Math.hypot(dx, dy) > 8) deckDragEnd(); // a swipe: the page's to scroll
+      return;
+    }
+    if (Math.hypot(dx, dy) < 5) return;
+    liftDeckCard(drag);
+    if (!drag.active) return;
+  }
+  drag.moved = true;
+  // how fast it is going sideways, smoothed (as a card carried at the table is measured)
+  const now = performance.now();
+  const elapsed = Math.max(1, now - drag.time);
+  drag.velocity = drag.velocity * 0.6 + ((event.clientX - drag.x) / elapsed) * 1000 * 0.4;
+  drag.x = event.clientX;
+  drag.y = event.clientY;
+  drag.time = now;
+  // it follows the pointer on its springs, leaning into its direction of travel, then swings back upright
+  motionFor(drag.el).to({ x: dx, y: drag.rest.y + dy, lean: clamp(drag.velocity * 0.02, -20, 20) });
+  clearTimeout(drag.settle);
+  drag.settle = setTimeout(() => deckDrag === drag && motionFor(drag.el).to({ lean: 0 }), 70);
+  // (the card it would swap with, let go here, says so)
+  const over = deckDropAt(drag, event.clientX, event.clientY);
+  if (over === drag.over) return;
+  drag.over?.classList.remove("over");
+  over?.classList.add("over");
+  drag.over = over;
+  if (over) {
+    motionFor(drag.el).kick({ scale: 1.2 });
+    haptic("snap");
+  }
+});
+document.addEventListener("pointerup", deckDragEnd);
+document.addEventListener("pointercancel", deckDragEnd);
+// while a card is carried, the finger moves it and not the page
+document.addEventListener("touchmove", (event) => deckDrag?.active && event.preventDefault(), { passive: false });
+// (pressing or holding one must not select text, open the browser's own menu for an image, or start its own drag)
+for (const type of ["contextmenu", "dragstart"])
+  document.addEventListener(type, (event) => event.target.closest?.("[data-deck-pick]") && deckScope()?.contains(event.target) && event.preventDefault());
+document.addEventListener("selectstart", (event) => deckDrag && event.preventDefault());
 function youProfileHtml() {
   const unique = session.account?.unique_name;
   const account = session.account

@@ -9727,6 +9727,38 @@ section.panel.stats-card {
   pointer-events: none;
   transition: transform 0.25s var(--spring);
 }
+/* carried (held, then dragged: see tabs.js): over everything and lifted off the page, moved
+   and leaned by its springs as a card carried at the table is, never in the pointer's way,
+   and without the outline of one picked up */
+.deck-card.dragging {
+  z-index: 60;
+  pointer-events: none;
+}
+/* (let go: over the others until it is back in its place) */
+.deck-card.returning {
+  z-index: 55;
+}
+/* while a card of Your Deck is pressed or carried, nothing on the page is selected as text */
+:root.carrying,
+:root.carrying body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.deck-card.dragging::after {
+  content: none;
+}
+.deck-card.dragging > .card {
+  filter: drop-shadow(0.3rem 0.5rem 0 var(--shadow));
+}
+/* (the card it would swap with, let go here) */
+.deck-card.target.over::before {
+  background: color-mix(in srgb, var(--p1) 34%, transparent);
+  border-style: solid;
+}
+.deck-card.target.over::after {
+  transform: translate(-50%, -50%) scale(1.25);
+}
 button.deck-card {
   padding: 0;
   border: 0;
@@ -10572,6 +10604,10 @@ button.st-status.st-watch:active {
 /* (not out yet: there, but dimmed; pressed, it says how long there is to go) */
 /* (but for the pill, and the unseen switch over the button that plays its tap on an iPhone:
    see .haptic-switch, which half shown lay over the button as a grey toggle) */
+/* with no connection, the ways to play that need the site are dimmed (Play Solo is not: see offline.js) */
+.btn.start-mode.offline > :not(.race-limited, .badge, .haptic-switch) {
+  opacity: 0.5;
+}
 .btn.race-mode.locked > :not(.race-limited, .haptic-switch) {
   opacity: 0.5;
 }

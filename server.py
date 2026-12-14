@@ -50,6 +50,7 @@ import puzzle as daily_puzzle
 import rule_puzzles
 import puzzle_race
 import flags as achievements
+import offline_bundle
 from claims import FlagClaims
 from friends import Friends
 
@@ -2568,6 +2569,18 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         # served from the app's own root so it can cover every page
         return Response((ROOT / 'web' / 'sw.js').read_text(encoding='utf-8'), media_type='application/javascript',
                         headers={'Cache-Control': 'no-cache'})
+
+    # ---------- playing with no connection ----------
+    # A browser keeps the page's files, this checkout's game code and a Python to run it,
+    # and plays solo games by itself when the site cannot be reached (see offline_bundle.py).
+    @app.get("/api/offline")
+    async def offline_manifest():
+        return await asyncio.to_thread(offline_bundle.manifest, emote_versions())
+
+    @app.get("/api/offline/python")
+    async def offline_python():
+        # (asked for by its version, ?v=, which the page keeps it under: see web/offline.js)
+        return await asyncio.to_thread(offline_bundle.python_bundle)
 
     @app.get("/health")
     async def health():
@@ -5360,4 +5373,6 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     return host
 
 
-app = create_app(Store(os.environ.get("GOLFBOT_HISTORY_DB", ROOT / "data" / "matches.sqlite3")))
+# (A browser playing offline loads this module for its tables and rules alone, with no
+# site to serve: see offline_table.py.)
+app = None if os.environ.get("GOLFBOT_OFFLINE") else create_app(Store(os.environ.get("GOLFBOT_HISTORY_DB", ROOT / "data" / "matches.sqlite3")))
