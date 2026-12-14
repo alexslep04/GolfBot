@@ -1321,7 +1321,7 @@ async function homeClick(button, data, event) {
     // pressed before the mode is out, it says how long there is to go)
     const out = raceWindowNow();
     if ("raceJoin" in data && raceWaiting()) await leaveRace();
-    else if (!out.open) toast(out.over ? "Puzzle Race has ended." : `Puzzle Race unlocks in ${raceUnlockClock(out.opensIn)}.`);
+    else if (!out.open) toast(out.over ? "Puzzle Race has ended." : `Puzzle Race unlocks in ${raceUnlockWords(out.opensIn)}.`);
     else await joinRace();
     return true;
   }
@@ -1576,7 +1576,7 @@ const RACE_SUB = "1 min to race others in puzzles";
 /* It is a limited-time mode: released at a set moment and gone a week later (puzzle_race.py;
    a debug server has it always). The server says how long there is to each (raceWindowTold),
    and the pill on its button counts it: a padlock and the time to go until it is
-   released ("05:42": hours and minutes, then minutes and seconds in the last hour), then
+   released, to the second ("05:42:10", then "41:07" in the last hour), then
    how many days it has left ("7 days left"). Before it is out its button is there, locked;
    once it has gone, the button goes too. */
 let raceWin = null, // {open, opens_in, closes_in, days}, as last told
@@ -1595,11 +1595,21 @@ function raceWindowNow() {
     closesIn = Math.max(0, raceWin.closes_in - gone);
   return { open: opensIn <= 0 && closesIn > 0, over: closesIn <= 0, opensIn, closesIn, days: raceWin.days || 7 };
 }
-/** The time until it is released: "05:42" (hours:minutes) with an hour or more to go, then "41:07" (minutes:seconds). */
+/** The time until it is released, to the second: "05:42:10" (hours:minutes:seconds) with an hour or more to go, then "41:07" (minutes:seconds). */
 function raceUnlockClock(seconds) {
   const whole = Math.max(0, Math.ceil(seconds));
-  const pair = (a, b) => `${String(a).padStart(2, "0")}:${String(b).padStart(2, "0")}`;
-  return whole >= 3600 ? pair(Math.floor(whole / 3600), Math.floor((whole % 3600) / 60)) : pair(Math.floor(whole / 60), whole % 60);
+  const two = (n) => String(n).padStart(2, "0");
+  const tail = `${two(Math.floor((whole % 3600) / 60))}:${two(whole % 60)}`;
+  return whole >= 3600 ? `${two(Math.floor(whole / 3600))}:${tail}` : tail;
+}
+/** The time until it is released, in words: "4 hrs and 20 mins", "1 hr and 1 min", "20 mins", "less than a minute". */
+function raceUnlockWords(seconds) {
+  const whole = Math.max(0, Math.ceil(seconds));
+  const hours = Math.floor(whole / 3600),
+    mins = Math.floor((whole % 3600) / 60);
+  const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (hours) return `${count(hours, "hr")} and ${count(mins, "min")}`;
+  return mins ? count(mins, "min") : "less than a minute";
 }
 /** What the pill on the button says. */
 function racePillHtml() {

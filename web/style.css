@@ -10473,7 +10473,9 @@ button.st-status.st-watch:active {
   flex: none;
 }
 /* (not out yet: there, but dimmed; pressed, it says how long there is to go) */
-.btn.race-mode.locked > :not(.race-limited) {
+/* (but for the pill, and the unseen switch over the button that plays its tap on an iPhone:
+   see .haptic-switch, which half shown lay over the button as a grey toggle) */
+.btn.race-mode.locked > :not(.race-limited, .haptic-switch) {
   opacity: 0.5;
 }
 /* What a race says before it starts: that it is waiting, or counting down, and the count */

@@ -2377,11 +2377,13 @@ test('Puzzle Race: a limited-time button, a queue pill like the other queues, an
   assert.equal(pillAt({open:true,opens_in:0,closes_in:7*86400,days:7}),'<span>7 days left</span>');
   assert.equal(pillAt({open:true,opens_in:0,closes_in:6*86400-5,days:7}),'<span>6 days left</span>');
   assert.equal(pillAt({open:true,opens_in:0,closes_in:3600,days:7}),'<span>1 day left</span>');
-  // before it is released: a padlock and the time to go (hours:minutes, then minutes:seconds), and its button is locked
-  assert.equal(pillAt({open:false,opens_in:5*3600+42*60+10,closes_in:8*86400,days:7}),'[unlock]<span>05:42</span>');
+  // before it is released: a padlock and the time to go, to the second (hours:minutes:seconds, then minutes:seconds), and its button is locked
+  assert.equal(pillAt({open:false,opens_in:5*3600+42*60+10,closes_in:8*86400,days:7}),'[unlock]<span>05:42:10</span>');
   assert.match(h.run('racePillHtml()'),/^<svg class="ico[^"]*"/);assert.equal(h.run('racePillHtml()').match(/<path d="([^"]*)"/)[1],h.run('glyph("lock.fill",12)').match(/<path d="([^"]*)"/)[1]);
   assert.equal(pillAt({open:false,opens_in:41*60+7,closes_in:8*86400,days:7}),'[unlock]<span>41:07</span>');
   assert.deepEqual([h.run('raceWindowNow().open'),h.run('raceWindowNow().over')],[false,false]);
+  // (pressed while locked, its button says how long in words)
+  assert.deepEqual([4*3600+20*60+9,3600+60,3600,20*60+5,60,59].map((s)=>h.run(`raceUnlockWords(${s})`)),['4 hrs and 20 mins','1 hr and 1 min','1 hr and 0 mins','20 mins','1 min','less than a minute']);
   assert.match(h.run('startGameHtml()'),/class="btn c-s5 race-mode locked start-mode" data-race-join>/);
   // once it has gone, so has its button
   h.run('raceWin={open:false,opens_in:0,closes_in:0,days:7};raceWinAt=performance.now()');
