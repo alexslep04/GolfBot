@@ -1,4 +1,8 @@
-"""Glicko-2 ratings (Glickman, 2012), on a scale that starts at 1000 rather than 1500.
+"""Glicko ratings (Glickman, 2012), on a scale that starts at 1000 rather than 1500.
+
+Ranked ratings are worked out by `fit`: one rating from every result of a split at once,
+so that no result counts for more than another because it came later (1.5.5 on). `update`
+is the Glicko-2 step they were moved by before that, a result at a time.
 
 A rating is three numbers: the rating itself, its deviation (RD: how unsure the
 rating is; it shrinks as someone plays and grows while they are away), and its
@@ -85,3 +89,29 @@ def update(player, results):
     new_phi = 1 / math.sqrt(1 / (phi_star * phi_star) + 1 / v)
     new_mu = mu + new_phi * new_phi * improvement
     return new_mu * SCALE + START, min(MAX_RD, new_phi * SCALE), new_volatility
+
+
+def fit(results, prior_rd=START_RD):
+    """The rating that best explains `results` taken together, as (rating, rd).
+
+    results: [((rating, rd), score), ...], as for `update`: every opponent as they stand,
+    and the score taken from them. Someone starts at START, as unsure as `prior_rd`; each
+    result then counts the same whenever it was played, and for more the less expected it
+    was (a win over someone far above, a loss to someone far below). With no results that
+    is (START, prior_rd). The rd is how sure the results leave the rating: it shrinks with
+    every result, least for the ones that were never in doubt.
+    """
+    prior = (prior_rd / SCALE) ** -2
+    mu, inverse = 0.0, prior
+    for _ in range(200):
+        inverse, pull = prior, -mu * prior
+        for (other, other_rd, *_), score in results:
+            g = _g(other_rd / SCALE)
+            e = _expected(mu, (other - START) / SCALE, other_rd / SCALE)
+            inverse += g * g * e * (1 - e)
+            pull += g * (score - e)
+        step = max(-2.0, min(2.0, pull / inverse))  # (Newton's method, kept from leaping)
+        mu += step
+        if abs(step) < 1e-9:
+            break
+    return mu * SCALE + START, min(MAX_RD, SCALE / math.sqrt(inverse))

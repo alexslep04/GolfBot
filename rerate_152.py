@@ -61,9 +61,9 @@ def run(service):
                 WHERE id=? AND kind=?""", (rating, rd, volatility, wins, draws, losses, played_at, player, kind))
         db.execute(f"""DELETE FROM progression_events WHERE patch=? AND mode IN ('glicko-game', 'glicko-series')
             AND event_id IN ({','.join('?' * len(EVENTS))})""", (PATCH, *EVENTS))
-        games = [service._rate_locked('game', event_id, PLAYERS, winner, PATCH, at)
+        games = [service._rate_step('game', event_id, PLAYERS, winner, PATCH, at)
                  for event_id, (winner, at) in zip(EVENTS, GAMES)]
-        series = service._rate_locked('series', EVENTS[-1], PLAYERS, SERIES[0], PATCH, SERIES[1])
+        series = service._rate_step('series', EVENTS[-1], PLAYERS, SERIES[0], PATCH, SERIES[1])
         # the match's own record of what each game and the series did, shown on the Play tab
         row = db.execute("SELECT payload FROM matches WHERE id=?", (MATCH,)).fetchone()
         if row:

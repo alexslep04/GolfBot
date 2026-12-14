@@ -884,6 +884,23 @@ class PuzzleResults:
             """, (target, BEST_MOVE_POINTS, OTHER_TOP_THREE_POINTS, *params)).fetchall()
         return {owner: (at, min(points / target, 1)) for owner, at, points in rows}
 
+    def best_runs(self, need, player=None):
+        """Called it: each player's longest run of puzzles in a row answered with the best
+        move, against `need`: {player: (when a run first reached it, or None; how far along
+        their longest run got, 0 to 1)}."""
+        where, params = (" WHERE player=?", (player,)) if player is not None else ("", ())
+        with self.lock:
+            rows = self.db.execute(f'SELECT player, at, best FROM rule_puzzle_results{where} ORDER BY player, at, id',
+                                   params).fetchall()
+        found, owner, run = {}, None, 0
+        for who, at, best in rows:
+            if who != owner:
+                owner, run = who, 0
+            run = run + 1 if best else 0
+            reached, longest = found.get(who, (None, 0))
+            found[who] = (at if reached is None and run >= need else reached, max(longest, run))
+        return {who: (reached, min(longest / need, 1)) for who, (reached, longest) in found.items()}
+
     def board(self):
         """Everyone with Rule Puzzle points, most first (of two with as many, whoever got there
         first): {"id", "points", "level", "puzzles", "best_score", "top3_score", "at"}, the

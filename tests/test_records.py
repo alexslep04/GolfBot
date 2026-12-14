@@ -13,7 +13,7 @@ class RecordTests(unittest.TestCase):
     def test_empty_history_has_no_records(self):
         self.assertEqual(build_records([]), {'highest_mmr': None, 'comeback': None, 'most_modifier': None,
                                              'ai_vs_players': None, 'luck': None, 'gospel': None, 'spectacle': None,
-                                             'recruit': None, 'upset': None, 'connected': None,
+                                             'recruit': None, 'upset': None, 'connected': None, 'daily_streak': None,
                                              'least_modifier': None, 'comeback_modifier': None,
                                              'pvp_streak': None, 'games_today': None, 'modifiers_in_game': None, 'most_time': None,
                                              'yapper': None, 'longest_pvp': None, 'bogey': None, 'lowest': None, 'party': None,

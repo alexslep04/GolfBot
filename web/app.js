@@ -94,6 +94,10 @@ const emoteNames = {
   goat: "GOAT",
   shouldveknown: "I should've known",
   study: "Study",
+  popcorn: "Popcorn",
+  tv: "TV",
+  crystalball: "Crystal ball",
+  pencil: "Pencil",
   // (a debug server's only: see DEBUG_EMOTES)
   freemmr: "Free MMR!",
 };
@@ -794,6 +798,7 @@ let presenceState = {
     players: [],
     invitations: [],
     invited: [],
+    challenges: { incoming: [], outgoing: null },
     queue_size: 0,
   },
   presenceBusy = false,
@@ -1274,9 +1279,14 @@ function renderSocial() {
   if (socialMode === "players" && state?.status !== "waiting" && !hostedLobby()) closeSocial();
   // (shown away from a table, and to someone playing Golfbot, who can leave that for it)
   const playingBot = state?.id === session.room_id && state.solo && !state.tournament;
+  // (a friend's challenge is shown the same way; and with none of either, the challenge you
+  // have sent, for as long as it waits on them)
+  const challenge = (presenceState.challenges?.incoming || []).find((item) => !dismissedInvites.has(item.id));
+  const sent = presenceState.challenges?.outgoing;
   const invitation = session.room_id && !playingBot
     ? null
-    : presenceState.invitations.find((item) => !dismissedInvites.has(item.id));
+    : presenceState.invitations.find((item) => !dismissedInvites.has(item.id)) ||
+      (challenge ? { ...challenge, challenge: true } : sent ? { ...sent, id: `sent:${sent.id}`, sent: true } : null);
   // an invitation drops in as its own pill (see renderInvitePill), not here
   renderInvitePill(invitation);
   if (socialMode !== "players") socialMode = null;
@@ -1341,6 +1351,8 @@ function renderInvitePill(invitation) {
       }, () => {});
     return;
   }
+  if (invitation.challenge || invitation.sent) banner.innerHTML = challengePillHtml(invitation);
+  else {
   // (to a table, or to a tournament still gathering players)
   const cup = invitation.tournament;
   const lobby = cup || invitation.lobby || {};
@@ -1348,10 +1360,64 @@ function renderInvitePill(invitation) {
   const decline = `<button type="button" class="act side-act queue-leave queue-decline" data-invite-reply="decline" data-invitation="${e(invitation.id)}" aria-label="Decline the invitation"><span class="act-ico">${icon("xmark.circle.fill", 24, { sw: 3.4 })}</span><span class="side-label">Decline</span></button>`;
   const accept = `<button type="button" class="btn c-p1 queue-accept" data-invite-reply="accept" data-invitation="${e(invitation.id)}"><span>${padTag("y")}Accept</span></button>`;
   banner.innerHTML = `<div class="queue-pill offer open invite-pill" role="dialog" aria-label="${cup ? "Tournament" : "Table"} invitation"><div class="queue-offer-row"><span class="queue-text"><b>${cup ? "Tournament" : "Table"} invite!</b><small>${e(invitation.host)} · ${e(lobby.name || (cup ? "Tournament" : "Table"))}<br>${style}</small></span>${decline}</div>${accept}</div>`;
+  }
   banner.hidden = false;
   if (!motion) return;
   banner.getAnimations().forEach((animation) => animation.cancel());
   banner.animate([{ transform: "translateY(calc(-100% - 2rem))" }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(0.3, 0.8, 0.25, 1.1)" });
+}
+/* ---------- challenging a friend ----------
+   From a friend's profile: Challenge opens the choice of what to play, and they are asked
+   (see send_challenge in server.py). Theirs to answer drops in as a table's invitation
+   does; yours waits in the same place, with Cancel, until they answer or it runs out.
+   Accepted, both are sat down at once, as by a match found in a queue. */
+const CHALLENGE_MODES = {
+  quick: { name: "Quick Play", sub: "Casual games · nothing at stake", symbol: "bolt.fill", color: "c-p1" },
+  ranked: { name: "Ranked", sub: "Best of 5 · for MMR", symbol: "crown.fill", color: "c-p3" },
+  race: { name: "Puzzle Rush", sub: "1 minute race at puzzles", symbol: "flag.pattern.checkered", color: "c-s5" },
+};
+let challengeSent = false; // a challenge of yours is waiting on a friend (its game is followed wherever you are)
+/** What to play against a friend: a button for each mode on offer (Puzzle Rush only while it is out). */
+function challengeSheet(uniqueName, displayName) {
+  const racing = typeof raceWin !== "undefined" && raceWin?.open;
+  const modes = Object.entries(CHALLENGE_MODES).filter(([mode]) => mode !== "race" || racing);
+  openSheet(`<section class="sheet c-fw challenge-sheet" role="dialog" aria-modal="true" aria-label="Challenge ${e(displayName || uniqueName)}">
+    <div class="sheet-head"><h2>Challenge ${e(displayName || `@${uniqueName}`)}</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
+    <p class="hint dark">Pick what to play. They're asked at once, or by a notification if they aren't on Golf.</p>
+    <div class="menu-list">${modes.map(([mode, { name, sub, symbol, color }]) => `<button type="button" class="btn ${color} challenge-mode" data-challenge-send="${mode}" data-challenge-to="${e(uniqueName)}">${tilted(symbol, 26)}<span class="grow">${name}<small>${sub}</small></span></button>`).join("")}</div>
+  </section>`);
+}
+async function sendChallenge(uniqueName, mode) {
+  const result = await api("/api/challenges", "POST", { unique_name: uniqueName, mode, username: name(), avatar: session.avatar });
+  presenceState.challenges = result.challenges;
+  challengeSent = true;
+  closeSheet();
+  toast(result.online ? `Challenge sent to ${result.name}.` : result.notified ? `${result.name} isn't on Golf right now: they've been sent a notification.` : `${result.name} isn't on Golf right now. Your challenge waits 5 minutes.`);
+  renderSocial();
+}
+/** A challenge's pill: a friend's to answer (Accept, Decline), or your own waiting on them (Cancel). */
+function challengePillHtml(item) {
+  const mode = CHALLENGE_MODES[item.mode] || CHALLENGE_MODES.quick;
+  const side = (attrs, label, aria) => `<button type="button" class="act side-act queue-leave queue-decline" ${attrs} aria-label="${aria}"><span class="act-ico">${icon("xmark.circle.fill", 24, { sw: 3.4 })}</span><span class="side-label">${label}</span></button>`;
+  if (item.sent)
+    return `<div class="queue-pill offer open invite-pill challenge-pill" role="status"><div class="queue-offer-row"><span class="queue-text"><b>Challenge sent</b><small>Waiting for ${e(item.to)}<br>${mode.name}</small></span>${side("data-challenge-cancel", "Cancel", "Cancel your challenge")}</div></div>`;
+  const accept = `<button type="button" class="btn c-p1 queue-accept" data-challenge-reply="accept" data-challenge-id="${e(item.id)}"><span>${padTag("y")}Accept</span></button>`;
+  return `<div class="queue-pill offer open invite-pill challenge-pill" role="dialog" aria-label="Challenge from ${e(item.from)}"><div class="queue-offer-row"><span class="queue-text"><b>Challenge!</b><small>${e(item.from)} · ${mode.name}<br>${mode.sub}</small></span>${side(`data-challenge-reply="decline" data-challenge-id="${e(item.id)}"`, "Decline", "Decline the challenge")}</div>${accept}</div>`;
+}
+async function answerChallenge(id, accept) {
+  // accepting from a game against Golfbot leaves that table first (and may ask, as leaving it does)
+  if (accept && session.room_id && !(await abandonExisting())) return;
+  let next;
+  try {
+    next = await api(`/api/challenges/${id}/respond`, "POST", { accept, username: name(), avatar: session.avatar });
+  } finally {
+    dismissedInvites.add(id);
+  }
+  if (accept && next.queue) {
+    presenceState.queue = next.queue;
+    if (next.queue.status === "matched") await enterQueueMatch();
+  } else if (accept && next.race && typeof followRace === "function") await followRace(next.race);
+  await pollPresence();
 }
 async function pollPresence() {
   if (!session || presenceBusy) return;
@@ -1375,7 +1441,11 @@ async function pollPresence() {
     // a tournament match that is ready takes its players to their table
     await followTournament();
     // (a Puzzle Rush waited for from before this page was opened, or one that has started)
-    if (typeof followRace === "function" && (raceWaiting() || (presenceState.race?.status !== "off" && page !== "room"))) await followRace(presenceState.race);
+    // (or one a friend you challenged has just accepted, wherever you are: its table is yours now)
+    const challenged = challengeSent && presenceState.race?.room_id && presenceState.race.status !== "over" && state?.id !== presenceState.race.room_id;
+    if (!presenceState.challenges?.outgoing) challengeSent = false;
+    if (presenceState.challenges?.notice) toast(presenceState.challenges.notice);
+    if (typeof followRace === "function" && (raceWaiting() || challenged || (presenceState.race?.status !== "off" && page !== "room"))) await followRace(presenceState.race);
     // (a match the player was never shown, called off or declined: they are still in the queue,
     // as far as they knew they always were, so there is nothing to tell them)
     const notice = presenceState.queue?.notice;
@@ -1824,24 +1894,63 @@ function alertsHtml() {
 }
 /** Golf opened from the Home Screen (as a web app) rather than in a browser tab. */
 const homeScreenApp = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+/** An iPhone's three steps to put Golf on the Home Screen, each with its picture. */
+function homeScreenSteps(after = "") {
+  const step = (n, text, image, alt) =>
+    `<li class="guide-step"><p><b>${n}.</b> ${text}</p><img class="guide-shot" src="static/assets/${image}" alt="${alt}" loading="lazy" width="540"></li>`;
+  return `<ol class="guide">
+        ${step(1, "In Safari, tap the <b>•••</b> button beside the address bar, then <b>Share</b>.", "home-screen-1.png", "Safari's menu, with Share near the top")}
+        ${step(2, "Tap <b>Add to Home Screen</b>. If you don't see it, tap <b>View More</b> first.", "home-screen-2.png", "The share sheet, with Add to Home Screen at the bottom of its list")}
+        ${step(3, `Leave <b>Open as Web App</b> on and tap <b>Add</b>.${after ? ` ${after}` : ""}`, "home-screen-3.png", "Add to Home Screen, with Open as Web App switched on and the Add button")}
+      </ol>`;
+}
+/* ---------- Add Golf to the Home Screen (the Notifications page, "On Android") ----------
+   Where the browser lets a page ask (Chrome and its kin, on Android and on a computer), the
+   button brings up the browser's own "Install" prompt: one tap, then its confirmation. An
+   iPhone gives a page no way to ask, or to open Safari's menu for it: it has the three
+   steps, with their pictures, and no button. */
+let installPrompt = null; // the browser's offer to install Golf, kept for the button
+if (typeof addEventListener === "function") {
+  addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault(); // (no banner of the browser's own: the button asks)
+    installPrompt = event;
+  });
+  addEventListener("appinstalled", () => (installPrompt = null));
+}
+async function addToHomeScreen() {
+  if (homeScreenApp()) return toast("Golf is already open from your Home Screen.");
+  if (installPrompt) {
+    const ask = installPrompt;
+    installPrompt = null; // (it can be asked the once)
+    closeSheet();
+    try {
+      ask.prompt();
+      if ((await ask.userChoice)?.outcome === "accepted") toast("Golf is on your Home Screen.");
+    } catch {}
+    return;
+  }
+  // (the browser has made no offer: not one that installs websites, or Golf is installed already)
+  toast("Open your browser's menu and choose Install Golf or Add to Home Screen.");
+}
 function notificationsPage() {
   document.title = "Notifications · Golf";
   history.replaceState({}, "", appPath("/notifications"));
-  const step = (n, text, image, alt) =>
-    `<li class="guide-step"><p><b>${n}.</b> ${text}</p><img class="guide-shot" src="static/assets/${image}" alt="${alt}" loading="lazy" width="540"></li>`;
   const guide = homeScreenApp()
     ? `<section class="panel c-fw"><h2>${tilted("checkmark.circle.fill", 26)} On your Home Screen</h2><p>Golf is open from your Home Screen, so its notifications can reach you.</p></section>`
     : `<section class="panel c-p3"><h2>${tilted("house.fill", 26)} On iPhone</h2>
       <p>An iPhone only lets Golf send notifications once Golf is on your Home Screen. It takes a moment:</p>
-      <ol class="guide">
-        ${step(1, "In Safari, tap the <b>•••</b> button beside the address bar, then <b>Share</b>.", "home-screen-1.png", "Safari's menu, with Share near the top")}
-        ${step(2, "Tap <b>Add to Home Screen</b>. If you don't see it, tap <b>View More</b> first.", "home-screen-2.png", "The share sheet, with Add to Home Screen at the bottom of its list")}
-        ${step(3, "Leave <b>Open as Web App</b> on and tap <b>Add</b>. Then open Golf from your Home Screen and turn notifications on here.", "home-screen-3.png", "Add to Home Screen, with Open as Web App switched on and the Add button")}
-      </ol></section>`;
+      ${homeScreenSteps("Then open Golf from your Home Screen and turn notifications on here.")}</section>`;
+  // (anywhere but an iPhone, where a page cannot ask: one tap, and the browser's own prompt)
+  const android = homeScreenApp() || (safariEngine && touchDevice)
+    ? ""
+    : `<section class="panel c-p1"><h2>${tilted("house.fill", 26)} On Android</h2>
+      <p>Put Golf on your Home Screen in one tap: it opens like an app, and its notifications reach you there.</p>
+      <button type="button" class="btn small c-p1 panel-action" data-home-screen>${tilted("plus.circle.fill", 22)}<span>Add to Home Screen</span></button></section>`;
   show(
     "notifications",
     `<div class="page scroll">${subHeader("Notifications")}<div class="stack wide">
       ${alertsHtml()}
+      ${android}
       ${guide}
     </div></div>`,
   );
@@ -4370,7 +4479,7 @@ function recordCards(records = {}, personal = {}, { link = true, fresh = [] } = 
     }${note ? `<p class="record-note">${note}</p>` : ""}</${tag}>${mine(value)}</div>`;
   };
   const days = (at) => Math.max(0, Math.floor((Date.now() / 1000 - at) / 86400));
-  const { ai_vs_players: ai, luck, gospel, spectacle, recruit, upset, connected } = records;
+  const { ai_vs_players: ai, luck, gospel, spectacle, recruit, upset, connected, daily_streak: daily } = records;
   // lowest total wins, so whoever has fewer points is ahead
   const aiLead = ai ? ai.player_points - ai.bot_points : 0;
   const { highest_mmr: elo, comeback, most_modifier: most, least_modifier: least, comeback_modifier: clutch, pvp_streak: streak, games_today: today, modifiers_in_game: stacked, most_time: hours, yapper, longest_pvp: marathon, bogey, lowest, party } = records;
@@ -4405,7 +4514,8 @@ function recordCards(records = {}, personal = {}, { link = true, fresh = [] } = 
     card(19, "c-p2", "arrow.up.right.circle.fill", "David vs. Goliath", upset, upset && statNumber(upset.gap), "pts apart", upset && `<strong>${who(upset)}</strong> (${statNumber(upset.ratings[0])}) won a series against ${e(upset.opponent)} (${statNumber(upset.ratings[1])})${upset.points ? `, ${e([upset.points[upset.winner], upset.points[1 - upset.winner]].join(" to "))}` : ""}: the biggest upset by rating${upset.at ? ` · ${when(upset.at)}` : ""}`, "No rated series has gone to the lower-rated player yet.", "", pr(19, upset, P.upset, P.upset && statNumber(P.upset.gap), "pts apart", "Your biggest")),
   );
   cards.push(card(20, "c-p1", "person.2.fill", "Well connected", connected, connected && statNumber(connected.count), connected?.count === 1 ? "friend" : "friends", connected && `<strong>${who(connected)}</strong> has added the most friends`, "Nobody has added a friend yet.", "", pr(20, connected, P.connected, P.connected && statNumber(P.connected.count), plural(P.connected?.count, "friend"), "Yours")));
-  const held = [elo, streak, comeback, today, most, least, clutch, stacked, yapper, marathon, bogey, lowest, party, hours, ai, luck, gospel, spectacle, recruit, upset, connected];
+  cards.push(card(21, "c-p2", "calendar", "Daily Puzzle streak", daily, daily && statNumber(daily.count), daily?.count === 1 ? "day" : "days", daily && `<strong>${who(daily)}</strong> finished the Daily Puzzle the most days in a row${daily.at ? ` · ${when(daily.at)}` : ""}`, "Nobody has finished a Daily Puzzle yet.", "", pr(21, daily, P.daily_streak, P.daily_streak && statNumber(P.daily_streak.count), plural(P.daily_streak?.count, "day"), "Your longest")));
+  const held = [elo, streak, comeback, today, most, least, clutch, stacked, yapper, marathon, bogey, lowest, party, hours, ai, luck, gospel, spectacle, recruit, upset, connected, daily];
   return cards.map((html, i) => ({ html, record: held[i] }));
 }
 /** The last leaderboards fetched (Aces and You draw from it). */
@@ -4563,6 +4673,7 @@ document.addEventListener("click", async (event) => {
     if ("accountSheet" in data) return accountSheet();
     if ("uniqueName" in data) return uniqueNameSheet();
     if ("themeSettings" in data) return themeSheet();
+    if ("homeScreen" in data) return await addToHomeScreen();
     if (data.themePick) return pickTheme(data.themePick);
     if (data.emotePick || data.emoteDrop) {
       if (performance.now() - emoteDragEnded < 400) return; // the end of a drag, not a tap
@@ -4693,6 +4804,25 @@ document.addEventListener("click", async (event) => {
       closeSheet();
       const flag = FLAGS[(flagDemoAt = (flagDemoAt + 1) % FLAGS.length)];
       return void setTimeout(() => claimSheet([flag.name], true), 600);
+    }
+    if (data.challenge) return challengeSheet(data.challenge, data.challengeName);
+    if (data.challengeSend || data.challengeReply || "challengeCancel" in data) {
+      button.disabled = true;
+      try {
+        if (data.challengeSend) await sendChallenge(data.challengeTo, data.challengeSend);
+        else if (data.challengeReply) await answerChallenge(data.challengeId, data.challengeReply === "accept");
+        else {
+          presenceState.challenges = (await api("/api/challenges/cancel", "POST", {})).challenges;
+          challengeSent = false;
+          renderSocial();
+        }
+      } catch (error) {
+        toast(error.message);
+        pollPresence();
+      } finally {
+        button.disabled = false;
+      }
+      return;
     }
     if (data.invitePlayer || data.inviteReply) {
       button.disabled = true;
@@ -5187,7 +5317,8 @@ function bootData() {
     let lastPoll = performance.now();
     setInterval(() => {
       // (and in a tournament, so the next match takes its players without a wait)
-      const queued = ["waiting", "offer"].includes(presenceState.queue?.status) || !!presenceState.tournament;
+      // (and with a challenge sent to a friend, so their answer is acted on at once)
+      const queued = ["waiting", "offer"].includes(presenceState.queue?.status) || !!presenceState.tournament || !!presenceState.challenges?.outgoing;
       if (performance.now() - lastPoll < (queued ? 1500 : 5000) - 50) return;
       lastPoll = performance.now();
       pollPresence();

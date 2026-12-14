@@ -404,7 +404,7 @@ class TournamentServerTests(unittest.TestCase):
                 room.start_round()
             self.finish(room, scores)
         self.assertEqual(room.status, 'finished')
-        self.assertEqual(room.history[-1]['mmr'][0]['delta'], 162)
+        self.assertEqual(room.history[-1]['mmr'][0]['delta'], 130)
         board = self.store.progression.leaderboard(combine_guests=False)['pvp']
         self.assertEqual([(row['wins'], row['losses']) for row in board], [(1, 0), (0, 1)])
         self.tick()

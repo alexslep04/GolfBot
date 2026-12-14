@@ -125,6 +125,80 @@ class FriendsServerTests(unittest.TestCase):
         self.assertEqual(ann.get('/api/profile', params={'player': ids['bobo']}).json()['puzzle_level'],
                          {'level': 2, 'points': 12, 'per_level': 10})
 
+    def test_a_friend_can_be_challenged_to_a_mode_and_both_are_sat_down_when_they_accept(self):
+        from unittest import mock
+        import server
+        ann = self.signed_in('ann-sub', 'ann', 'Ann')
+        bo = self.signed_in('bo-sub', 'bobo', 'Bo')
+        cy = self.signed_in('cy-sub', 'cyrus', 'Cy')
+        ann.post('/api/friends', json={'unique_name': 'bobo'})
+        bo.post('/api/friends/ann/accept')
+        here = lambda who, name: who.post('/api/presence', json={'username': name, 'avatar': 'dog', 'visible': True}).json()
+        send = lambda mode, to='bobo': ann.post('/api/challenges', json={'unique_name': to, 'mode': mode, 'username': 'Ann', 'avatar': 'dog'})
+        self.assertEqual(send('quick', 'cyrus').status_code, 404)  # only a friend
+        here(bo, 'Bo')
+        sent = send('quick').json()
+        self.assertEqual((sent['online'], sent['notified'], sent['name'], sent['challenges']['outgoing']['mode']), (True, False, 'Bo', 'quick'))
+        self.assertEqual(here(cy, 'Cy')['challenges'], {'incoming': [], 'outgoing': None, 'notice': None})
+        # declined: whoever sent it is told, once
+        asked = here(bo, 'Bo')['challenges']['incoming']
+        self.assertEqual([(item['from'], item['mode']) for item in asked], [('Ann', 'quick')])
+        reply = lambda accept: bo.post(f"/api/challenges/{here(bo, 'Bo')['challenges']['incoming'][0]['id']}/respond",
+                                       json={'accept': accept, 'username': 'Bo', 'avatar': 'dog'})
+        self.assertEqual(reply(False).json(), {'declined': True})
+        self.assertEqual(here(ann, 'Ann')['challenges'], {'incoming': [], 'outgoing': None, 'notice': 'Bo declined your challenge.'})
+        self.assertIsNone(here(ann, 'Ann')['challenges']['notice'])
+        # a new challenge takes the place of the last; it can be taken back
+        send('quick')
+        send('ranked')
+        self.assertEqual([item['mode'] for item in here(bo, 'Bo')['challenges']['incoming']], ['ranked'])
+        self.assertIsNone(ann.post('/api/challenges/cancel').json()['challenges']['outgoing'])
+        self.assertEqual(here(bo, 'Bo')['challenges']['incoming'], [])
+        # accepted (from a game against Golfbot, which is left): a Ranked series, both sat down at once
+        send('ranked')
+        bo.post('/api/solo', json={'username': 'Bo'}).raise_for_status()
+        accepted = reply(True).json()['queue']
+        self.assertEqual(accepted['status'], 'matched')
+        room = self.store.rooms[accepted['room_id']]
+        self.assertEqual((room.rated, room.best_of, room.names, room.status), (True, 5, ['Ann', 'Bo'], 'playing'))
+        self.assertEqual(here(ann, 'Ann')['queue'], {'status': 'matched', 'room_id': room.id})
+        self.assertEqual(ann.post('/api/queue/enter').json()['id'], room.id)
+        self.assertEqual(send('quick').status_code, 409)  # (at a table with someone: not free to challenge)
+        # Quick Play is casual; a friend who is not on gets a notification where they have them on
+        for who in (ann, bo):
+            who.post(f'/api/lobbies/{room.id}/leave')
+        self.store.sessions[next(token for token, other in self.store.sessions.items() if other.username == 'Bo')].looking_until = 0
+        bo_id = 'account:' + self.store.accounts.by_unique_name('bobo')['id']
+        self.store.push_subscriptions['bo-phone'] = {'endpoint': 'https://push.example/x', 'keys': {}, 'player': bo_id}
+        with mock.patch.object(server, 'send_push', create=True):
+            self.assertTrue(send('quick').json()['notified'])
+        quick = self.store.rooms[reply(True).json()['queue']['room_id']]
+        self.assertEqual((quick.quick, quick.rated, quick.best_of), (True, False, None))
+
+    def test_a_friend_challenged_to_a_puzzle_rush_races_only_whoever_challenged_them(self):
+        ann = self.signed_in('ann-sub', 'ann', 'Ann')
+        bo = self.signed_in('bo-sub', 'bobo', 'Bo')
+        ann.post('/api/friends', json={'unique_name': 'bobo'})
+        bo.post('/api/friends/ann/accept')
+        here = lambda who, name: who.post('/api/presence', json={'username': name, 'avatar': 'dog', 'visible': True}).json()
+        body = {'unique_name': 'bobo', 'mode': 'race', 'username': 'Ann', 'avatar': 'dog'}
+        import puzzle_race
+        with self.subTest('not while the mode is away'):
+            from unittest import mock
+            with mock.patch.object(puzzle_race, 'window', return_value={'open': False, 'opens_in': 0, 'closes_in': 0, 'days': 7}):
+                self.assertEqual(ann.post('/api/challenges', json=body).status_code, 403)
+        with mock.patch.object(puzzle_race, 'window', return_value={'open': True, 'opens_in': 0, 'closes_in': 1000, 'days': 7}):
+            here(bo, 'Bo')
+            ann.post('/api/challenges', json=body).raise_for_status()
+            asked = here(bo, 'Bo')['challenges']['incoming'][0]
+            race = bo.post(f"/api/challenges/{asked['id']}/respond", json={'accept': True, 'username': 'Bo', 'avatar': 'dog'}).json()['race']
+            self.assertEqual((race['status'], [player['name'] for player in race['players']], bool(race['room_id'])), ('countdown', ['Ann', 'Bo'], True))
+            mine = here(ann, 'Ann')['race']
+            self.assertEqual((mine['id'], bool(mine['room_id'])), (race['id'], True))
+            self.assertNotEqual(mine['room_id'], race['room_id'])
+            # (nobody else is put in it from the queue)
+            self.assertEqual((self.store.races[race['id']].private, self.store.races[race['id']].open), (True, False))
+
     def test_well_connected_is_the_record_of_whoever_has_the_most_friends(self):
         ann = self.signed_in('ann-sub', 'ann', 'Ann')
         bo = self.signed_in('bo-sub', 'bobo', 'Bo')

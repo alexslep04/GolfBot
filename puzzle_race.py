@@ -59,11 +59,13 @@ class Race:
         # (the racers are at tables of their own, so what one says is the race's to pass on)
         self.emotes = {}
         self.emote_sequence = 0
+        # a friend's challenge (see server.py): its two players only, nobody joins from the queue
+        self.private = False
 
     @property
     def open(self):
         """Whether another player may still join."""
-        return self.status in ("gathering", "countdown") and len(self.players) < MAX_PLAYERS
+        return not self.private and self.status in ("gathering", "countdown") and len(self.players) < MAX_PLAYERS
 
     def join(self, token, player_id, name, avatar, now):
         if token not in self.players:
@@ -84,7 +86,8 @@ class Race:
         if self.status in ("gathering", "countdown"):
             del self.players[token]
             if len(self.players) < MIN_PLAYERS:
-                self.status, self.starts_at = "gathering", None
+                # (left alone before the start, even by a friend challenged to it: anyone may join now)
+                self.status, self.starts_at, self.private = "gathering", None, False
         else:
             self.players[token]["left"] = True
 

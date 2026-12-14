@@ -70,6 +70,7 @@ BLACK_HANDS = 10  # Black out!: hands with black suited rows, all in black
 HEART_FLUSHES = 10  # Cupid's porcelain throne: games ended with a heart flush (Hold 'em) in hand
 RIPPED_FIVES = 3  # Tear it up!: games where the ripped 5 tore up a 5
 NIGHT_HOURS = {23, 0, 1, 2, 3, 4, 5}  # Just one more game: from 11pm until 6am, where the player is
+MORNING_HOURS = {5, 6, 7}  # Early bird: from 5am until 8am, where the player is
 LOSSES = 100  # Washed?: games lost against people
 FANTASTIC_HANDS = 3  # 1, 2, 3 Fantastic 4s: games ended with four of a kind in hand (Fantastic 4 on)
 
@@ -183,6 +184,14 @@ def under_par(match, seat):
 COMEBACK_SERIES = 10  # Do you know?: series won from behind
 LOSSES_FROM_BEHIND = 10
 TUTORIAL_COMPLETE = "Tutorial complete"
+# (milestones the server works out from what is not a saved game: games watched, puzzles solved)
+FRONT_ROW = "Front row seat"
+GAMES_WATCHED = 25  # Front row seat: games watched to their end as a spectator
+BINGE_WATCHER = "Binge watcher"
+CALLED_IT = "Called it"
+BEST_MOVES_RUN = 10  # Called it: Rule Puzzles in a row answered with the best move
+DAILY_GRIND = "Daily grind"
+DAILY_RUN = 7  # Daily grind: days in a row with the Daily Puzzle finished
 TUTORIAL_LOSS = "Golfbot knows best"
 RULE_PUZZLE_STUDY = "Study session"
 RULE_PUZZLE_STUDY_LEVEL = 10
@@ -314,6 +323,18 @@ FLAGS["On the bracket"] = (
 FLAGS["Silly Goose"] = (
     f"Finish {SILLY_GEESE} PvP games with a Queen in your final hand without activating Q-Q.",
     "pvp count", silly_goose, ("card", "goose"), SILLY_GEESE)
+FLAGS[FRONT_ROW] = (
+    f"Spectate {GAMES_WATCHED} games to the end.", "milestone", None, ("emote", "popcorn"))
+FLAGS[BINGE_WATCHER] = (
+    "Watch a full Ranked series, from its first game to its last.", "milestone", None, ("emote", "tv"))
+FLAGS[CALLED_IT] = (
+    f"Find the best move in {BEST_MOVES_RUN} Rule Puzzles in a row.", "milestone", None, ("emote", "crystalball"))
+FLAGS[DAILY_GRIND] = (
+    f"Finish the Daily Puzzle {DAILY_RUN} days in a row.", "milestone", None, ("emote", "pencil"))
+FLAGS["Early bird"] = (
+    "Finish a game between 5am and 8am.",
+    "any", lambda game, seat: (((game.get("local_hours") or [])[seat:seat + 1] or [None])[0]) in MORNING_HOURS,
+    ("flag", None))
 COUNTED = ("count", "pvp count", "match count")  # the scopes counted up to a number of games
 # a flag's card may be several, unlocked together: its name here, the designs it stands for
 CARD_SETS = {"goose": ("goose-qs", "goose-qc", "goose-qh", "goose-qd")}
@@ -330,6 +351,12 @@ def against_people(match):
         return False
     seats = match.get("participants") or []
     return len(seats) >= 2 and all(isinstance(seat, dict) and seat.get("kind") != "bot" for seat in seats)
+
+
+def counted_standing(times, need):
+    """A milestone counted up to `need`, from when each thing counted happened (oldest first):
+    (when the `need`th did, or None; how far along, 0 to 1)."""
+    return (times[need - 1] if len(times) >= need else None, min(len(times), need) / need)
 
 
 def standing(results, player, milestones=None):

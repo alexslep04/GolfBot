@@ -496,7 +496,7 @@ def most_time_played(results):
 
 HELD_RECORDS = ('highest_mmr', 'pvp_streak', 'comeback', 'games_today', 'modifiers_in_game', 'most_time',
                 'yapper', 'longest_pvp', 'bogey', 'lowest', 'party', 'ai_vs_players', 'luck', 'gospel',
-                'spectacle', 'recruit', 'upset', 'connected')
+                'spectacle', 'recruit', 'upset', 'connected', 'daily_streak')
 
 
 def held_records(records, player):
@@ -589,6 +589,7 @@ def personal_records(results, ratings, player, extras=None):
             'vs_cpu': versus_golfbot(results, player), 'luck': own_luck(results, player),
             'gospel': invited(extras.get('invites') or [], player),
             'connected': friends_made(extras.get('friends') or [], player),
+            'daily_streak': invited(extras.get('daily_streak') or [], player),
             'spectacle': most_watched_game(results, player),
             'recruit': joined(results, player, extras.get('joined')),
             'upset': biggest_upset(results, player),
@@ -611,6 +612,8 @@ def build_records(results, ratings=(), extras=None):
             'ai_vs_players': ai_vs_players(results), 'luck': luck_of_the_draw(results),
             'gospel': top_inviter(extras.get('invites') or []), 'spectacle': most_watched_game(results),
             'connected': well_connected(extras.get('friends') or []),
+            # (the longest run of days in a row with the Daily Puzzle finished; of two as long, the first)
+            'daily_streak': top_inviter(extras.get('daily_streak') or []),
             'recruit': newest_recruit(extras.get('newest'), results), 'upset': biggest_upset(results),
             'most_modifier': modifiers['most'], 'least_modifier': modifiers['least'],
             'comeback_modifier': comeback_modifier(results),

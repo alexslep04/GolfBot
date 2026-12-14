@@ -549,10 +549,31 @@ test('a profile shows who the player is, their numbers, how they compare with yo
   const html=h.run(`profileHtml(${JSON.stringify(profile)},${JSON.stringify({player:side('Nathan','nathan',668),comparison:side('You','spence',398)})})`);
   assert.match(html,/class="profile-name">Nathan<small>1,?320<\/small>/);assert.match(html,/@nathan · active 3m ago/);
   assert.match(html,/data-profile-friend="nathan"[^]*?Add friend/);
-  for(const text of ['Current MMR','Last Split','Solo Win Streak','PvP Win Streak','Puzzle Level','Time Played','Compare Players','Other Player','@nathan','@spence','Games played','Avg turns per game']) assert.match(html,new RegExp(text));
+  for(const text of ['Current MMR','Last Split','Solo Streak','PvP Streak','Puzzle Level','Time Played','Compare Players','Other Player','@nathan','@spence','Games played','Avg turns per game']) assert.match(html,new RegExp(text));
   // (how they finished the last Ranked split; a profile without one has no such row)
   assert.match(html,/Last Split<\/strong><\/div><b class="rate">1,240<small>MMR<\/small>/);
   assert.doesNotMatch(h.run('profileNumbersHtml({mmr:1000})'),/Last Split/);
+  // a streak is on one line: its best beside a flame, then the run on now (its flame out at none)
+  const numbers=h.run('profileNumbersHtml({mmr:1000,solo_streak:8,current_solo_streak:3,pvp_streak:5,current_pvp_streak:0,flags:["a","b"]})');
+  assert.match(numbers,/<strong>Solo Streak<\/strong><\/div><b class="rate streak-flames" role="img" aria-label="Best 8, now 3"><svg[^]*?<span class="streak-num">8<\/span><span class="streak-now hot">now <svg/);
+  assert.match(numbers,/aria-label="Best 5, now 0">[^]*?<span class="streak-now">now /);
+  // (and how many flags they have completed, of all there are)
+  assert.match(numbers,new RegExp(`<strong>Flags</strong></div><b class="rate">2<small>/ ${h.run('FLAGS.length')}</small>`));
+  assert.doesNotMatch(h.run('profileNumbersHtml({mmr:1000})'),/<strong>Flags/);
+  // a friend can be challenged from their page (between Friends and their numbers); nobody else, and not over a table
+  const friendly=h.run(`profileHtml(${JSON.stringify({...profile,friend:'friend'})},null)`);
+  assert.match(friendly,/<span>Friends<\/span>[^]*?<\/button><button type="button" class="btn small c-p4 profile-friend profile-challenge" data-challenge="nathan" data-challenge-name="Nathan">[^]*?<span>Challenge<\/span>[^]*?<\/button><div class="list leader-list profile-rows">/);
+  assert.doesNotMatch(html,/data-challenge=/);
+  assert.doesNotMatch(h.run(`profileHtml(${JSON.stringify({...profile,friend:'friend'})},null,{sheet:true})`),/data-challenge=/);
+  // what to play is picked next: Puzzle Rush only while it is out
+  h.run('raceWin={open:false};challengeSheet("nathan","Nathan")');
+  assert.match(h.nodes.get('sheet').innerHTML,/Challenge Nathan[^]*data-challenge-send="quick" data-challenge-to="nathan"[^]*data-challenge-send="ranked"/);
+  assert.doesNotMatch(h.nodes.get('sheet').innerHTML,/data-challenge-send="race"/);
+  h.run('raceWin={open:true};challengeSheet("nathan","Nathan")');
+  assert.match(h.nodes.get('sheet').innerHTML,/data-challenge-send="race"/);
+  // a challenge to answer, and one of your own waiting on a friend
+  assert.match(h.run('challengePillHtml({id:"c1",mode:"ranked",from:"Nathan",challenge:true})'),/Challenge![^]*Nathan · Ranked[^]*data-challenge-reply="decline" data-challenge-id="c1"[^]*data-challenge-reply="accept" data-challenge-id="c1"/);
+  assert.match(h.run('challengePillHtml({id:"sent:c1",mode:"quick",to:"Nathan",sent:true})'),/Challenge sent[^]*Waiting for Nathan[^]*data-challenge-cancel/);
   assert.match(html,/aria-label="Their Records"/);assert.match(html,/Your best/);
   assert.match(html,/aria-label="Their Flags"/);
   // only the flags they have completed are shown, in their own color (none yet: a line says so)
@@ -563,9 +584,12 @@ test('a profile shows who the player is, their numbers, how they compare with yo
   // far along you are, nearest first, down to the ones not started; nobody else's
   h.run(`myFlags.progress={"Black out!":80,"Here we go...":60,"Adult swim":0,"Let's go gambling!":100};myFlags.share={"Black out!":3}`);
   const mine=h.run(`profileHtml(${JSON.stringify({...profile,self:true,flags:["Let's go gambling!"]})},null,{accent:'c-s3',sheet:true})`);
-  assert.match(mine,/aria-label="Your Flags"[^]*?class="panel c-s3 earned record-card flag-card"[^]*?gambling![^]*?aria-label="Flags In Progress"[^]*?Black out![^]*?Here we go\.\.\./);
+  assert.match(mine,/aria-label="Your Flags"[^]*?class="panel c-s3 earned record-card flag-card"[^]*?gambling![^]*?aria-label="Flags In Progress"/);
+  // (in the order they are read: across the two columns, by each card's place)
+  const underway=[...mine.slice(mine.indexOf('aria-label="Flags In Progress"')).matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)].sort((a,b)=>Number(a[1])-Number(b[1])).map(card=>card[2]);
+  assert.ok(underway.indexOf('Black out!')>=0&&underway.indexOf('Black out!')<underway.indexOf('Here we go...'));
   assert.equal((mine.match(/class="panel c-fw record-card flag-card"/g)||[]).length,h.run('FLAGS.length')-1);assert.doesNotMatch(mine,/flag-art|flag-kind/);
-  assert.match(mine,/Flags In Progress[^]*?Black out![^]*?Here we go\.\.\.[^]*?<h3>Adult swim<\/h3>/);assert.equal((mine.match(/gambling!/g)||[]).length,1);
+  assert.ok(underway.indexOf('Here we go...')<underway.indexOf('Adult swim'));assert.equal((mine.match(/gambling!/g)||[]).length,1);
   assert.match(mine,/<span class="flag-pct">[^]*?<\/span><\/span><h3>Black out!<\/h3>[^]*?>3% of players</);
   assert.doesNotMatch(h.run(`profileHtml(${JSON.stringify({...profile,flags:["Let's go gambling!"]})},null,{sheet:true})`),/Flags In Progress|Black out!/);
   // (with none completed yet, yours says so and still lists them; with every one completed, no heading)
@@ -815,7 +839,7 @@ test('Aces has a Puzzles tab: everyone by Rule Puzzle level, with how many puzzl
   assert.doesNotMatch(html,/MMR|streak|W–L–D/);
   // a profile says the level too, under the PvP streak and over the time played
   const rows=h.run('profileNumbersHtml({mmr:1000,pvp_streak:2,current_pvp_streak:1,puzzle_level:{level:24,points:235,per_level:10},seconds_played:7200})');
-  assert.match(rows,/PvP Win Streak[\s\S]*?<div class="list-item board-row c-p1"><span class="rank">[\s\S]*?<\/span><div class="grow"><strong>Puzzle Level<\/strong><\/div><b class="rate">24<small>LVL<\/small><\/b><\/div><div class="list-item board-row c-p4">[\s\S]*?Time Played/);
+  assert.match(rows,/PvP Streak[\s\S]*?<div class="list-item board-row c-p1"><span class="rank">[\s\S]*?<\/span><div class="grow"><strong>Puzzle Level<\/strong><\/div><b class="rate">24<small>LVL<\/small><\/b><\/div><div class="list-item board-row c-p4">[\s\S]*?Time Played/);
   // (a profile from before levels were told: level 1, as with no points)
   assert.match(h.run('profileNumbersHtml({mmr:1000})'),/<strong>Puzzle Level<\/strong><\/div><b class="rate">1<small>LVL<\/small>/);
 });
@@ -1335,7 +1359,7 @@ test('the emote bar shows the emotes chosen in Settings > Emotes, in their order
   assert.equal(h.run('emoteNames.ranked'),'Join Ranked!');assert.ok(h.run('TEXT_EMOTES.includes("ranked")'));
   // every face there is to pick starts on the bar (the newer faces are hidden for now, and
   // Heart is the Cupid's porcelain throne flag's: held back until it is earned)
-  assert.equal(h.run('FACE_EMOTES.join()'),'unamused,shocked,laughing,cackling,nervous,pogcat,giveheart,crocscreech,poop,doyouknow,goat,shouldveknown,study');
+  assert.equal(h.run('FACE_EMOTES.join()'),'unamused,shocked,laughing,cackling,nervous,pogcat,giveheart,crocscreech,poop,doyouknow,goat,shouldveknown,study,popcorn,tv,crystalball,pencil');
   assert.ok(h.run('["shouldveknown","study"].every(id=>!flagUnlocked("word",id))'));
   assert.ok(h.run('!TEXT_EMOTES.includes("bracket")'));
   assert.equal(bar('faces'),'unamused,shocked,laughing,cackling,nervous');assert.ok(h.run('!flagUnlocked("word","giveheart")'));
@@ -1410,11 +1434,11 @@ test('a flag is new for a week: still to do it heads the list, and it wears a NE
   const html=h.run('flagsPaneHtml()');
   const cards=[...html.matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)]
     .sort((a,b)=>Number(a[1])-Number(b[1]));
-  assert.deepEqual(cards.slice(-6).map(card=>card[2]),["I should&#39;ve known","Tutorial complete","Golfbot knows best","On the bracket","Silly Goose","Study session"]);
+  assert.deepEqual(cards.slice(-11).map(card=>card[2]),["I should&#39;ve known","Tutorial complete","Golfbot knows best","On the bracket","Silly Goose","Front row seat","Binge watcher","Called it","Daily grind","Early bird","Study session"]);
   // (with none of them earned, they close the list in their own order, whatever their progress)
   h.run('myFlags.earned=[];myFlags.progress={"Study session":90,"Good Sport":10}');
   const open=[...h.run('flagsPaneHtml()').matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)].sort((a,b)=>Number(a[1])-Number(b[1])).map(card=>card[2]);
-  assert.deepEqual(open.slice(-6),["I should&#39;ve known","Tutorial complete","Golfbot knows best","Study session","On the bracket","Silly Goose"]);assert.equal(open[0],'Good Sport');
+  assert.deepEqual(open.slice(-11),["I should&#39;ve known","Tutorial complete","Golfbot knows best","Study session","On the bracket","Silly Goose","Front row seat","Binge watcher","Called it","Daily grind","Early bird"]);assert.equal(open[0],'Good Sport');
   // Silly Goose: its card, face down until it is earned, with what it unlocks named (four cards, not one)
   const goose=h.run('flagsPaneHtml()');
   assert.match(goose,/<h3>Silly Goose<\/h3><span class="flag-art f-card">[^]*?<\/span><p class="record-note flag-kind">4 Queen Card Skins<\/p><p>Finish 20 PvP games with a Queen in your final hand without activating Q-Q\.<\/p>/);
@@ -1690,6 +1714,17 @@ test('an offline friend is greyed in its colors, not by a filter, and a wide ava
   assert.equal(widths.length,2);
   // (each is its glyph and the room its outline takes: none much wider than the column)
   assert.ok(widths.every((w)=>w<5.6),String(widths));
+});
+
+test('Puzzle Rush: only its player asks for the next puzzle, never someone watching their table',()=>{
+  const h=harness();
+  h.run(`globalThis.asked=0; startRulePuzzle=()=>{asked++}; setTimeout=(fn)=>fn(); haptic=()=>{}; board.signatures={};
+    globalThis.raceHolder=document.createElement('div');
+    globalThis.raced=(spectator)=>{board.raceNext=null;state={id:'t',status:'finished',spectator,puzzle:{count:2,race:{status:'running'}}};
+      renderRacePuzzle(raceHolder,{count:2,last:{race_points:3,best:true},race:{status:'running'}});return asked}`);
+  // (a spectator who asked would be dealt a puzzle of their own, against PuzzleBot, and leave the table they watch)
+  assert.equal(h.run('raced(true)'),0);
+  assert.equal(h.run('raced(false)'),1);
 });
 
 test('Rule Puzzle progress: the points earned take the verdict\'s place, the level and its bar are drawn as they stand, and each result plays once',()=>{

@@ -27,6 +27,7 @@ class MatchHistory:
         self.lock = threading.Lock()
         self.saves = 0  # matches saved (or cleared) since opening: a key for what is worked out from them
         self.milestone_saves = 0
+        self.spectate_saves = 0  # games newly written down as watched (see save_spectated)
         with self.connection:
             self.connection.execute("CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, host TEXT NOT NULL, guest TEXT, updated REAL NOT NULL, payload TEXT NOT NULL)")
             self.connection.execute("CREATE INDEX IF NOT EXISTS matches_host ON matches(host)")
@@ -36,6 +37,10 @@ class MatchHistory:
             self.connection.execute('CREATE TABLE IF NOT EXISTS tournaments (id TEXT PRIMARY KEY, finished_at REAL, payload TEXT NOT NULL)')
             self.connection.execute('''CREATE TABLE IF NOT EXISTS flag_milestones (
                 player TEXT NOT NULL, flag TEXT NOT NULL, earned_at REAL NOT NULL, PRIMARY KEY(player, flag))''')
+            # each game a player watched to its end as a spectator (Front row seat)
+            self.connection.execute('''CREATE TABLE IF NOT EXISTS spectated (
+                player TEXT NOT NULL, match_id TEXT NOT NULL, round INTEGER NOT NULL, at REAL NOT NULL,
+                PRIMARY KEY(player, match_id, round))''')
             # Older hosts may still have a pre-reset series in memory. Prevent
             # those summaries from repopulating the database after a reset.
             for event in ('INSERT', 'UPDATE'):
@@ -193,6 +198,25 @@ class MatchHistory:
                                         ((player, flag, earned_at) for flag in flags))
             if self.connection.total_changes != before:
                 self.milestone_saves += 1
+
+    def save_spectated(self, players, match_id, round, at):
+        """Write down that these players watched a game (one of a match's) that ended at `at`."""
+        with self.lock, self.connection:
+            before = self.connection.total_changes
+            self.connection.executemany('INSERT OR IGNORE INTO spectated VALUES (?, ?, ?, ?)',
+                                        ((player, match_id, round, at) for player in players))
+            if self.connection.total_changes != before:
+                self.spectate_saves += 1
+
+    def spectated(self, player=None):
+        """When each game a player watched ended, oldest first: {player: [at, ...]}."""
+        where, params = (' WHERE player=?', (player,)) if player is not None else ('', ())
+        with self.lock:
+            rows = self.connection.execute(f'SELECT player, at FROM spectated{where} ORDER BY at', params).fetchall()
+        found = {}
+        for owner, at in rows:
+            found.setdefault(owner, []).append(at)
+        return found
 
     def flag_milestones(self, player=None):
         with self.lock:

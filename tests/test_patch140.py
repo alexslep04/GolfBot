@@ -56,7 +56,7 @@ class Patch140Tests(unittest.TestCase):
         self.assertEqual((two['game']['wins'], two['game']['losses'], two['series']['wins'], two['series']['losses']), (3, 2, 0, 1))
         # the two ratings are separate: the series moved MMR once, the five games moved the game rating
         self.assertGreater(one['series']['rating'], two['series']['rating'])
-        self.assertEqual(one['series']['rating'], 1162)
+        self.assertEqual(one['series']['rating'], 1130)
         self.assertNotEqual(one['game']['rating'], one['series']['rating'])
         self.assertEqual(room.history[-1]['mmr'][0]['after'], one['series']['rating'])
         self.assertEqual(room.history[-1]['series_winner'], 0)
@@ -147,7 +147,7 @@ class Patch140Tests(unittest.TestCase):
         me = {'id': 'account:' + account['id'], 'kind': 'account', 'unique_name': 'tester'}
         self.store.progression.rate_series('s', [me, {'id': 'browser:x', 'display_name': 'X'}], 0)
         stats = self.client.get('/api/stats').json()
-        self.assertEqual(stats['player']['ratings']['series']['rating'], 1162)
+        self.assertEqual(stats['player']['ratings']['series']['rating'], 1130)
         self.assertEqual(stats['player']['ratings']['game'], {'rating': 1000, 'rd': 350, 'provisional': True, 'wins': 0, 'draws': 0, 'losses': 0})
         self.assertNotIn('ratings', stats['comparison'])  # Golfbot has none
         # ...and the records they hold: here the best MMR, and being the newest account
@@ -167,10 +167,24 @@ class Patch140Tests(unittest.TestCase):
         self.finish(room, [1, 2])
         game = room.history[-1]
         self.assertEqual((game['first'], game['first_random'], game['spectators']), (first, True, 2))
+        # each of them has that game written down as one they watched (Front row seat counts them)
+        watched = self.store.history.spectated()
+        self.assertEqual(len(watched), 2)
+        self.assertTrue(all(len(times) == 1 and player.startswith('browser:') for player, times in watched.items()))
+        self.assertEqual(set(room.watched_whole), set(watched))
+        progress = fans[0].get('/api/flags').json()['progress']
+        self.assertEqual((progress['Front row seat'], progress['Binge watcher']), (4, 0))
         # nobody is watching the next game: its count starts again
         room.start_round()
         self.finish(room, [1, 2])
         self.assertEqual(room.history[-1]['spectators'], 0)
+        self.assertEqual((room.watched_whole, self.store.history.spectated()), (set(), watched))
+        # whoever watched every game of a Ranked series, as it is decided, is a Binge watcher
+        room.rated = room.series_complete = True
+        room.status, room.watched_whole = 'finished', {'browser:fan'}
+        room.watched_by, room.watch_ids, room.history = {'t'}, {'t': 'browser:fan'}, room.history + [{}]
+        room.record_spectators(77)
+        self.assertEqual(self.store.history.flag_milestones('browser:fan'), {'Binge watcher': 77})
         # a table whose host goes first by rule was not left to chance
         custom = self.player().post('/api/solo', json={'username': 'Custom', 'practice': False, 'first': 'host', 'best_of': 3}).json()
         room = self.store.rooms[custom['id']]

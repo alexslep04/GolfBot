@@ -1563,6 +1563,8 @@ async function startRulePuzzle() {
   const epoch = tableEpoch;
   const here = page === "room" && state?.puzzle?.kind === "move" && !state.spectator;
   if (!here && session.room_id && !(await abandonExisting())) return;
+  // (watching someone's table: it is left for a puzzle of your own)
+  if (!here && page === "room" && state?.spectator && typeof stopWatching === "function") stopWatching();
   const next = await api("/api/rule-puzzle", "POST", {});
   if (here) accept(next);
   else if (epoch === tableEpoch) enterRoom(next);
@@ -2628,6 +2630,7 @@ function personalRecordItems(P) {
     ["c-p1", "dice.fill", "Went first", P.luck && [statPercent(P.luck.rate), "", null, `${statNumber(P.luck.first)} of ${statNumber(P.luck.games)} games`]],
     ["c-s7", "link", "Players invited", P.gospel && [statNumber(P.gospel.count), plural(P.gospel.count, "player")]],
     ["c-p1", "person.2.fill", "Friends", P.connected && [statNumber(P.connected.count), plural(P.connected.count, "friend")]],
+    ["c-p2", "calendar", "Daily Puzzle streak", P.daily_streak && [statNumber(P.daily_streak.count), plural(P.daily_streak.count, "day"), P.daily_streak.at]],
     ["c-p4", "binoculars.fill", "Biggest crowd", P.spectacle && [statNumber(P.spectacle.count), plural(P.spectacle.count, "spectator"), P.spectacle.at]],
     ["c-p2", "arrow.up.right.circle.fill", "Biggest upset", P.upset && [statNumber(P.upset.gap), "pts apart", P.upset.at, `Beat ${P.upset.opponent}, ${statNumber(P.upset.ratings[0])} to ${statNumber(P.upset.ratings[1])} on rating`]],
     ["c-s5", "leaf.fill", "Joined", P.recruit && [joinedDays === 0 ? "Today" : statNumber(joinedDays), joinedDays === 0 ? "" : joinedDays === 1 ? "day ago" : "days ago", P.recruit.at]],
@@ -2650,7 +2653,7 @@ function personalRecordsHtml(P, mine = null, empty = "Play a few games and your 
   };
   // A best that is the all-time record (this player holds it on Aces) says so at its foot.
   const records = (typeof leaderboardCache !== "undefined" && leaderboardCache?.records) || homeData.boards?.records || {};
-  const RECORD_OF = { "Highest MMR": "highest_mmr", "Best PvP win streak": "pvp_streak", "Best win streak vs people": "pvp_streak", "Longest game": "longest_pvp", "Biggest Comeback": "comeback", "Most Games Today": "games_today", "Lowest score": "lowest", "Highest score": "bogey", "Most rules on one hand": "modifiers_in_game", "Longest 1v1 game": "longest_pvp", "Emotes sent": "yapper", "Biggest party": "party", "Time played": "most_time", "Went first": "luck", "Players invited": "gospel", "Friends": "connected", "Biggest crowd": "spectacle", "Biggest upset": "upset", "Joined": "recruit" };
+  const RECORD_OF = { "Highest MMR": "highest_mmr", "Best PvP win streak": "pvp_streak", "Best win streak vs people": "pvp_streak", "Longest game": "longest_pvp", "Biggest Comeback": "comeback", "Most Games Today": "games_today", "Lowest score": "lowest", "Highest score": "bogey", "Most rules on one hand": "modifiers_in_game", "Longest 1v1 game": "longest_pvp", "Emotes sent": "yapper", "Biggest party": "party", "Time played": "most_time", "Went first": "luck", "Players invited": "gospel", "Friends": "connected", "Daily Puzzle streak": "daily_streak", "Biggest crowd": "spectacle", "Biggest upset": "upset", "Joined": "recruit" };
   const holds = (title) => {
     const record = records[RECORD_OF[title]];
     return !!(P.id && record && (record.id === P.id || record.ids?.includes(P.id)));
@@ -2716,6 +2719,11 @@ const FLAGS = [
   { name: "On the bracket", atEnd: true, added: "2026-12-11", detail: "Finish a game in a tournament." },
   // (its card stands for all four it unlocks: the Queens as geese, in Your Deck)
   { name: "Silly Goose", atEnd: true, added: "2026-12-12", reward: "card", skin: "goose-qh", skins: ["goose-qs", "goose-qc", "goose-qh", "goose-qd"], rewardName: "4 Queen Card Skins", detail: "Finish 20 PvP games with a Queen in your final hand without activating Q-Q." },
+  { name: "Front row seat", atEnd: true, added: "2026-12-14", reward: "face", emote: "popcorn", detail: "Spectate 25 games to the end." },
+  { name: "Binge watcher", atEnd: true, added: "2026-12-14", reward: "face", emote: "tv", detail: "Watch a full Ranked series, from its first game to its last." },
+  { name: "Called it", atEnd: true, added: "2026-12-14", reward: "face", emote: "crystalball", detail: "Find the best move in 10 Rule Puzzles in a row." },
+  { name: "Daily grind", atEnd: true, added: "2026-12-14", reward: "face", emote: "pencil", detail: "Finish the Daily Puzzle 7 days in a row." },
+  { name: "Early bird", atEnd: true, added: "2026-12-14", detail: "Finish a game between 5am and 8am." },
 ];
 /*
  * A flag is new for a week from the day it was added (`added`, above: the day it shipped).
@@ -2800,7 +2808,7 @@ const RECORD_NEWS = {
   comeback: ["Biggest comeback", "arrow.up.right"], games_today: ["Most games today", "clock.arrow.circlepath"],
   modifiers_in_game: ["Most rules in play on one hand", "sparkles"], yapper: ["Biggest yapper", "text.bubble.fill"],
   bogey: ["Bogey monster", "tortoise.fill"], lowest: ["Lowest score", "bird.fill"], most_time: ["Most hours played", "hourglass"],
-  luck: ["Luck of the draw", "dice.fill"], gospel: ["Spreading the gospel", "link"], connected: ["Well connected", "person.2.fill"], upset: ["David vs. Goliath", "arrow.up.right.circle.fill"],
+  luck: ["Luck of the draw", "dice.fill"], gospel: ["Spreading the gospel", "link"], connected: ["Well connected", "person.2.fill"], daily_streak: ["Daily Puzzle streak", "calendar"], upset: ["David vs. Goliath", "arrow.up.right.circle.fill"],
 };
 function checkRecords(records) {
   if (!records || typeof myPlayerId !== "function") return;
@@ -3020,19 +3028,23 @@ async function loadMyNumbers() {
   if (holder) holder.innerHTML = profileNumbersHtml(homeData.myProfile);
 }
 /** A player's numbers, a row each as the leaderboards draw a player: their MMR, their
- *  solo and PvP streaks (best, and the run on now), their Rule Puzzle level and their time
- *  played. On a profile, and on the You tab for your own. */
+ *  solo and PvP streaks (best, and the run on now), their Rule Puzzle level, how many flags
+ *  they have completed and their time played. On a profile, and on the You tab for your own. */
 function profileNumbersHtml(profile) {
   const row = (color, symbol, label, value, unit) =>
     `<div class="list-item board-row ${color}"><span class="rank">${tilted(symbol, 30, { key: `profile:${label}` })}</span><div class="grow"><strong>${label}</strong></div><b class="rate">${value}<small>${unit}</small></b></div>`;
-  const streakRow = (color, label, best, now) =>
-    `<div class="list-item board-row ${color} streak-row"><span class="rank">${tilted("flame.fill", 30, { key: `profile:${label}` })}</span><div class="grow"><strong>${label}</strong></div><b class="rate">${statNumber(best)}<small>best</small></b><b class="rate streak-now">${statNumber(now)}<small>now</small></b></div>`;
+  // a streak, on one line: the most ever in a row beside its flame (as the Solo Streaks board
+  // has it), and after it, smaller, the run they are on now (its flame out when there is none)
+  const streakRow = (color, symbol, label, best, now) =>
+    `<div class="list-item board-row ${color} streak-row"><span class="rank">${tilted(symbol, 30, { key: `profile:${label}` })}</span><div class="grow"><strong>${label}</strong></div><b class="rate streak-flames" role="img" aria-label="Best ${best}, now ${now}">${icon("flame.fill", 24, { idle: false })}<span class="streak-num">${statNumber(best)}</span><span class="streak-now${now > 0 ? " hot" : ""}">now ${icon("flame.fill", 14, { idle: false })}<span class="streak-num">${statNumber(now)}</span></span></b></div>`;
   const mmr = profile.mmr == null ? null : `${statNumber(profile.mmr)}${profile.provisional ? "?" : ""}`;
   // (how they finished the last Ranked split they played in, once a split has ended)
   const last = profile.last_split;
   const lastSplit = last ? row("c-s7", "clock.arrow.circlepath", "Last Split", `${statNumber(last.mmr)}${last.provisional ? "?" : ""}`, "MMR") : "";
   const [played, playedUnit] = timeParts(profile.seconds_played || 0);
-  return `<div class="list leader-list profile-rows">${row("c-p3", "crown.fill", "Current MMR", mmr ?? "—", mmr ? "MMR" : "")}${lastSplit}${streakRow("c-s4", "Solo Win Streak", profile.solo_streak || 0, profile.current_solo_streak || 0)}${streakRow("c-p2", "PvP Win Streak", profile.pvp_streak || 0, profile.current_pvp_streak || 0)}${row("c-p1", "puzzlepiece.fill", "Puzzle Level", statNumber(profile.puzzle_level?.level ?? 1), "LVL")}${row("c-p4", "hourglass", "Time Played", statNumber(played), playedUnit)}</div>`;
+  // (how many flags they have completed, of all there are; Golfbot and guests' rows have none)
+  const flagsRow = Array.isArray(profile.flags) ? row("c-s5", "checkmark.seal.fill", "Flags", statNumber(profile.flags.length), `/ ${FLAGS.length}`) : "";
+  return `<div class="list leader-list profile-rows">${row("c-p3", "crown.fill", "Current MMR", mmr ?? "—", mmr ? "MMR" : "")}${lastSplit}${streakRow("c-s4", "cpu.fill", "Solo Streak", profile.solo_streak || 0, profile.current_solo_streak || 0)}${streakRow("c-p2", "person.2.fill", "PvP Streak", profile.pvp_streak || 0, profile.current_pvp_streak || 0)}${row("c-p1", "puzzlepiece.fill", "Puzzle Level", statNumber(profile.puzzle_level?.level ?? 1), "LVL")}${flagsRow}${row("c-p4", "hourglass", "Time Played", statNumber(played), playedUnit)}</div>`;
 }
 function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading = tabTitle, extra = "", opponent = null, sheet = false, statsOpen = false, compareOpen = false } = {}) {
   const entry = stats?.player,
@@ -3053,13 +3065,14 @@ function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading =
     outgoing: `<button type="button" class="btn small ${accent} profile-friend" disabled>${twin("hourglass")[0]}<span>Friend request sent</span>${twin("hourglass")[1]}</button>`,
     friend: `<button type="button" class="btn small ${accent} profile-friend" disabled>${twin("person.2.fill")[0]}<span>Friends</span>${twin("person.2.fill")[1]}</button>`,
   }[profile.friend] || "";
-  const head = `<header class="profile-head ${accent}"><span class="profile-ava">${avatar ? icon(avatarIcon(avatar), 76, { key: "profile-ava", sw: 6.5 }) : icon("person.fill", 64, { key: "profile-ava", sw: 6.5 })}</span><h1 class="profile-name">${profile.self ? youStar() : profile.friend === "friend" ? friendMark() : ""}${e(name)}${mmr ? `<small>${mmr}</small>` : ""}</h1>${sub ? `<p class="profile-sub">${sub}</p>` : ""}</header>${friend}`;
+  // (a friend can be challenged to a game, from their page: what to play is picked next)
+  const challenge = profile.friend === "friend" && !bot && !sheet && profile.unique_name
+    ? `<button type="button" class="btn small c-p4 profile-friend profile-challenge" data-challenge="${e(profile.unique_name)}" data-challenge-name="${e(name)}">${twin("flag.2.crossed.fill")[0]}<span>Challenge</span>${twin("flag.2.crossed.fill")[1]}</button>`
+    : "";
+  const head = `<header class="profile-head ${accent}"><span class="profile-ava">${avatar ? icon(avatarIcon(avatar), 76, { key: "profile-ava", sw: 6.5 }) : icon("person.fill", 64, { key: "profile-ava", sw: 6.5 })}</span><h1 class="profile-name">${profile.self ? youStar() : profile.friend === "friend" ? friendMark() : ""}${e(name)}${mmr ? `<small>${mmr}</small>` : ""}</h1>${sub ? `<p class="profile-sub">${sub}</p>` : ""}</header>${friend}${challenge}`;
   // their numbers: a row each, as the leaderboards draw a player
   const row = (color, symbol, label, value, unit) =>
     `<div class="list-item board-row ${color}"><span class="rank">${tilted(symbol, 30, { key: `profile:${label}` })}</span><div class="grow"><strong>${label}</strong></div><b class="rate">${value}<small>${unit}</small></b></div>`;
-  // a streak: the most ever in a row, and beside it, smaller, the run they are on now
-  const streakRow = (color, label, best, now) =>
-    `<div class="list-item board-row ${color} streak-row"><span class="rank">${tilted("flame.fill", 30, { key: `profile:${label}` })}</span><div class="grow"><strong>${label}</strong></div><b class="rate">${statNumber(best)}<small>best</small></b><b class="rate streak-now">${statNumber(now)}<small>now</small></b></div>`;
   const [played, playedUnit] = timeParts(profile.seconds_played || 0);
   const wins = (n) => (n === 1 ? "win" : "wins");
   // (Golfbot's numbers are from its games against people)

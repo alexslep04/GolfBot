@@ -2544,11 +2544,13 @@ function renderRacePuzzle(holder, info) {
     const words = last.best ? "Best move!" : last.top3 ? "Top 3 move" : "Missed";
     return `<div class="race-flash ${earned ? "c-p4" : "c-p2"}" role="status"><span class="race-flash-pts">${stickerText(`+${earned}`, { split: true, key: "race-flash" })}</span><span class="race-flash-words">${words}</span></div>`;
   });
-  if (board.raceNext !== key) {
+  // (someone watching is shown the next one as the player is dealt it: only the player asks for it.
+  // A spectator who asked would be leaving for a puzzle table of their own, against PuzzleBot.)
+  if (board.raceNext !== key && !state.spectator) {
     board.raceNext = key;
     haptic(earned ? "snap" : "tap");
     setTimeout(() => {
-      if (state?.id && key === `${state.id}|race|${state.puzzle?.count}` && state.puzzle?.race?.status === "running" && state.status === "finished") startRulePuzzle();
+      if (state?.id && !state.spectator && key === `${state.id}|race|${state.puzzle?.count}` && state.puzzle?.race?.status === "running" && state.status === "finished") startRulePuzzle();
     }, RACE_FLASH);
   }
 }
@@ -2625,7 +2627,10 @@ function fxSparks(fx, rem, x, y, colors, count, reach) {
 const PZ_LEVEL = { wait: 620, gap: 190, flight: 620, levelUp: 760 };
 function playPuzzleLevel(meter, progress) {
   const { total, earned, per_level: perLevel } = progress || {};
-  if (!earned || !perLevel || reducedMotion.matches || !meter.animate) return;
+  if (!earned || !perLevel) return;
+  // (with motion reduced the bar stands as it will, and the points are felt all the same:
+  // a quick tick for each, one after another)
+  if (reducedMotion.matches || !meter.animate) return void hapticFlurry(earned, PZ_LEVEL.gap, PZ_LEVEL.wait);
   const panel = meter.closest(".summary-panel") || meter.parentElement;
   const tile = panel.querySelector("[data-pz-earned]"),
     fill = meter.querySelector(".pz-level-fill"),
@@ -2712,7 +2717,9 @@ function playPuzzleLevel(meter, progress) {
   const land = (i, x, y) => {
     if (!alive()) return;
     const points = before + i;
-    haptic("tap");
+    // (felt as it goes into the bar: a quick tick a point, so three in a row for a best move's
+    // three points and one for a single point)
+    haptic("point");
     sparks(x, y, ["var(--paper)", "var(--c)"], 5, 1.7);
     if (points % perLevel === 0) {
       // (the bar's last point: full, and so a level up)

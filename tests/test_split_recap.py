@@ -38,8 +38,8 @@ class SplitRecapRouteTests(unittest.TestCase):
                 recap = client.get('/api/split/recap').json()['recap']
                 self.assertEqual((recap['number'], recap['players'], recap['seen'], recap['preview']), (1, 2, False, False))
                 # (an account not signed in anywhere keeps the name its rating was kept under: its unique name)
-                self.assertEqual([(row['label'], row['mmr']) for row in recap['top']], [('other', 1162), ('Guest', 838)])
-                self.assertEqual((recap['me']['rank'], recap['me']['mmr'], recap['me']['losses'], recap['me']['games']['losses']), (2, 838, 1, 1))
+                self.assertEqual([(row['label'], row['mmr']) for row in recap['top']], [('other', 1130), ('Guest', 870)])
+                self.assertEqual((recap['me']['rank'], recap['me']['mmr'], recap['me']['losses'], recap['me']['games']['losses']), (2, 870, 1, 1))
                 self.assertEqual(recap['next']['number'], 2)
                 # looked at: seen, for this player (the page says so with its token)
                 self.assertEqual(client.post('/api/split/recap/seen', json={'split': 1, 'csrf_token': 'wrong'}).status_code, 403)

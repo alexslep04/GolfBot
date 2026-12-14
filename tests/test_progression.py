@@ -1,5 +1,6 @@
 import json
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -79,7 +80,7 @@ class ProgressionTests(unittest.TestCase):
     def test_game_and_series_ratings_are_glicko_separate_and_idempotent(self):
         # two unrated players start at 1000 with the widest deviation: a first win moves a lot
         first = self.service.rate_game('g1', [A, B], 0)
-        self.assertEqual([(r['before'], r['after'], r['delta']) for r in first], [(1000, 1162, 162), (1000, 838, -162)])
+        self.assertEqual([(r['before'], r['after'], r['delta']) for r in first], [(1000, 1130, 130), (1000, 870, -130)])
         self.assertLess(first[0]['rd'], 350)
         self.service.rate_game('g2', [A, B], None)
         self.assertEqual(self.service.rate_game('g1', [A, B], 1), first)  # a retry changes nothing
@@ -92,11 +93,11 @@ class ProgressionTests(unittest.TestCase):
         self.assertEqual(self.service.rate_series('m:series', [A, B], 0), series)
         rows = self.service.leaderboard(PATCH, combine_guests=False)['pvp']
         self.assertEqual([(row['id'], row['mmr'], row['wins'], row['losses'], row['win_rate']) for row in rows],
-                         [(B['id'], 1162, 1, 0, 1.0), (A['id'], 838, 0, 1, 0.0)])
+                         [(B['id'], 1130, 1, 0, 1.0), (A['id'], 870, 0, 1, 0.0)])
         self.assertEqual(rows[1]['games'], {'wins': 1, 'draws': 1, 'losses': 0})
         self.assertEqual(set(rows[0]), {'id', 'label', 'mmr', 'rd', 'provisional', 'wins', 'draws', 'losses', 'win_rate',
                                         'game_rating', 'games'})
-        self.assertEqual(self.service.mmr(B), 1162)
+        self.assertEqual(self.service.mmr(B), 1130)
 
     def test_a_rating_settles_with_play_and_loosens_with_time_but_not_with_a_new_patch(self):
         with patch('progression.time.time', return_value=1000.0):
@@ -117,7 +118,7 @@ class ProgressionTests(unittest.TestCase):
 
     def test_forfeit_is_positive_prediction_without_mutation(self):
         predicted = self.service.forfeit_loss([A, B], 0)
-        self.assertEqual(predicted, 162)
+        self.assertEqual(predicted, 130)
         self.assertEqual(self.service.ratings(A['id'])['series']['losses'], 0)  # nothing was recorded
         series = self.service.rate_series('s', [A, B], 1)
         self.assertEqual(-series[0]['delta'], predicted)
@@ -170,7 +171,7 @@ class ProgressionTests(unittest.TestCase):
         self.history = MatchHistory(self.path)
         self.service = Progression(self.history)
         self.assertEqual(self.service.ratings(A['id'])['game']['wins'], 1)
-        self.assertEqual(self.service.ratings(B['id'])['game']['rating'], 838)
+        self.assertEqual(self.service.ratings(B['id'])['game']['rating'], 870)
         self.assertEqual(self.service.load_practice('one')['phase'], 'play')
         self.service.delete_practice('one')
         self.service.delete_practice('one')
@@ -242,7 +243,7 @@ class ProgressionAtomicityTests(unittest.TestCase):
                                                                  'wins': 0, 'draws': 0, 'losses': 0})
         with self.history.connection:
             self.history.connection.execute('DROP TRIGGER reject_rating')
-        self.assertEqual(self.service.rate_game('retry', [A, B], 0)[0]['after'], 1162)
+        self.assertEqual(self.service.rate_game('retry', [A, B], 0)[0]['after'], 1130)
 
     def test_best_date_survives_equal_best_draw_and_reset(self):
         with patch('progression.time.time', return_value=10):
@@ -364,12 +365,78 @@ class ProgressionPatchAndLegacyTests(unittest.TestCase):
             self.assertGreaterEqual(predicted, 0)
         predicted = self.service.forfeit_loss([A, B], 1)
         self.assertEqual(-self.service.rate_series('next', [A, B], 0)[1]['delta'], predicted)
-        # a lost cause costs next to nothing: the far lower-rated player was expected to lose
+        # a lost cause costs little: the far lower-rated player was expected to lose
+        self.assertLess(self.service.forfeit_loss([A, B], 1), 30)
+
+    def test_a_split_is_rated_from_all_of_its_results_whatever_their_order(self):
+        # ten wins and then three losses to the same player: still well ahead (10-3)
+        for game in range(10):
+            self.service.rate_series(f'w{game}', [A, B], 0)
+        for game in range(3):
+            lost = self.service.rate_series(f'l{game}', [A, B], 1)
+            self.assertLess(lost[0]['delta'], 0)
+            self.assertGreater(lost[1]['delta'], 0)
+        first = (self.service.mmr(A), self.service.mmr(B))
+        self.assertGreater(first[0], first[1] + 150)
+        # the same thirteen results the other way round come to the same two ratings
         with self.history.connection:
-            self.history.connection.execute("UPDATE ratings SET rating=9000, rd=30 WHERE id=? AND kind='series'", (A['id'],))
-            self.history.connection.execute("UPDATE ratings SET rating=1000, rd=30 WHERE id=? AND kind='series'", (B['id'],))
-        self.assertEqual(self.service.forfeit_loss([A, B], 1), 0)
-        self.assertEqual(self.service.rate_series('zero', [A, B], 0)[1]['delta'], 0)
+            for table in ('ratings', 'rating_results', 'progression_events'):
+                self.history.connection.execute(f'DELETE FROM {table}')
+        for game in range(3):
+            self.service.rate_series(f'l{game}', [A, B], 1)
+        for game in range(10):
+            self.service.rate_series(f'w{game}', [A, B], 0)
+        self.assertEqual((self.service.mmr(A), self.service.mmr(B)), first)
+
+    def test_an_upset_counts_for_more_and_nobody_moves_while_away(self):
+        C = {'id': 'account:c', 'unique_name': 'c'}
+        for game in range(6):
+            self.service.rate_series(f'ab{game}', [A, B], 0)  # A far above B
+        for game in range(4):
+            self.service.rate_series(f'c{game}', [C, {'id': f'browser:x{game}'}], game % 2)  # C level
+        high, low = self.service.mmr(A), self.service.mmr(B)
+        over_high = self.service.rate_series('c-a', [C, A], 0)[0]['delta']
+        self.assertEqual(self.service.mmr(B), low)  # B did not play: B has not moved
+        with self.history.connection:
+            self.history.connection.execute("DELETE FROM rating_results WHERE event_id='c-a'")
+            self.history.connection.execute("DELETE FROM progression_events WHERE event_id='c-a'")
+            self.history.connection.execute("UPDATE ratings SET rating=?, wins=wins-1 WHERE id=? AND kind='series'", (1000 , C['id']))
+            self.history.connection.execute("UPDATE ratings SET rating=?, losses=losses-1 WHERE id=? AND kind='series'", (high, A['id']))
+        over_low = self.service.rate_series('c-b', [C, B], 0)[0]['delta']
+        self.assertGreater(over_high, over_low)
+        self.assertGreater(over_low, 0)
+
+    def test_the_split_under_way_is_rated_again_from_its_saved_matches_once(self):
+        now = time.time()
+        rated = lambda *ids: [{'id': player, 'label': player, 'before': 1000, 'after': 1000, 'delta': 0, 'rd': 300} for player in ids]
+        a, b = A['id'], B['id']
+        # as rated before 1.5.5, a result at a time: A won two series, then B won one (and stood above)
+        matches = [('m1', a, b, 0), ('m2', a, b, 0), ('m3', a, b, 1)]
+        with self.history.connection as db:
+            db.execute("DELETE FROM history_meta WHERE key='split_fit_adopted'")
+            for match_id, one, two, winner in matches:
+                payload = {'id': match_id, 'rated': True, 'rounds': [
+                    {'ended_at': now, 'winner': winner, 'game_rating': rated(one, two), 'mmr': rated(one, two), 'series_winner': winner}]}
+                db.execute("INSERT INTO matches VALUES (?,?,?,?,?)", (match_id, 'h', 'g', now, json.dumps(payload)))
+            # (a series of a split long over is left out)
+            old = {'id': 'old', 'rated': True, 'rounds': [{'ended_at': 1000.0, 'winner': 1, 'game_rating': rated(a, b), 'mmr': rated(a, b), 'series_winner': 1}]}
+            db.execute("INSERT INTO matches VALUES (?,?,?,?,?)", ('old', 'h', 'g', 1000.0, json.dumps(old)))
+            split = splits.number(now)
+            for player, rating, wins, losses in ((a, 950.0, 2, 1), (b, 1050.0, 1, 2)):
+                for kind in ('series', 'game'):
+                    db.execute("INSERT INTO ratings(id,kind,label,rating,rd,volatility,wins,draws,losses,played_at,patch,split) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                               (player, kind, player, rating, 200.0, .06, wins, 0, losses, now, PATCH, split))
+        self.service = Progression(self.history)
+        ratings = self.service.ratings(a)
+        self.assertGreater(self.service.mmr(A), 1000)  # 2-1: ahead
+        self.assertEqual(self.service.mmr(A) + self.service.mmr(B), 2000)
+        self.assertEqual((ratings['series']['wins'], ratings['series']['losses']), (2, 1))  # the record is as it was
+        self.assertEqual(ratings['game']['rating'], ratings['series']['rating'])
+        self.assertEqual(self.history.connection.execute("SELECT count(*) FROM rating_results").fetchone()[0], 6)
+        # and it is done the once: opening again changes nothing
+        with self.history.connection as db:
+            db.execute("UPDATE ratings SET rating=1234 WHERE id=? AND kind='series'", (a,))
+        self.assertEqual(Progression(self.history).mmr(A), 1234)
 
 
 class SplitTests(unittest.TestCase):
@@ -408,7 +475,7 @@ class SplitTests(unittest.TestCase):
             self.service.rate_series('s1', [A, B], 0)
             self.service.rate_game('g1', [A, B], 0)
             before = self.service.ratings(A['id'])
-            self.assertEqual((before['series']['rating'], before['series']['wins']), (1162, 1))
+            self.assertEqual((before['series']['rating'], before['series']['wins']), (1130, 1))
             self.assertEqual(self.service.last_split(A['id']), None)  # no split has ended yet
             board = self.service.leaderboard(PATCH, combine_guests=False)
             self.assertEqual([row['id'] for row in board['pvp']], [A['id'], B['id']])
@@ -422,23 +489,23 @@ class SplitTests(unittest.TestCase):
             self.assertEqual(board['pvp'], [])
             self.assertEqual(board['split']['number'], 2)
             self.assertEqual(self.service.mmr(B), 1000)
-            # but how the first split ended is kept: A came first of two on 1162
-            self.assertEqual(self.service.last_split(A['id']), {'number': 1, 'mmr': 1162, 'rank': 1, 'provisional': True})
-            self.assertEqual(self.service.last_split(B['id']), {'number': 1, 'mmr': 838, 'rank': 2, 'provisional': True})
+            # but how the first split ended is kept: A came first of two on 1130
+            self.assertEqual(self.service.last_split(A['id']), {'number': 1, 'mmr': 1130, 'rank': 1, 'provisional': True})
+            self.assertEqual(self.service.last_split(B['id']), {'number': 1, 'mmr': 870, 'rank': 2, 'provisional': True})
             self.assertEqual(self.service.last_split('account:nobody'), None)
             # a first series of the new split moves from level, and the new ratings are the split's
             moved = self.service.rate_series('s2', [A, B], 1)
-            self.assertEqual([(entry['before'], entry['after']) for entry in moved], [(1000, 838), (1000, 1162)])
+            self.assertEqual([(entry['before'], entry['after']) for entry in moved], [(1000, 870), (1000, 1130)])
             self.assertGreater(self.service.forfeit_loss([A, B], 1), 0)  # (a forfeit is priced on the new ratings)
             rows = self.service.leaderboard(PATCH, combine_guests=False)['pvp']
-            self.assertEqual([(row['id'], row['mmr'], row['wins'], row['losses']) for row in rows], [(B['id'], 1162, 1, 0), (A['id'], 838, 0, 1)])
+            self.assertEqual([(row['id'], row['mmr'], row['wins'], row['losses']) for row in rows], [(B['id'], 1130, 1, 0), (A['id'], 870, 0, 1)])
             self.assertEqual(self.service.last_split(A['id'])['number'], 1)  # (still the last one finished)
         # the third: the second's final numbers are the last split's now, and someone who sat
         # it out is still shown as they finished the first
         C = {'id': 'account:three', 'kind': 'account', 'unique_name': 'three', 'display_name': 'Three'}
         with patch('progression.time.time', return_value=self.turn + 14 * 86400 + 60):
             self.service.rate_series('s3', [A, C], 0)
-            self.assertEqual(self.service.last_split(A['id']), {'number': 2, 'mmr': 838, 'rank': 2, 'provisional': True})
+            self.assertEqual(self.service.last_split(A['id']), {'number': 2, 'mmr': 870, 'rank': 2, 'provisional': True})
             self.assertEqual(self.service.last_split(B['id'])['number'], 2)
             self.assertEqual(self.service.last_split(C['id']), None)
             kept = self.history.connection.execute('SELECT id, kind, split FROM ratings_history ORDER BY split, id, kind').fetchall()
@@ -453,7 +520,7 @@ class SplitTests(unittest.TestCase):
             self.assertIsNone(self.service.split_recap(A['id']))  # (no split has finished yet)
             # (a debug server previews the split under way as if it ended this moment)
             preview = self.service.split_recap(A['id'], preview=True)
-            self.assertEqual((preview['number'], preview['preview'], preview['me']['mmr'], preview['me']['rank'], preview['next']['number']), (1, True, 1162, 1, 2))
+            self.assertEqual((preview['number'], preview['preview'], preview['me']['mmr'], preview['me']['rank'], preview['next']['number']), (1, True, 1130, 1, 2))
         with patch('progression.time.time', return_value=self.turn + 60):
             recap = self.service.split_recap(A['id'])
             self.assertEqual({key: recap[key] for key in ('number', 'ended_at', 'players', 'seen', 'preview')},
@@ -462,13 +529,13 @@ class SplitTests(unittest.TestCase):
             # the top three as the board showed them (the guests as one row), each with both records
             # (an account's label is its unique name here, as on the board; the page puts the display name over it)
             self.assertEqual([(row['id'], row['label'], row['mmr'], row['wins'], row['losses'], row['games']) for row in recap['top']],
-                             [(A['id'], 'one', 1162, 1, 0, {'wins': 1, 'draws': 0, 'losses': 1}),
-                              ('guests', 'Guest', 838, 0, 1, {'wins': 1, 'draws': 0, 'losses': 1})])
+                             [(A['id'], 'one', 1130, 1, 0, {'wins': 1, 'draws': 0, 'losses': 1}),
+                              ('guests', 'Guest', 870, 0, 1, {'wins': 1, 'draws': 0, 'losses': 1})])
             # your own: your place among everyone rated, final MMR and records
             self.assertEqual((recap['me']['rank'], recap['me']['mmr'], recap['me']['provisional'], recap['me']['wins'], recap['me']['losses'], recap['me']['games']),
-                             (1, 1162, True, 1, 0, {'wins': 1, 'draws': 0, 'losses': 1}))
+                             (1, 1130, True, 1, 0, {'wins': 1, 'draws': 0, 'losses': 1}))
             theirs = self.service.split_recap(B['id'])
-            self.assertEqual((theirs['me']['rank'], theirs['me']['mmr'], theirs['players']), (2, 838, 2))
+            self.assertEqual((theirs['me']['rank'], theirs['me']['mmr'], theirs['players']), (2, 870, 2))
             # someone who sat the split out still sees how it finished
             nobody = self.service.split_recap('account:nobody')
             self.assertEqual((nobody['me'], nobody['players'], len(nobody['top'])), (None, 2, 2))
@@ -494,8 +561,8 @@ class SplitTests(unittest.TestCase):
         G = {'id': 'browser:' + 'g' * 32, 'kind': 'guest', 'display_name': 'Guest'}
         H = {'id': 'browser:' + 'h' * 32, 'kind': 'guest', 'display_name': 'Guest'}
         with patch('progression.time.time', return_value=self.turn - 3600):
-            self.service.rate_series('s1', [A, D], 0)  # A 1162, D 838
-            self.service.rate_series('s2', [G, H], 0)  # G 1162, H 838...
+            self.service.rate_series('s1', [A, D], 0)  # A 1130, D 870
+            self.service.rate_series('s2', [G, H], 0)  # G 1130, H 870...
             self.service.rate_series('s3', [G, H], 0)  # ...and G above A, on their own numbers
             raw = self.service.leaderboard(PATCH, combine_guests=False)['pvp']
             self.assertEqual([row['id'] for row in raw], [G['id'], A['id'], D['id'], H['id']])

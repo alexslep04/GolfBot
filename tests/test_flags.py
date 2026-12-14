@@ -296,9 +296,10 @@ class FlagTests(unittest.TestCase):
 
     def test_what_each_flag_unlocks(self):
         names = list(flags.FLAGS)
-        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'doyouknow', 'dragging', 'gg', 'giveheart', 'goat',
-                                                        'goodswap', 'gtg', 'isit', 'locked', 'pogcat', 'poop', 'ranked', 'rushing',
-                                                        'save', 'shouldveknown', 'study'])
+        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'crystalball', 'doyouknow', 'dragging', 'gg',
+                                                        'giveheart', 'goat', 'goodswap', 'gtg', 'isit', 'locked', 'pencil',
+                                                        'pogcat', 'poop', 'popcorn', 'ranked', 'rushing', 'save',
+                                                        'shouldveknown', 'study', 'tv'])
         self.assertEqual(flags.unlocked(names, 'theme'), ['focus', 'night', 'poker', 'pool'])
         self.assertEqual(flags.FLAG_THEMES, {'poker': "Let's go gambling!", 'pool': 'Adult swim', 'focus': 'Black out!',
                                              'night': 'Just one more game'})
@@ -629,3 +630,74 @@ class UnderParTests(unittest.TestCase):
         self.assertNotIn("Under par", flags.earned([forfeited], 'account:me'))
         self.assertEqual(flags.FLAGS["Under par"][3], ('emote', 'goat'))
         self.assertEqual(flags.FLAG_EMOTES['goat'], "Under par")
+
+
+class WatchingAndPuzzleFlagTests(unittest.TestCase):
+    """The flags earned by what is not a saved game of your own: games watched, puzzles solved."""
+
+    def test_early_bird_is_a_game_finished_from_5am_until_8am(self):
+        game = lambda hour: {'participants': [{'id': 'p1'}, {'id': 'p2'}],
+                             'rounds': [{'ended_at': 10, 'winner': 0, 'scores': [1, 2], 'local_hours': [hour, None]}]}
+        for hour, earned in ((4, False), (5, True), (7, True), (8, False), (None, False)):
+            with self.subTest(hour=hour):
+                self.assertEqual(flags.standing([game(hour)], 'p1')['Early bird'][0] is not None, earned)
+        self.assertIsNone(flags.standing([game(6)], 'p2')['Early bird'][0])
+        self.assertEqual(flags.FLAGS['Early bird'][3], ('flag', None))
+
+    def test_front_row_seat_counts_each_game_watched_once(self):
+        from match_history import MatchHistory
+        history = MatchHistory()
+        for game in range(24):
+            history.save_spectated({'fan'}, 'match', game, 100 + game)
+        history.save_spectated({'fan'}, 'match', 0, 999)  # (the same game again: not counted twice)
+        times = history.spectated('fan')['fan']
+        self.assertEqual(flags.counted_standing(times, flags.GAMES_WATCHED), (None, 24 / 25))
+        before = history.spectate_saves
+        history.save_spectated({'fan', 'other'}, 'next', 1, 500)
+        self.assertEqual(history.spectate_saves, before + 1)
+        self.assertEqual(flags.counted_standing(history.spectated('fan')['fan'], flags.GAMES_WATCHED), (500, 1))
+        self.assertEqual(set(history.spectated()), {'fan', 'other'})
+        standing = flags.standing([], 'fan', {flags.FRONT_ROW: (500, 1)})
+        self.assertEqual(standing[flags.FRONT_ROW], (500, 1))
+        self.assertEqual(flags.FLAGS[flags.FRONT_ROW][3], ('emote', 'popcorn'))
+        self.assertEqual(flags.FLAGS[flags.BINGE_WATCHER][3], ('emote', 'tv'))
+
+    def test_called_it_is_ten_best_moves_in_a_row(self):
+        import rule_puzzles
+        from match_history import MatchHistory
+        results = rule_puzzles.PuzzleResults(MatchHistory())
+        for at in range(9):
+            results.record('solver', 'rule', True, True, 0, now=at)
+        results.record('solver', 'rule', False, True, 1, now=9)  # (a top-three move is not the best one)
+        self.assertEqual(results.best_runs(10, 'solver'), {'solver': (None, 0.9)})
+        for at in range(10, 21):
+            results.record('solver', 'rule', True, True, 0, now=at)
+        results.record('other', 'rule', True, True, 0, now=5)
+        self.assertEqual(results.best_runs(10), {'solver': (19, 1), 'other': (None, 0.1)})
+        self.assertEqual(flags.FLAGS[flags.CALLED_IT][3], ('emote', 'crystalball'))
+
+    def test_daily_grind_is_seven_days_of_the_daily_puzzle_in_a_row(self):
+        from datetime import date, timedelta
+        import puzzle
+        from match_history import MatchHistory
+        scores = puzzle.PuzzleScores(MatchHistory())
+        first = date(2026, 12, 1)
+        for day in (0, 1, 2, 4, 5, 6, 7, 8, 9, 10):  # (the 4th of December missed)
+            scores.attempt(first + timedelta(days=day), 'solver', 'Ann', None)
+            scores.finish(first + timedelta(days=day), 'solver', 'Ann', None, 3, now=1000 + day)
+        scores.attempt(first, 'starter', 'Bob', None)  # (started, never finished: no day of a streak)
+        self.assertEqual(scores.saves, 10)
+        scores.finish(first, 'solver', 'Ann', None, -2, now=5000)  # (a better score the same day: no new day)
+        self.assertEqual(scores.saves, 10)
+        found = scores.streaks(7)
+        self.assertEqual(found, {'solver': {'count': 7, 'at': 1010, 'label': 'Ann', 'reached': 1010}})
+        self.assertEqual(scores.streaks(8, 'solver')['solver']['reached'], None)
+        self.assertEqual(flags.FLAGS[flags.DAILY_GRIND][3], ('emote', 'pencil'))
+
+    def test_the_longest_daily_puzzle_streak_is_a_record(self):
+        from records import build_records, personal_records
+        streaks = [{'id': 'a', 'label': 'Ann', 'count': 7, 'at': 10}, {'id': 'b', 'label': 'Bob', 'count': 7, 'at': 20},
+                   {'id': 'c', 'label': 'Cy', 'count': 2, 'at': 5}]
+        self.assertEqual(build_records([], extras={'daily_streak': streaks})['daily_streak'], streaks[0])
+        self.assertEqual(personal_records([], [], 'c', {'daily_streak': streaks})['daily_streak'], streaks[2])
+        self.assertIsNone(personal_records([], [], 'z', {'daily_streak': streaks})['daily_streak'])

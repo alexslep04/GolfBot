@@ -9841,11 +9841,24 @@ button.deck-card:not(.selected):active {
 
 /* a profile's streak: its best, and beside it the run on now, a little quieter, with a
    rule between them */
-.streak-row .rate + .rate.streak-now {
+/* a profile's streak rows: each on one line (its name never wraps), the best beside its flame
+   and the run on now after it, smaller */
+.profile-rows .board-row strong {
+  white-space: nowrap;
+}
+.streak-row .rate.streak-flames {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.streak-row .rate.streak-flames > .streak-num {
   margin-left: 0.4rem;
+}
+.streak-row .rate .streak-now {
+  margin-left: 0.9rem;
   padding-left: 0.9rem;
+  gap: 0.3rem;
   border-left: 0.25rem solid color-mix(in srgb, var(--c) 45%, transparent);
-  opacity: 0.75;
 }
 
 /* A tournament's end: each player's emote beside their name in the standings, a
@@ -10911,4 +10924,24 @@ button.st-status.st-watch:active {
   .race-flash {
     animation: none;
   }
+}
+
+/* Challenging a friend: each mode's button has what it is under its name */
+.challenge-mode .grow {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+.challenge-mode small {
+  font-size: 1.4rem;
+  opacity: 0.8;
+}
+
+/* a panel's one action (Notifications: Add Golf to Home Screen): across the panel, its words
+   centered between its two stickers, in the panel's own color */
+.panel .btn.panel-action {
+  width: 100%;
+  justify-content: center;
+  margin-top: 1.2rem;
 }

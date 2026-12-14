@@ -242,6 +242,7 @@ class PuzzleScores:
 
     def __init__(self, history):
         self.db, self.lock = history.connection, history.lock
+        self.saves = 0  # days newly finished by someone (what day streaks are worked out from)
         with self.lock, self.db:
             # each day's puzzle as it was made (see generate): kept, so it stays the same all day
             self.db.execute('CREATE TABLE IF NOT EXISTS puzzle_specs (day TEXT PRIMARY KEY, spec TEXT NOT NULL)')
@@ -275,6 +276,8 @@ class PuzzleScores:
             row = self.db.execute('SELECT best FROM puzzle_margins WHERE day=? AND player=?',
                                   (day.isoformat(), player)).fetchone()
             better = row is None or row[0] is None or score > row[0]
+            if row is None or row[0] is None:
+                self.saves += 1
             if row is None:
                 self.db.execute('INSERT INTO puzzle_margins (day, player, name, avatar, best, best_at, attempts) '
                                 'VALUES (?, ?, ?, ?, ?, ?, 1)', (day.isoformat(), player, name, avatar, score, now))
@@ -291,6 +294,29 @@ class PuzzleScores:
                                    (day.isoformat(), limit)).fetchall()
         return [{"player": player, "name": name, "avatar": avatar, "score": -best, "attempts": attempts}
                 for player, name, avatar, best, attempts in rows]
+
+    def streaks(self, need=None, player=None):
+        """Each player's longest run of days in a row with the puzzle finished:
+        {player: {"count", "at": when the run got that long, "label": the name they last
+        played under, "reached": when a run of theirs first got to `need` days, or None}}."""
+        where, params = (' AND player=?', (player,)) if player is not None else ('', ())
+        with self.lock:
+            rows = self.db.execute('SELECT player, day, best_at, name FROM puzzle_margins WHERE best IS NOT NULL'
+                                   f'{where} ORDER BY player, day', params).fetchall()
+        found, owner, run, last = {}, None, 0, None
+        for who, day, at, name in rows:
+            day = date.fromisoformat(day)
+            if who != owner:
+                owner, run, last = who, 0, None
+            run = run + 1 if last is not None and (day - last).days == 1 else 1
+            last = day
+            mine = found.setdefault(who, {"count": 0, "at": None, "label": name, "reached": None})
+            mine["label"] = name
+            if run > mine["count"]:
+                mine["count"], mine["at"] = run, at
+            if need and run >= need and mine["reached"] is None:
+                mine["reached"] = at
+        return found
 
     def last_seen(self, player):
         """The name and avatar a player last played the puzzle under, or None."""

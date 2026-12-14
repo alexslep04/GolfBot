@@ -5,6 +5,7 @@ Guest ids must already be browser-derived hashes supplied by the host. Solo
 winner 0 means the human won; 1 means the bot won; None means a draw.
 """
 import json
+import logging
 import time
 
 import glicko
@@ -12,16 +13,26 @@ import rerate_152
 import splits
 from patches import PATCH_VERSION as PATCH  # one release label for the whole server
 
+log = logging.getLogger(__name__)
+
 GUESTS_ID = 'guests'  # the single row every guest shares on a leaderboard
 # The recap of a finished split (split_recap) is shown to each player once, as of this
 # revision of its numbers: raise it when they are corrected, and everyone gets their look
 # at it again. (2: a place was among everyone's own ratings, where a guest's lucky few
 # series could stand above an account the board, with its one Guest row, had first.)
 RECAP_REVISION = 2
-# Everyone has two Glicko-2 ratings: one moved by each Ranked series (their MMR,
-# which the PVP leaderboard ranks) and one moved by each Ranked game. Both start
-# over with each Ranked split (splits.py): the ratings table holds the split under
-# way, and ratings_history every finished split's final numbers.
+# Everyone has two Glicko ratings: one from their Ranked series (their MMR, which
+# the PVP leaderboard ranks) and one from their Ranked games. Both start over with
+# each Ranked split (splits.py): the ratings table holds the split under way, and
+# ratings_history every finished split's final numbers.
+#
+# A rating is worked out from every result its player has had in the split, taken
+# together (glicko.fit; 1.5.5 on): each counts the same whenever it was played, and
+# for more the less expected it was. Before that each result moved the rating a step
+# from where the last had left it, and so the latest few decided it: ten wins and
+# then three losses to the player they were won from left the winner of ten below.
+# A rating is only worked out again when its own player has a result: nobody's MMR
+# moves while they are away. rating_results holds the split's results.
 RATING_KINDS = ('series', 'game')
 RATING_FIELDS = ('label', 'rating', 'rd', 'volatility', 'wins', 'draws', 'losses', 'played_at', 'patch')
 
@@ -64,6 +75,11 @@ class Progression:
                 wins INTEGER NOT NULL DEFAULT 0, draws INTEGER NOT NULL DEFAULT 0,
                 losses INTEGER NOT NULL DEFAULT 0, played_at REAL, patch TEXT NOT NULL,
                 PRIMARY KEY(id, kind, split))""")
+            # every rated result of the split under way: `a` against `b`, and what `a` took (1, .5, 0)
+            self.db.execute("""CREATE TABLE IF NOT EXISTS rating_results (
+                kind TEXT NOT NULL, event_id TEXT NOT NULL, split INTEGER NOT NULL,
+                a TEXT NOT NULL, b TEXT NOT NULL, score REAL NOT NULL, at REAL NOT NULL,
+                PRIMARY KEY(kind, event_id))""")
             # who has had their look at which finished split's recap (split_recap), so it is
             # shown once: on any device of an account, on this browser for a guest
             self.db.execute("""CREATE TABLE IF NOT EXISTS split_recaps_seen (
@@ -79,6 +95,8 @@ class Progression:
                 self._restore_solo_records()
         # a one-off repair of two ratings rated under 1.5.2's patch widening (see that module)
         rerate_152.run(self)
+        # the split under way, rated again from all of its results at once (1.5.5)
+        self._adopt_split_fit()
 
     def _restore_solo_records(self):
         # Recover practice outcomes from pre-counter events and saved identities.
@@ -170,6 +188,7 @@ class Progression:
                 wins,draws,losses,played_at,patch) SELECT id,kind,split,label,rating,rd,volatility,
                 wins,draws,losses,played_at,patch FROM ratings WHERE split != ? AND wins+draws+losses > 0""", (split,))
             self.db.execute("DELETE FROM ratings WHERE split != ?", (split,))
+            self.db.execute("DELETE FROM rating_results WHERE split != ?", (split,))
             self._split_seen = split
         return split
 
@@ -193,8 +212,9 @@ class Progression:
         with self.lock, self.db:
             return self._rate_locked(kind, event_id, participants, winner, patch, time.time())
 
-    def _rate_locked(self, kind, event_id, participants, winner, patch, now):
-        """_rate's work as of the time `now`, for a caller holding the lock inside a transaction."""
+    def _rate_step(self, kind, event_id, participants, winner, patch, now):
+        """A result rated as it was before 1.5.5: a Glicko-2 step from where each rating stood
+        (kept for rerate_152, which does one old series again as it should have been done)."""
         mode = 'glicko-' + kind
         previous = self._event(event_id, mode, patch)
         if previous is not None:
@@ -220,6 +240,121 @@ class Progression:
                            'delta': shown[1] - shown[0], 'rd': round(rd)})
         return self._record(event_id, mode, patch, result)
 
+    def _fitted(self, kind, split, players, patch, now, extra=()):
+        """The ratings the split's results give `players`, as {id: (rating, rd)}: each from
+        all of their own results, against their opponents as they stand now (the players
+        here against each other as they come out: worked out together). `extra` is results
+        to count as well, as (a, b, a's score): what a result not yet had would do."""
+        marks = ','.join('?' * len(players))
+        results = [*self.db.execute(f"""SELECT a, b, score FROM rating_results WHERE kind=? AND split=?
+            AND (a IN ({marks}) OR b IN ({marks}))""", (kind, split, *players, *players)), *extra]
+        standing = {}
+
+        def stands(player):
+            if player not in standing:
+                entry = self._rating(player, kind, patch, now)
+                standing[player] = (entry['rating'], entry['rd'])
+            return standing[player]
+
+        mine = {player: [(b if a == player else a, score if a == player else 1 - score)
+                         for a, b, score in results if player in (a, b)] for player in players}
+        for _ in range(60):
+            moved = 0.0
+            for player in players:
+                before = stands(player)[0]
+                standing[player] = glicko.fit([(stands(other), score) for other, score in mine[player]])
+                moved = max(moved, abs(standing[player][0] - before))
+            if moved < 1e-6:
+                break
+        return {player: standing[player] for player in players}
+
+    def _outcome(self, kind, split, participants, winner, patch, now, extra=()):
+        """Both players' (rating, rd) once the split's results (and `extra`) are all counted,
+        by seat. A result never moves a rating the wrong way: whatever else has changed
+        since they last played, a winner is not left lower than they stood, nor a loser higher."""
+        ids = [identity['id'] for identity in participants]
+        fitted = self._fitted(kind, split, ids, patch, now, extra)
+        out = []
+        for seat, player in enumerate(ids):
+            rating, rd = fitted[player]
+            stood = self._rating(player, kind, patch, now)['rating']
+            if winner is not None:
+                rating = max(rating, stood) if winner == seat else min(rating, stood)
+            out.append((rating, rd))
+        return out
+
+    def _rate_locked(self, kind, event_id, participants, winner, patch, now):
+        """_rate's work as of the time `now`, for a caller holding the lock inside a transaction."""
+        mode = 'glicko-' + kind
+        previous = self._event(event_id, mode, patch)
+        if previous is not None:
+            return previous
+        split = self._turn_split(now)
+        before = [self._rating(identity['id'], kind, patch, now) for identity in participants]
+        self.db.execute("INSERT OR REPLACE INTO rating_results(kind,event_id,split,a,b,score,at) VALUES (?,?,?,?,?,?,?)",
+                        (kind, event_id, split, participants[0]['id'], participants[1]['id'],
+                         .5 if winner is None else float(winner == 0), now))
+        after = self._outcome(kind, split, participants, winner, patch, now)
+        result = []
+        for seat, identity in enumerate(participants):
+            mine, (rating, rd) = before[seat], after[seat]
+            label = self._label(identity)
+            self.db.execute("""INSERT INTO ratings(id,kind,label,rating,rd,volatility,wins,draws,losses,played_at,patch,split)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id,kind) DO UPDATE SET label=excluded.label,
+                rating=excluded.rating, rd=excluded.rd, volatility=excluded.volatility,
+                wins=wins+excluded.wins, draws=draws+excluded.draws, losses=losses+excluded.losses,
+                played_at=excluded.played_at, patch=excluded.patch, split=excluded.split""",
+                (identity['id'], kind, label, rating, rd, mine['volatility'], int(winner == seat), int(winner is None),
+                 int(winner is not None and winner != seat), now, patch, split))
+            shown = round(mine['rating']), round(rating)
+            result.append({'id': identity['id'], 'label': label, 'before': shown[0], 'after': shown[1],
+                           'delta': shown[1] - shown[0], 'rd': round(rd)})
+        return self._record(event_id, mode, patch, result)
+
+    def _adopt_split_fit(self):
+        """Once, as 1.5.5 arrives: the split under way is rated again from all of its results
+        (found in the saved matches), as every result is from here on. Each rating's W-D-L
+        stays as it is; only the rating and how sure it is are worked out again."""
+        mark = 'split_fit_adopted'  # (in history_meta, once this has run)
+        now = time.time()
+        with self.lock, self.db:
+            self.db.execute('CREATE TABLE IF NOT EXISTS history_meta (key TEXT PRIMARY KEY, value REAL NOT NULL)')
+            if self.db.execute("SELECT 1 FROM history_meta WHERE key=?", (mark,)).fetchone():
+                return None
+            self.db.execute("INSERT INTO history_meta VALUES (?,?)", (mark, now))
+            # (the ratings of a split already over are left for the turn of the split to put away)
+            split = splits.number(now)
+            if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='matches'").fetchone():
+                return None
+            for match_id, payload in self.db.execute("SELECT id, payload FROM matches WHERE json_extract(payload, '$.rated')").fetchall():
+                for number, game in enumerate(json.loads(payload).get('rounds') or [], 1):
+                    at = game.get('ended_at') if isinstance(game, dict) else None
+                    if not at or splits.number(at) != split:
+                        continue
+                    for kind, key, event_id, won in (('game', 'game_rating', f'{match_id}:{number}', game.get('winner')),
+                                                     ('series', 'mmr', f'{match_id}:series', game.get('series_winner'))):
+                        rated = game.get(key)
+                        if not isinstance(rated, list) or len(rated) != 2 or won not in (0, 1, None):
+                            continue
+                        self.db.execute("INSERT OR IGNORE INTO rating_results(kind,event_id,split,a,b,score,at) VALUES (?,?,?,?,?,?,?)",
+                                        (kind, event_id, split, rated[0]['id'], rated[1]['id'], .5 if won is None else float(won == 0), at))
+            moved = {}
+            for kind in RATING_KINDS:
+                players = sorted({player for row in self.db.execute(
+                    "SELECT a, b FROM rating_results WHERE kind=? AND split=?", (kind, split)) for player in row})
+                if not players:
+                    continue
+                # (everyone from level, and round until nobody moves: no order of play in it)
+                self.db.execute("UPDATE ratings SET rating=?, rd=? WHERE kind=? AND split=?", (glicko.START, glicko.START_RD, kind, split))
+                for _ in range(40):
+                    fitted = self._fitted(kind, split, players, PATCH, now)
+                    for player, (rating, rd) in fitted.items():
+                        self.db.execute("UPDATE ratings SET rating=?, rd=? WHERE id=? AND kind=? AND split=?", (rating, rd, player, kind, split))
+                moved[kind] = {player: round(rating) for player, (rating, rd) in fitted.items()}
+        if moved:
+            log.info("Split %s rated again from all of its results: %s", split, moved)
+        return moved
+
     def rate_game(self, event_id, participants, winner, patch=PATCH):
         """Rate one Ranked game (the game rating); a retry returns its first result unchanged.
 
@@ -244,8 +379,11 @@ class Progression:
         now = time.time()
         with self.lock, self.db:
             self._turn_split(now)
-            mine, theirs = (self._rating(participants[p]['id'], 'series', patch, now) for p in (seat, 1 - seat))
-        after = glicko.update((mine['rating'], mine['rd'], mine['volatility']), [((theirs['rating'], theirs['rd']), 0.0)])[0]
+            mine = self._rating(participants[seat]['id'], 'series', patch, now)
+            # (the series lost, counted with every other result of theirs this split)
+            ids = [identity['id'] for identity in participants]
+            after = self._outcome('series', self._turn_split(now), participants, 1 - seat, patch, now,
+                                  extra=[(ids[0], ids[1], float(seat == 1))])[seat][0]
         return max(0, round(mine['rating']) - round(after))
 
     def ratings(self, player_id, patch=PATCH):
