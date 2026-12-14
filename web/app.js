@@ -1520,9 +1520,9 @@ function ordinal(n) {
   return `${statNumber(n)}${rest >= 11 && rest <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
 }
 /**
- * A finished split, looked back on: the trophy over the headline (yours if you made the
- * podium), the top three as rows of the board (the winner's in yellow), your own split in
- * a card (your place, final MMR, and series and games W–L–D), and On to the next split.
+ * A finished split, looked back on: the headline (yours if you made the podium), the top
+ * three as rows of the board in gold, silver and bronze, your own split in a card (your
+ * place, final MMR, and series and games W–L–D), and On to the next split.
  * `recap`: see /api/split/recap. A debug server's `preview` is not marked seen.
  */
 function splitRecapSheet(recap, preview = false) {
@@ -1531,12 +1531,13 @@ function splitRecapSheet(recap, preview = false) {
     n = recap.number;
   const mine = myPlayerId();
   const tally = (of) => `${statNumber(of.wins)}W–${statNumber(of.losses)}L–${statNumber(of.draws)}D`;
+  // gold, silver and bronze: each row in its metal, with a trophy of it for its place
   const podium = recap.top
     .map((row, i) => {
       const rank = i + 1,
         self = row.id === mine,
-        look = rank === 1 ? "c-p3" : "c-fw";
-      const place = rank === 1 ? tilted("trophy.fill", 30, { key: "split-row-trophy" }) : stickerText(String(rank), { key: `split-rank:${rank}` });
+        look = ["c-p3", "c-silver", "c-bronze"][i];
+      const place = tilted("trophy.fill", 30, { key: `split-row-trophy:${rank}` });
       return `<div class="list-item board-row ${look}${rank === 1 ? " leader-row" : ""}${self ? " mine" : ""}" style="--i:${i}" aria-label="${rank}. ${e(row.label)}, ${row.mmr} MMR, series ${tally(row)}, games ${tally(row.games)}">
         <span class="rank">${place}</span>
         <div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(row.avatar ? avatarIcon(row.avatar) : "person.fill", 16, { idle: false })}</span><span class="lb-who">${nameMark(row.id, self)}${e(row.label)}</span></strong><small>Series ${tally(row)}</small><small>Games ${tally(row.games)}</small></div>
@@ -1557,18 +1558,106 @@ function splitRecapSheet(recap, preview = false) {
         <p class="split-place"><b>${ordinal(me.rank)}</b> of ${statNumber(recap.players)} ${recap.players === 1 ? "player" : "players"}</p>
         <div class="stat-tiles split-tiles"><div><b>${tally(me)}</b><span>series</span></div><div><b>${tally(me.games)}</b><span>games</span></div></div></section>`
     : `<section class="panel c-fw split-you split-sat-out"><p>You didn't play Ranked in Split ${n}. Split ${next.number} is on now: finish a Ranked series and you're on the board.</p></section>`;
-  const days = Math.ceil((next.ends_at - Date.now() / 1000) / 86400);
   openSplitRecap = preview ? null : n;
   openSheet(`<section class="sheet c-fw split-sheet" role="dialog" aria-modal="true" aria-labelledby="split-sheet-title">
-    <div class="sheet-head claim-head"><span class="claim-ico">${tilted("trophy.fill", 44, { key: "split-trophy" })}</span><h2 id="split-sheet-title">${headline}</h2></div>
+    <div class="sheet-head claim-head"><h2 id="split-sheet-title">${headline}</h2></div>
     <p class="claim-sub">${sub}</p>
     <h3 class="split-h3">Top of Split ${n}</h3>
     <div class="list leader-list split-top">${podium}</div>
     ${yours}
-    <p class="hint dark split-next">Split ${next.number} has begun: everyone starts level again. It ends ${days <= 1 ? "tonight" : `in ${days} days`}.</p>
     <button type="button" class="btn c-p3 claim-btn" data-sheet-close>${tilted("figure.golf", 28)}<span>${padTag("y")}On to Split ${next.number}!</span></button>
   </section>`);
   if (me && me.rank <= 3) haptic("win");
+  splitFireworks();
+}
+/**
+ * Fireworks over the recap, while it is up: a burst every couple of seconds somewhere over
+ * the screen, now and then two in different places, in the game's colors. Light on purpose:
+ * small sparks that fall and fade, never more than a few bursts at once. The canvas is part
+ * of the sheet's markup, so it goes when the sheet is put away; none with motion reduced.
+ */
+function splitFireworks() {
+  if (typeof requestAnimationFrame !== "function" || (typeof reducedMotion !== "undefined" && reducedMotion.matches)) return;
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext?.("2d");
+  if (!ctx) return;
+  canvas.className = "fireworks";
+  canvas.setAttribute("aria-hidden", "true");
+  sheetRoot.append(canvas);
+  const theme = getComputedStyle(document.documentElement);
+  const palette = ["--p1", "--p2", "--p3", "--p4", "--fw"].map((name) => theme.getPropertyValue(name).trim()).filter(Boolean);
+  const bursts = [];
+  let nextAt = performance.now() + 700,
+    dpr = 1;
+  const fit = () => {
+    dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.round(innerWidth * dpr),
+      h = Math.round(innerHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) (canvas.width = w), (canvas.height = h);
+  };
+  const burst = (now) => {
+    // somewhere across the upper part of the screen: over the shade, and the head of the sheet
+    const x = innerWidth * (0.15 + Math.random() * 0.7),
+      y = innerHeight * (0.08 + Math.random() * 0.5),
+      size = Math.min(1.3, Math.max(0.7, Math.min(innerWidth, innerHeight) / 520)),
+      color = palette[Math.floor(Math.random() * palette.length)] || "#fff",
+      count = 22 + Math.floor(Math.random() * 12),
+      sparks = [];
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.3,
+        speed = (70 + Math.random() * 110) * size;
+      sparks.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, r: (1.6 + Math.random() * 1.6) * size });
+    }
+    bursts.push({ x, y, size, born: now, last: now, life: 1300 + Math.random() * 400, color, sparks });
+  };
+  const frame = (now) => {
+    if (!canvas.isConnected || sheetRoot.hidden) return;
+    requestAnimationFrame(frame);
+    if (document.hidden) return void (nextAt = now + 800);
+    fit();
+    if (now >= nextAt) {
+      burst(now);
+      // now and then a second one, a beat later, somewhere else
+      if (Math.random() < 0.4) setTimeout(() => canvas.isConnected && burst(performance.now()), 250 + Math.random() * 350);
+      nextAt = now + 1800 + Math.random() * 1600;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    for (let i = bursts.length - 1; i >= 0; i--) {
+      const b = bursts[i],
+        age = now - b.born,
+        t = age / b.life;
+      if (t >= 1) {
+        bursts.splice(i, 1);
+        continue;
+      }
+      const dt = Math.min(now - b.last, 50) / 1000,
+        drag = Math.exp(-2.2 * dt);
+      b.last = now;
+      ctx.fillStyle = b.color;
+      ctx.globalAlpha = 1 - t * t; // bright, then gone
+      for (const s of b.sparks) {
+        s.vy += 170 * b.size * dt; // they fall
+        s.vx *= drag;
+        s.vy *= drag;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r * (1 - t * 0.5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // a flash at the heart of a burst that has just gone off
+      if (age < 140) {
+        ctx.globalAlpha = (1 - age / 140) * 0.7;
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, (4 + age / 10) * b.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  };
+  requestAnimationFrame(frame);
 }
 /** Debug servers: the recap as it would look if the split under way ended this moment. */
 async function previewSplitRecap() {

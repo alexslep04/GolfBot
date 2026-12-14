@@ -1875,16 +1875,19 @@ test('a finished split\'s recap: the podium, your place, MMR and records, then o
   assert.equal(h.requests.at(-1).url,'/golf/api/split/recap');
   const sheet=h.nodes.get('sheet').innerHTML;
   assert.match(sheet,/<section class="sheet c-fw split-sheet"/);assert.match(sheet,/<h2 id="split-sheet-title">You made the podium!<\/h2>/);assert.match(sheet,/3rd of 9 in Split 1\. Congratulations!/);
-  // the top three as rows of the board: the winner's in yellow with the trophy, numbers for 2 and 3, you starred
+  // the headline alone, centered (no trophy over it); the top three as rows of the board in gold,
+  // silver and bronze, each with a trophy of its metal, you starred
+  assert.match(sheet,/<div class="sheet-head claim-head"><h2 id="split-sheet-title">You made the podium!<\/h2><\/div>/);
   assert.match(sheet,/Top of Split 1/);
   assert.match(sheet,/board-row c-p3 leader-row" style="--i:0"[\s\S]*?Hope<\/span><\/strong><small>Series 14W–4L–0D<\/small><small>Games 50W–30L–1D<\/small>/);
-  assert.match(sheet,/board-row c-fw" style="--i:1"[\s\S]*?Nathan/);assert.match(sheet,/board-row c-fw mine" style="--i:2"[\s\S]*?you-star[\s\S]*?Alice/);
-  assert.equal((sheet.match(/lead-rate/g)||[]).length,3);
+  assert.match(sheet,/board-row c-silver" style="--i:1"[\s\S]*?Nathan/);assert.match(sheet,/board-row c-bronze mine" style="--i:2"[\s\S]*?you-star[\s\S]*?Alice/);
+  assert.equal((sheet.match(/lead-rate/g)||[]).length,3);assert.equal((sheet.match(/<span class="rank"><span class="tilt"/g)||[]).length,3);assert.doesNotMatch(sheet,/<span class="rank"><span class="stk/);
+  assert.doesNotMatch(sheet,/has begun|split-next/);
   // your own split: final MMR big, then your place, series and games records
   assert.match(sheet,/<section class="panel c-p1 split-you"><p class="split-you-title">[\s\S]*?Your split<\/p>/);
   assert.match(sheet,/<p class="split-place"><b>3rd<\/b> of 9 players<\/p>/);
   assert.match(sheet,/<div class="stat-tiles split-tiles"><div><b>16W–19L–0D<\/b><span>series<\/span><\/div><div><b>77W–93L–2D<\/b><span>games<\/span><\/div><\/div>/);
-  assert.match(sheet,/Split 2 has begun: everyone starts level again\. It ends in 14 days\./);assert.match(sheet,/data-sheet-close>[\s\S]*?On to Split 2!/);
+  assert.match(sheet,/data-sheet-close>[\s\S]*?On to Split 2!/);
   // put away (however): seen, for this player, on the server; and not asked for again this page
   h.run('closeSheet()');
   const seen=h.requests.at(-1);assert.equal(seen.url,'/golf/api/split/recap/seen');assert.deepEqual(JSON.parse(seen.options.body),{split:1,csrf_token:'tok'});
