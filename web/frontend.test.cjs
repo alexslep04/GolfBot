@@ -495,6 +495,16 @@ test('the player popup lists that player\'s points for each finished game of a s
   h.run('state.series_mode="points"');
   assert.match(h.run('seriesTally(1)'),/Total<\/span><b>9 pts/);
   assert.match(h.run('seriesTally(0)'),/Wins<\/span><b>1 win</);assert.match(h.run('seriesTally(0)'),/Total<\/span><b>13 pts/);
+  // whose sheet has the whole table's games, every player side by side: your own; and, watching, anyone's
+  h.run('state.viewer=0;state.id="t1";state.avatars=["fork","cat"]');
+  assert.deepEqual([h.run('wholeTable(0)'),h.run('wholeTable(1)')],[true,false]);
+  h.run('state.spectator=true');
+  assert.deepEqual([h.run('wholeTable(0)'),h.run('wholeTable(1)')],[true,true]);
+  const watched=h.run('seriesTally(1,wholeTable(1))');
+  assert.doesNotMatch(watched,/data-series-tally/);
+  for(const name of ['Alice','Bob']) assert.match(watched,new RegExp(name));
+  assert.equal(watched.replace(/ style="[^"]*"/g,''),h.run('seriesTally(0,true)').replace(/ style="[^"]*"/g,'').replace('data-rules-player="0"','data-rules-player="1"'));
+  h.run('state.spectator=false');
   h.run('state.history=[]');
   assert.match(h.run('seriesTally(1)'),/No games finished yet/);assert.match(h.run('seriesTally(1)'),/Wins<\/span><b>0 wins/);assert.match(h.run('seriesTally(1)'),/Total<\/span><b>0 pts/);
   // a single game has no tally, only what is being played

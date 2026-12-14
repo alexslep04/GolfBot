@@ -3277,7 +3277,7 @@ function seriesTally(player, everyone = false) {
       }<div class="total"><span>Wins</span><b>${wins} ${wins === 1 ? "win" : "wins"}</b></div>${
         points ? `<div class="total more"><span>Total</span><b>${total} pts</b></div>` : ""
       }</div>`;
-  // (`everyone`: your own sheet has every player at the table, set out as a saved match's card is)
+  // (`everyone`: your own sheet, and any sheet when you are watching, has every player at the table, set out as a saved match's card is)
   return `<div class="series-info"><h3>${heading}</h3><div class="meta">${pills}</div>${everyone ? tableSoFar() : tally}</div>`;
 }
 /** The games of this table so far for every player, as Match history draws a saved match: a column each, points by game, totals and wins. */
@@ -3298,6 +3298,9 @@ function tableSoFar() {
   // (no winner to name while it is still being played)
   return match.winner === null ? card.replace(/<p class="match-winner">[^]*?<\/p>/, "") : card;
 }
+/** Whether a player's sheet has the whole table's games (tableSoFar) and not their own points alone:
+ *  your own does, and so does anyone's when you are watching, who is no more one player than another. */
+const wholeTable = (player) => !!state.spectator || player === state.viewer;
 /** A player's record, shown over the table (tap a name tag, theirs or yours). */
 function playerStatsSheet(player) {
   const id = state.player_ids?.[player];
@@ -3305,7 +3308,7 @@ function playerStatsSheet(player) {
   // (the sheet is in the player's own seat color, as their rules sheet is)
   openSheet(`<section class="sheet ${color} profile-sheet" role="dialog" aria-modal="true" aria-label="Player profile">
     <div class="sheet-head"><h2>${e(state.names[player])}</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
-    <div data-profile-sheet="${e(id || "")}">${id ? `<div class="loading">Loading…</div>` : seriesTally(player)}</div>
+    <div data-profile-sheet="${e(id || "")}">${id ? `<div class="loading">Loading…</div>` : seriesTally(player, wholeTable(player))}</div>
   </section>`);
   if (!id) return;
   fetchProfile(id)
@@ -3315,13 +3318,13 @@ function playerStatsSheet(player) {
       // (the name at the table is the one they are playing under)
       profile.label = profile.label || state.names[player];
       profile.avatar = profile.avatar || state.avatars?.[player] || null;
-      const opts = { accent: color, tone: color, heading: sectionTitle, sheet: true, extra: seriesTally(player, player === state.viewer && !state.spectator) };
+      const opts = { accent: color, tone: color, heading: sectionTitle, sheet: true, extra: seriesTally(player, wholeTable(player)) };
       profileShown = { profile, stats, opts };
       fillSheet(holder, profileHtml(profile, stats, opts), () => sheetRoot.querySelector(".profile-sheet .sheet-head h2")?.replaceChildren());
     })
     .catch((error) => {
       const holder = sheetRoot.querySelector?.("[data-profile-sheet]");
-      if (holder) fillSheet(holder, `${seriesTally(player)}<p class="hint dark">${e(error.message)}</p>`);
+      if (holder) fillSheet(holder, `${seriesTally(player, wholeTable(player))}<p class="hint dark">${e(error.message)}</p>`);
     });
 }
 /**
