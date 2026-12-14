@@ -61,6 +61,35 @@ function rulesIcon(match) {
   if (match.house_rules) return ["house.fill", "House rules"];
   return Object.values(match.rules || {}).some(Boolean) ? ["wrench.adjustable.fill", "Custom rules"] : ["checkmark.seal.text.page.fill", "Vanilla"];
 }
+/** The kind of game a saved match was, as its icon and name: the way to play it was started from, in Start a Game. */
+function modeIcon(match) {
+  if (match.tournament) return ["trophy.fill", "Tournament"];
+  if (match.rated) return ["sparkles", "Ranked"];
+  if (match.quick) return ["bolt.fill", "Quick Play"];
+  if (match.local) return ["person.2.fill", "Pass &amp; Play"];
+  if (match.solo) return ["dumbbell.fill", "Solo"];
+  return ["figure.2", "With friends"];
+}
+/**
+ * Who a saved match is with: its winner, or with none decided whoever leads it as the
+ * series is counted (see Room.series_leaders): on games won where games decide it, with
+ * the fewest points between those level on games; on the fewest points alone in a series
+ * played for points. Null while nobody is ahead.
+ */
+function matchLeader(match) {
+  if (match.winner != null) return match.winner;
+  const points = match.points || [],
+    wins = match.wins || [];
+  let seats = points.map((_, seat) => seat);
+  if (!seats.length) return null;
+  if (!(match.series_mode === "points" && match.best_of != null) && wins.length === seats.length) {
+    const most = Math.max(...wins);
+    seats = seats.filter((seat) => wins[seat] === most);
+  }
+  const low = Math.min(...seats.map((seat) => points[seat]));
+  seats = seats.filter((seat) => points[seat] === low);
+  return seats.length === 1 ? seats[0] : null;
+}
 /** "just now", "5m ago", "3h ago", "2d ago" */
 function agoShort(at) {
   if (!at) return "";
@@ -1735,7 +1764,13 @@ function friendsHtml() {
     const status = friendStatus(friend);
     // (a game, or the Daily Puzzle: either one watched the same way)
     const playing = friend.status === "in_game" || friend.status === "puzzle";
-    const watch = playing && friend.room_id ? `<button type="button" class="friend-watch" data-watch="${e(friend.room_id)}" aria-label="Watch ${e(friend.display_name)}">${tilted("binoculars.fill", 28, { key: `fw:${i}` })}</button>` : "";
+    // (and at the row's end one mark: binoculars to watch a friend who is in a game; for one who
+    // is online, a green dot, a sticker as the binoculars are and standing where they would)
+    const watch = playing && friend.room_id
+      ? `<button type="button" class="friend-watch" data-watch="${e(friend.room_id)}" aria-label="Watch ${e(friend.display_name)}">${tilted("binoculars.fill", 28, { key: `fw:${i}` })}</button>`
+      : friend.status === "online"
+        ? `<span class="friend-dot" aria-hidden="true">${icon("circle.fill", 16, { key: `fd:${i}` })}</span>`
+        : "";
     // (in a game: the points they have showing, as stickers, in place of the words)
     const points = playing && friend.points != null
       ? `<span class="friend-pts" aria-label="${e(`${status}: ${friend.points} points`)}">${stickerText(String(friend.points), { split: true, idle: false, key: `fp:${i}` })}${stickerText("pts", { cls: "pts", idle: false, key: `fpp:${i}` })}</span>`
@@ -1794,30 +1829,33 @@ document.addEventListener("submit", async (event) => {
     toast(error.message);
   }
 });
-/** Your last few matches: what kind of game, who played (the winner in yellow) with their MMR, and how long ago. */
+/** Your last few matches: what kind of game, who played (a trophy by the winner: yellow when that is you), what it did to their MMR, and how long ago. */
 function matchesHtml() {
   const matches = homeData.matches;
   if (!matches) return boxed("c-fw", "Match History", `<div class="loading">${offlineNote("Loading…")}</div>`, "history-box");
   const rows = matches.map((match, i) => {
     const names = match.names.map((name, seat) => (match.solo && seat === 1 ? "Golfbot" : name));
-    // the rules it was played with: House, Vanilla or custom
-    const [kind, rulesName] = rulesIcon(match);
-    // who won the series (or, with none decided, who has the fewest points)
-    const points = match.points || [];
-    const low = Math.min(...points);
-    const winner = match.winner ?? (points.filter((p) => p === low).length === 1 ? points.indexOf(low) : null);
+    // the kind of game it was: Ranked, Quick Play, Solo, a tournament, Pass & Play, or a table with friends
+    const [kind, kindName] = modeIcon(match);
+    // who won the series (or, with none decided, who leads it)
+    const winner = matchLeader(match);
+    // (and whether that is you: the mode's icon is in the color the end of a game says it in,
+    // a win's yellow or a loss's purple; a match you were not in, or with nobody ahead, is neither)
+    const outcome = match.viewer == null || winner == null ? "" : winner === match.viewer ? "won" : "lost";
+    const kindSays = `${kindName}${outcome ? `, you ${outcome}` : ""}`;
     // a Ranked series moved each player's MMR: by how much, beside what it is now
     const moved = [...match.rounds].reverse().find((game) => Array.isArray(game.mmr))?.mmr;
     const players = names.map((name, seat) => {
       // the avatar they played with (yours, as it is now, where an older match saved none);
-      // the winner has a trophy in its place
+      // the winner has a trophy in its place: yellow when the winner is you, and otherwise
+      // drawn as the avatars are
       const avatar = match.avatars?.[seat] || (match.solo && seat === 1 ? "golfbot" : match.viewer === seat ? session.avatar : null);
       const face = seat === winner ? icon("trophy.fill", 20, { idle: false }) : avatar ? icon(avatarIcon(avatar), 20, { idle: false }) : icon("person.fill", 18, { idle: false });
-      return `<span class="mh-player${seat === winner ? " won" : ""}"><span class="mh-ava">${face}</span>${nameMark(match.participants?.[seat]?.id, match.viewer === seat)}<b>${e(name)}</b>${mmrChange(moved?.[seat]?.delta)}</span>`;
+      return `<span class="mh-player${seat === winner ? " won" : ""}${seat === winner && match.viewer === seat ? " you" : ""}"><span class="mh-ava">${face}</span>${nameMark(match.participants?.[seat]?.id, match.viewer === seat)}<b>${e(name)}</b>${mmrChange(moved?.[seat]?.delta)}</span>`;
     }).join("");
     // when its last game ended, on the right
     const ended = match.last_game_ended_at || Math.max(0, ...match.rounds.map((game) => game.ended_at || 0)) || match.updated_at;
-    return `${i ? `<hr class="mh-rule">` : ""}<button type="button" class="mh-row" style="--i:${Math.min(i, 3)}" data-match-open="${i}" aria-label="Match details"><span class="mh-kind c-p1" role="img" aria-label="${rulesName}" title="${rulesName}">${tilted(kind, 21, { key: `mh:${i}` })}</span><div class="mh-players">${players}</div><time class="mh-when" datetime="${new Date(ended * 1000).toISOString()}">${e(agoShort(ended))}</time></button>`;
+    return `${i ? `<hr class="mh-rule">` : ""}<button type="button" class="mh-row" style="--i:${Math.min(i, 3)}" data-match-open="${i}" aria-label="Match details"><span class="mh-kind c-p1${outcome ? ` ${outcome}` : ""}" role="img" aria-label="${kindSays}" title="${kindSays}">${tilted(kind, 21, { key: `mh:${i}` })}</span><div class="mh-players">${players}</div><time class="mh-when" datetime="${new Date(ended * 1000).toISOString()}">${e(agoShort(ended))}</time></button>`;
   }).join("");
   // (with more of them saved, the next few are fetched as the end of the card comes into view)
   const more = homeData.matchesNext != null ? `<div class="mh-more" data-mh-more><span class="loading">Loading more…</span></div>` : "";
@@ -3219,7 +3257,7 @@ function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading =
     return `<div class="profile-body">${head}${extra}<div class="list leader-list profile-rows">${row("c-p1", "puzzlepiece.fill", "Puzzle Attempts", statNumber(puzzle.attempts), tries(puzzle.attempts))}${row("c-p3", "calendar", "Attempts Today", statNumber(puzzle.today), tries(puzzle.today))}${row("c-p2", "person.2.fill", "Players Faced", statNumber(puzzle.players), puzzle.players === 1 ? "player" : "players")}</div></div>`;
   const rows = bot
     ? vs
-      ? `<div class="list leader-list profile-rows">${row("c-p3", "person.2.fill", "Record vs People", `${statNumber(vs.wins)}–${statNumber(vs.losses)}–${statNumber(vs.draws)}`, "")}${row("c-s4", "trophy.fill", "Win Rate", statPercent(vs.games ? vs.wins / vs.games : 0), "")}${row("c-p2", "flame.fill", "Best Win Streak", statNumber(profile.personal?.pvp_streak?.streak || 0), wins(profile.personal?.pvp_streak?.streak || 0))}${row("c-p4", "hourglass", "Time Played", botTime[0], botTime[1])}</div>`
+      ? `<div class="list leader-list profile-rows">${row("c-p3", "person.2.fill", "Record vs People", recordText(vs.wins, vs.losses, vs.draws), "")}${row("c-s4", "trophy.fill", "Win Rate", statPercent(vs.games ? vs.wins / vs.games : 0), "")}${row("c-p2", "flame.fill", "Best Win Streak", statNumber(profile.personal?.pvp_streak?.streak || 0), wins(profile.personal?.pvp_streak?.streak || 0))}${row("c-p4", "hourglass", "Time Played", botTime[0], botTime[1])}</div>`
       : ""
     : profileNumbersHtml(profile);
   // side by side with you
@@ -3238,9 +3276,9 @@ function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading =
     ["MMR", rating],
     ["Game rating", game],
     ["Games played", (side) => of(side, (o) => statNumber(o.rounds))],
-    ["Game record W–L–D", (side) => of(side, (o) => `${statNumber(o.round_wins)}–${statNumber(o.round_losses)}–${statNumber(o.round_draws)}`)],
+    ["Game record", (side) => of(side, (o) => recordText(o.round_wins, o.round_losses, o.round_draws))],
     ["Win %", (side) => of(side, (o) => statPercent(o.round_win_rate))],
-    ["Series W–L–D", (side) => of(side, (o) => `${statNumber(o.match_wins ?? 0)}–${statNumber(o.match_losses ?? 0)}–${statNumber(o.match_draws || 0)}`)],
+    ["Series record", (side) => of(side, (o) => recordText(o.match_wins, o.match_losses, o.match_draws))],
     ["Series win %", (side) => of(side, (o) => (o.match_win_rate == null ? "—" : statPercent(o.match_win_rate)))],
     ["Avg points per game", (side) => of(side, (o) => statNumber(o.average_points ?? null))],
     ["Avg opponent points", (side) => of(side, (o) => statNumber(o.average_opponent_points ?? null))],
@@ -3334,6 +3372,28 @@ async function profilePage(id) {
   }
   const holder = root.querySelector("[data-profile-holder]");
   if (holder) holder.innerHTML = body;
+  profileEnter(holder);
+}
+/**
+ * A profile just opened comes in from the top down, one thing after another, as the rows
+ * and cards of a tab do: who they are, each of their numbers, then every heading and what
+ * is under it (see .profile-body.entering). Only then: drawn again where it stands (a
+ * comparison opened, a friend added), nothing comes in a second time.
+ */
+function profileEnter(holder) {
+  const body = holder?.querySelector?.(".profile-body");
+  if (!body || reducedMotion.matches) return;
+  let step = 0;
+  for (const el of body.children) {
+    const rows = el.classList.contains("profile-rows");
+    // (their numbers come a row at a time; anything else takes one turn, whatever is in it)
+    for (const part of rows ? el.children : [el]) part.style.setProperty("--p", step++);
+    // (cards pop in for themselves, one after another from their grid's turn, so the grid is not moved as well)
+    if (!rows && !el.querySelector?.(".record-slot")) el.classList.add("enters");
+  }
+  body.classList.add("entering");
+  // (once everything is in, what is drawn into it later comes with no entrance of its own)
+  setTimeout(() => body.classList.remove("entering"), 2000);
 }
 /* Comparing a profile with someone else: their stats side by side instead of yours. */
 let profileShown = null; // {profile, opts}: the profile page or sheet showing, to draw again

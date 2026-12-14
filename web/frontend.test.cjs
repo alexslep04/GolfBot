@@ -985,8 +985,12 @@ test('advanced stats show both ratings and the first-turn rows',()=>{
   const h=harness();
   const stats='{rounds:10,round_wins:6,round_losses:3,round_draws:1,round_win_rate:.6,match_wins:1,match_losses:0,match_draws:0,match_win_rate:1,average_points:5,average_opponent_points:7,average_advantage:-2,total_points:50,best_round:-2,worst_round:20,known_turn_games:10,known_first_games:8,first_games:5,first_rate:.625,first_wins:4,first_win_rate:.8,later_games:3,later_wins:1,later_win_rate:1/3,rule_activations:[]}';
   const html=h.run(`statsTable([{profile:{label:"@ann"},ratings:{series:{rating:1162,rd:290,provisional:true,wins:1,draws:0,losses:0},game:{rating:1081,rd:240,provisional:true,wins:3,draws:0,losses:2}},overall:${stats}}],"overall","Overall","c-p3")`);
-  assert.match(html,/MMR \(series rating\)/);assert.match(html,/1,162\? <small>±290 · 1–0–0<\/small>/);
-  assert.match(html,/Game rating/);assert.match(html,/1,081\?/);
+  assert.match(html,/MMR \(series rating\)<\/th>/);assert.match(html,/1,162\? <small>±290 · 1W-0L-0D<\/small>/);
+  assert.match(html,/Game rating<\/th>/);assert.match(html,/1,081\? <small>±240 · 3W-2L-0D<\/small>/);
+  // (every record is its wins, losses and draws, each with its letter: no "W–L–D" left in a heading to read it by)
+  assert.match(html,/Game record<\/th><td>6W-3L-1D</);assert.match(html,/Series record · win rate<\/th><td>1W-0L-0D · 100%</);
+  assert.doesNotMatch(html,/W–L–D|\d–\d/);
+  assert.equal(h.run('recordText(1234,7,0)'),'1,234W-7L-0D');assert.equal(h.run('recordText(3,undefined,null)'),'3W-0L-0D');
   assert.match(html,/Went first<\/th><td>62\.5% <small>\(5 of 8\)<\/small>/);
   assert.match(html,/Win rate going first<\/th><td>80% <small>\(4 of 5\)/);
   assert.match(html,/Win rate not going first<\/th><td>33\.3% <small>\(1 of 3\)/);
@@ -1269,6 +1273,17 @@ test('Friends: a guest is asked to sign in; friends show what they are up to, wi
   const html=h.run('friendsHtml()');
   assert.match(html,/data-watch="r1" aria-label="Watch Ann"/);assert.match(html,/1,038/);
   for(const text of ['In-game','Solving the puzzle','Online','Active 2h ago','Offline','Friend requests \\(1\\)']) assert.match(html,new RegExp(text));
+  // at each row's end, one mark: binoculars for a friend whose game can be watched; for one who is online a green dot,
+  // a sticker too, in a place as wide as the binoculars' (so they stand in one line down the list); nothing for the rest
+  const rows=html.split('<div class="friend-row ').slice(1);
+  assert.match(rows[0],/^in_game"[^]*<button type="button" class="friend-watch" data-watch="r1"[^]*<\/button><\/div>$/);assert.doesNotMatch(rows[0],/friend-dot/);
+  assert.match(rows[2],/^online"[^]*<span class="friend-status">Online<\/span><span class="friend-dot" aria-hidden="true"><svg[^]*<\/svg><\/span><\/div>$/);
+  for(const row of [rows[1],rows[3],rows[4]]) assert.doesNotMatch(row,/friend-dot|friend-watch/);
+  const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  assert.match(css,/\n\.friend-watch,\n\.friend-dot \{\n  width: 4\.4rem;\n\}/);assert.match(css,/\n\.friend-dot \{\n  display: grid;\n  place-items: center;\n  --fill: var\(--fw\);\n  --stroke: var\(--paper\);\n\}/);
+  assert.doesNotMatch(css,/\.friend-row\.online \.friend-status::before/); // (the plain dot that was before "Online")
+  // (beside the table the two marks share a column as wide as the wider of them, each in its middle)
+  assert.match(css,/grid-template-columns: 3\.2rem minmax\(0, 1fr\) 3\.6rem;/);
 });
 
 test('Flags: each flag is locked for now, with what it would unlock; You has the emote editor in one Emote Bar box',()=>{
@@ -1599,7 +1614,48 @@ test('the Play tab\'s matches show what a Ranked series did to each player\'s MM
   h.run(`homeData.matches=[{id:'m',names:['Ann','Bo'],avatars:['dog','cat'],viewer:0,winner:1,points:[20,9],wins:[0,1],mmr:[988,1012],rounds:[{round:1,scores:[20,9],winner:1,ended_at:1,mmr:[{delta:-12},{delta:12}]}],updated_at:1,house_rules:true}]`);
   const html=h.run('matchesHtml()');
   assert.doesNotMatch(html,/988|1012/);assert.match(html,/Ann<\/b><span class="mh-delta down"[^>]*>−12 MMR</);
-  assert.match(html,/mh-player won[^]*?Bo<\/b><span class="mh-delta up"[^>]*>\+12 MMR</);
+  assert.match(html,/mh-player won"[^]*?Bo<\/b><span class="mh-delta up"[^>]*>\+12 MMR</);
+});
+test('the Play tab\'s matches: the mode\'s icon, a trophy by whoever is ahead as the series is counted, yellow only when that is you',()=>{
+  const h=harness();
+  // the kind of game it was, by the icon its way to play has in Start a Game (not the rules it was played with)
+  const kinds=[[{rated:true},'Ranked'],[{quick:true},'Quick Play'],[{solo:true},'Solo'],[{local:true},'Pass &amp; Play'],[{tournament:{id:'t'},rated:true},'Tournament'],[{},'With friends']];
+  for(const [more,name] of kinds) assert.equal(h.run(`modeIcon(${JSON.stringify(more)})[1]`),name);
+  assert.deepEqual(kinds.map(([more])=>h.run(`modeIcon(${JSON.stringify(more)})[0]`)),['sparkles','bolt.fill','dumbbell.fill','person.2.fill','trophy.fill','figure.2']);
+  const row=(more)=>{h.run(`homeData.matches=[${JSON.stringify({id:'m',names:['Ann','Bo'],avatars:['dog','cat'],viewer:0,winner:null,points:[20,9],wins:[0,1],rounds:[{round:1,scores:[20,9],winner:1,ended_at:1}],updated_at:1,house_rules:true,...more})}]`);return h.run('matchesHtml()');};
+  assert.match(row({solo:true,viewer:null}),/<span class="mh-kind c-p1" role="img" aria-label="Solo" title="Solo">/);assert.doesNotMatch(row({solo:true}),/House rules/);
+  // the icon is in the color the end of a game says the result in: a win of yours yellow, a loss purple (each theme's
+  // own, as "You Win!" and "You Lose" are); a match you were not in, or with nobody ahead, keeps the icon's own blue
+  assert.match(row({solo:true,winner:0}),/<span class="mh-kind c-p1 won" role="img" aria-label="Solo, you won" title="Solo, you won">/);
+  assert.match(row({solo:true,winner:1}),/<span class="mh-kind c-p1 lost" role="img" aria-label="Solo, you lost" title="Solo, you lost">/);
+  assert.match(row({rated:true}),/<span class="mh-kind c-p1 lost" role="img" aria-label="Ranked, you lost"/); // (undecided: whoever leads it)
+  assert.match(row({rated:true,points:[9,9],wins:[1,1]}),/<span class="mh-kind c-p1" role="img" aria-label="Ranked" title="Ranked">/);
+  assert.match(row({winner:1,viewer:null}),/<span class="mh-kind c-p1" role="img" aria-label="With friends"/);
+  const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  const fillOf=(selector)=>sheet.match(new RegExp(`\\n${selector.replace(/\./g,'\\.')} \\{\\n  --fill: (var\\(--[\\w-]+\\));`))?.[1];
+  assert.equal(fillOf('.mh-kind.won'),'var(--p3)');assert.equal(fillOf('.mh-kind.won'),fillOf('.result-title.win'));
+  assert.equal(fillOf('.mh-kind.lost'),'var(--sad)');assert.equal(fillOf('.mh-kind.lost'),fillOf('.result-title.lose'));
+  // who is ahead: the winner; with none decided, by games won where games decide it (points only between those level on games)…
+  assert.equal(h.run('matchLeader({winner:1,points:[3,9],wins:[2,0]})'),1);
+  assert.equal(h.run('matchLeader({winner:null,best_of:null,series_mode:"wins",points:[40,31],wins:[2,1]})'),0); // (more games won, though more points)
+  assert.equal(h.run('matchLeader({winner:null,best_of:null,series_mode:"points",points:[40,31],wins:[2,1]})'),0); // (play until you leave is counted on games, whatever it is called)
+  assert.equal(h.run('matchLeader({winner:null,best_of:5,series_mode:"wins",points:[40,31],wins:[1,1]})'),1); // (level on games: the fewer points)
+  // …and in a series played for points, by the fewest points alone; level, nobody
+  assert.equal(h.run('matchLeader({winner:null,best_of:5,series_mode:"points",points:[40,31],wins:[2,1]})'),1);
+  assert.equal(h.run('matchLeader({winner:null,best_of:5,series_mode:"points",points:[31,31],wins:[2,1]})'),null);
+  assert.equal(h.run('matchLeader({winner:null,best_of:null,points:[31,31],wins:[1,1]})'),null);assert.equal(h.run('matchLeader({winner:null,points:[],wins:[]})'),null);
+  assert.equal(h.run('matchLeader({winner:null,best_of:null,points:[12,30,8],wins:[1,2,0]})'),1); // (a table of three)
+  // the trophy stands where the winner's avatar would: yellow (the "you" look) only when the winner is you
+  const theirs=row({winner:1});
+  assert.match(theirs,/<span class="mh-player"><span class="mh-ava">[^]*?Ann<\/b>/);assert.match(theirs,/<span class="mh-player won"><span class="mh-ava">[^]*?Bo<\/b>/);assert.doesNotMatch(theirs,/mh-player won you/);
+  const mine=row({winner:0});
+  assert.match(mine,/<span class="mh-player won you"><span class="mh-ava">[^]*?Ann<\/b>/);assert.doesNotMatch(mine,/mh-player won"/);
+  assert.match(row({winner:1,viewer:null}),/<span class="mh-player won"><span class="mh-ava">/); // (a match you were not in)
+  const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  assert.match(css,/\.mh-player\.won\.you \{\n  --fill: var\(--p3\);\n  --stroke: var\(--paper\);\n\}/);assert.doesNotMatch(css,/\.mh-player\.won \{/);
+  // (Aces: its record cards answer a pointer as the other buttons do, and its strip's tabs lift; a press still gives)
+  assert.match(css,/  \.list-item:is\(button\):hover,\n  button\.record-card:hover \{\n    transform: translate\(-0\.15rem, -0\.15rem\);\n    box-shadow: 0\.3rem 0\.3rem 0 var\(--shadow\);/);
+  assert.match(css,/@media \(hover: hover\) \{\n  \.aces-tab:hover:where\(:not\(\.on\)\) \{\n    transform: translateY\(-0\.2rem\) scale\(1\.06\);\n  \}\n\}\n\.aces-tab:active \{/);
 });
 test('every match on the Match history page is drawn as a whole card, not only the first',()=>{
   const h=harness();
@@ -2042,14 +2098,15 @@ test('between Quick Play games the next is asked for and accepted as a Ranked re
   assert.match(ranked,/<h2>Table closed<\/h2>/);assert.doesNotMatch(ranked,/data-quick-requeue/);
 });
 
-test('Watch cards carry no chip for the kind of game (their list says it); Match history does not label Quick Play',()=>{
+test('Watch cards carry no chip for the kind of game (their list says it); Match history says it with the mode\'s icon, and no chip',()=>{
   const h=harness();
   const card=(more)=>h.run(`watchCardHtml(${JSON.stringify({id:'w',names:['Ann','Bo'],scores:[0,0],points:[5,9],wins:[1,0],avatars:[],round:2,best_of:null,watchers:0,...more})},0)`);
   for(const more of [{quick:true},{rated:true,best_of:5,series_mode:'points'},{},{solo:true,names:['Ann','Golfbot']}])
     assert.doesNotMatch(card(more),/wc-mode|>Ranked<|>Quick Play<|>Casual</);
   assert.match(card({quick:true}),/<span>Tap to spectate!<\/span><span class="wc-kind"/);
   h.run(`homeData.matches=[{id:'m',names:['Ann','Bo'],avatars:['dog','cat'],viewer:0,winner:null,points:[20,19],wins:[1,1],quick:true,rounds:[{round:1,scores:[9,10],winner:0,ended_at:1},{round:2,scores:[11,9],winner:1,ended_at:2}],updated_at:2,house_rules:true}]`);
-  assert.doesNotMatch(h.run('matchesHtml()'),/Quick Play|mh-tag/);
+  assert.doesNotMatch(h.run('matchesHtml()'),/mh-tag|>Quick Play</);
+  assert.match(h.run('matchesHtml()'),/<span class="mh-kind c-p1 lost" role="img" aria-label="Quick Play, you lost" title="Quick Play, you lost">/);
   const meta=(more)=>h.run(`matchMetaHtml(${JSON.stringify({names:['Ann','Bo'],rounds:[],updated_at:1,status:'abandoned',best_of:null,...more})})`);
   assert.match(meta({quick:true}),/<span class="pill">Play until you leave<\/span><span class="pill">Abandoned<\/span>/);
   assert.doesNotMatch(meta({quick:true}),/Quick Play/);
@@ -2208,10 +2265,10 @@ test("The Tutorial's coach keeps clear of what it points at, leaves Golfbot's tu
   assert.doesNotMatch(values,/3–10|class="stk idle/);
   // the pair made: the coach says so; a turn that made none is not called a swap
   set({});h.run('tutor.key="t";tutor.step=7');
-  assert.match(h.run('tutorStep().text(state.game)'),/^Nice! Your two 7s cancel out to 0\. That ends your turn\. Now it's Golfbot's/);
+  assert.equal(h.run('tutorStep().text(state.game)'),'Nice! Your two 7s cancel to 0. Your turn is over. Now Golfbot plays.');
   assert.equal(h.run('typeof tutorStep().spot'),'function'); // (its turn is lit, not talked over)
   set({players:[hand(['7',null,'3',null,'K',null]),hand([null,'K',null,null,'9',null])]});h.run('tutor.step=7');
-  assert.match(h.run('tutorStep().text(state.game)'),/^That ends your turn\. Now it's Golfbot's/);
+  assert.equal(h.run('tutorStep().text(state.game)'),'Your turn is over. Now Golfbot plays.');
   assert.doesNotMatch(h.run('tutorStep().text(state.game)'),/Swapping|Nice/);
   // a move staged on the pair lesson: "That's the move" only for the pair itself
   set({decision_player:0,discard:{label:'3',suit:'S'},players:[hand(['7',null,'3',null,null,null]),hand([null,'K',null,null,'9',null])]});h.run('tutor.step=6');
@@ -2233,34 +2290,46 @@ test("The Tutorial's coach steps through the flips, the pair, going fish and a f
   const set=(game)=>h.run(`state=${JSON.stringify({id:'t',tutorial:true,status:'playing',viewer:0,names:['Me','Golfbot'],game:{phase:'setup',turns:0,decision_player:0,discard:{label:'4',suit:'S'},held:null,players:[hand([]),hand([])],legal:{flip:[],swap:[],trade:[[],[]]},...game}})}`);
   set({});
   assert.equal(h.run('tutorStep().title'),'Welcome to Golf!');
-  h.run('tutor.step=1');assert.match(h.run('tutorStep().text()'),/cancel each other out to 0/);
-  h.run('tutor.step=2');assert.match(h.run('tutorStep().text()'),/^Every game starts with both players turning two of their cards face up\. Double-tap any two of yours/);
+  assert.equal(h.run('tutorStep().text()'),'The lowest score wins. You each start with six cards, face down.');
+  h.run('tutor.step=1');assert.equal(h.run('tutorStep().text()'),'Two matching cards in a column cancel to 0.');
+  h.run('tutor.step=2');assert.equal(h.run('tutorStep().text()'),'Double-tap two of your cards to flip them face up.');
   // both flipped and the discard made a 7: the flips are done, the turn tag is next; the pair lesson names the card below the 7
   set({phase:'choose',discard:{label:'7',suit:'S'},players:[hand([0,2]),hand([1,4])]});
-  assert.match(h.run('tutorStep().text()'),/^Golfbot flipped two cards too/);
-  h.run('tutor.step=5');assert.match(h.run('tutorStep().text(state.game)'),/which is a 7 right now/);
+  assert.equal(h.run('tutorStep().text()'),'Golfbot flipped two as well. This tag shows whose turn it is: yours.');
+  h.run('tutor.step=4');assert.equal(h.run('tutorStep().text()'),'Each turn you take one card: the top of the go-fish pile, which is face down…');
+  h.run('tutor.step=5');assert.equal(h.run('tutorStep().text(state.game)'),"…or the top of the discard pile, which is face up. Right now it's a 7.");
   h.run('tutor.step=6');
   assert.equal(h.run('JSON.stringify(tutorPair(state.game))'),'{"up":0,"hidden":3}');
-  assert.match(h.run('tutorStep().text(state.game)'),/the discard is a 7 too.*below your 7 \(or tap the discard, then that card\)\./);
+  h.run('prefs.confirm=false'); // (with Confirm on, a move's line ends "Then tap Confirm.": see below)
+  assert.equal(h.run('tutorStep().text(state.game)'),'The discard is a 7, and you have a 7. Make a pair: drag the discard onto the face-down card below your 7. (Or tap the discard, then that card.)');
+  // (with no pair to make, the discard is simply taken; and with Confirm on, the coach says to tap it)
+  h.run('state.game.discard={label:"K",suit:"S"}');assert.equal(h.run('tutorStep().text(state.game)'),'The discard is a King, worth 0 points. Take it: drag it onto one of your face-down cards. (Or tap the discard, then the card.)');
+  h.run('prefs.confirm=true');assert.match(h.run('tutorStep().text(state.game)'),/\(Or tap the discard, then the card\.\) Then tap Confirm\.$/);h.run('prefs.confirm=false;state.game.discard={label:"7",suit:"S"}');
   // the swap played: Golfbot's turn, then yours again is the go-fish lesson
   set({phase:'choose',turns:1,decision_player:1,discard:{label:'2',suit:'S'},players:[hand([0,2,3]),hand([1,4])]});
-  assert.match(h.run('tutorStep().text()'),/Now it's Golfbot's/);
+  assert.match(h.run('tutorStep().text(state.game)'),/Your turn is over\. Now Golfbot plays\.$/);
   set({phase:'choose',turns:2,decision_player:0,players:[hand([0,2,3]),hand([1,4,5])]});
-  assert.match(h.run('tutorStep().text()'),/go fish: double-tap the pile/);
+  assert.equal(h.run('tutorStep().text()'),'Your turn. This time, draw: double-tap the go-fish pile.');
   set({phase:'drawn',turns:2,held:{label:'K',suit:'C'},players:[hand([0,2,3]),hand([1,4,5])]});
-  assert.match(h.run('tutorStep().text(state.game)'),/^You drew a King, worth 0 points\. Drag it onto one of your cards.*Or double-tap a face-down card first to see it, then keep whichever of the two you like\./);
+  assert.equal(h.run('tutorStep().text(state.game)'),'You drew a King, worth 0 points. Drag it onto one of your cards to keep it, or onto the discard pile to discard it. Or double-tap a face-down card to flip it first.');
   // a face-down card flipped while holding the draw: keep one or the other (the same step, not a stray from it)
   set({phase:'drawn_revealed',turns:2,held:{label:'K',suit:'C'},players:[hand([0,2,3,4]),hand([1,4,5])],legal:{flip:[],swap:[4],trade:[[],[]]}});
-  assert.match(h.run('tutorStep().text(state.game)'),/^You flipped a 7, worth 7 points\. Keep it by dragging the King onto the discard pile, or drag the King onto the 7 to swap it in instead\./);
+  assert.equal(h.run('tutorStep().text(state.game)'),'You flipped a 7, worth 7 points. Drag the King onto it to replace it, or onto the discard pile to keep the 7.');
   assert.deepEqual(h.run('JSON.stringify(tutorStep().phases)'),'["drawn","drawn_revealed"]');
   set({phase:'choose',turns:4,decision_player:0,players:[hand([0,2,3,4]),hand([1,4,5])]});
-  assert.match(h.run('tutorStep().text(state.game)'),/^One more way to play a turn/);
+  assert.equal(h.run('tutorStep().text(state.game)'),'One more option: instead of taking a card, double-tap one of your face-down cards to flip it.');
   // flipped, the choices (and that cards can be dragged) are named, and the action buttons singled out
   set({phase:'revealed',turns:4,decision_player:0,players:[hand([0,2,3,4,5]),hand([1,4,5])]});
-  assert.match(h.run('tutorStep().text(state.game)'),/^Now choose: Swap the card you flipped with the discard, Draw from the go-fish pile, or End turn\..*cards can always be dragged/);
+  assert.equal(h.run('tutorStep().text(state.game)'),'Now pick one: Swap it with the discard, Draw from the go-fish pile, or End Turn. Use these buttons, or drag the cards.');
   assert.equal(h.run('typeof tutorActionButtons'),'function');
   set({phase:'choose',turns:6,decision_player:0,players:[hand([0,1,2,3,4]),hand([1,4,5])]});
   assert.equal(h.run('tutorStep().title'),"That's the game");
+  assert.equal(h.run('tutorStep().text()'),"When one player's six cards are all face up, the other gets one last turn. Then every card is turned over, and the lowest score wins. Finish this game. Good luck!");
+  // every line the coach has is short: none over 165 characters, whatever the cards (the longest are the two with a move to explain)
+  for(const step of h.run('TUTOR_STEPS.map((step,i)=>i)')){
+    for(const game of ['{phase:"drawn",held:{label:"10",suit:"C"},discard:{label:"10",suit:"S"},players:state.game.players,legal:{swap:[]}}','{phase:"drawn_revealed",held:{label:"Q",suit:"H"},discard:{label:"Q",suit:"S"},players:state.game.players,legal:{swap:[4]}}'])
+      assert.ok(h.run(`TUTOR_STEPS[${step}].text(${game}).length`)<=165,h.run(`TUTOR_STEPS[${step}].text(${game})`));
+  }
   h.run('tutor.step=TUTOR_STEPS.length');assert.equal(h.run('tutorStep()'),null);
   // a fresh deal at the same table starts the coach over; a table that is not the tutorial has none
   set({});assert.equal(h.run('tutorStep().title'),'Welcome to Golf!');
@@ -2700,4 +2769,94 @@ test('the service worker hands back what was kept when the site cannot be reache
   assert.equal(await get('https://example.test/golf/static/assets/card-back.png?v=2'),'kept back');
   assert.equal(await get('https://example.test/golf/static/app.js?v=older'),'kept app');
   assert.equal(await get('https://example.test/golf/static/assets/never-kept.png'),'error:Failed to fetch');
+});
+// a player's page: what is on it comes in from the top down the once, as a tab's rows and cards do
+test('a profile just opened gives everything on it a turn to come in: each number a row at a time, cards from their grid\'s turn',()=>{
+  const h=harness();
+  const part=(classes,{children=[],cards=false}={})=>{const set=new Set(classes.split(' ')),turns={};return {classes:set,turns,children,classList:{contains:(name)=>set.has(name),add:(name)=>set.add(name)},style:{setProperty:(name,value)=>{turns[name]=value;}},querySelector:(selector)=>(cards&&selector==='.record-slot'?{}:null)};};
+  const rows=[part('board-row'),part('board-row'),part('board-row')];
+  const parts=[part('profile-head'),part('btn profile-friend'),part('list leader-list profile-rows',{children:rows}),part('tab-head'),part('flag-grid',{cards:true}),part('tab-head')];
+  const body=part('profile-body',{children:parts});
+  h.context.holder={querySelector:(selector)=>(selector==='.profile-body'?body:null)};
+  h.run('globalThis.reducedMotion={matches:false};profileEnter(holder)');
+  assert.equal(body.classes.has('entering'),true);
+  // (who they are, the friend button, then their numbers one by one, then each heading and what is under it)
+  assert.deepEqual([parts[0],parts[1],...rows,parts[3],parts[4],parts[5]].map((el)=>el.turns['--p']),[0,1,2,3,4,5,6,7]);
+  assert.deepEqual(parts[2].turns,{}); // (the list itself takes no turn: its rows do)
+  // (a grid of cards is not moved as well: its cards pop for themselves, from its turn)
+  assert.deepEqual(parts.map((el)=>el.classes.has('enters')),[true,true,false,true,false,true]);
+  const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  assert.match(css,/\.profile-body\.entering > \.enters,\n\.profile-body\.entering \.profile-rows \.board-row \{\n  animation: row-in 0\.45s var\(--spring\) calc\(min\(var\(--p, 0\), 14\) \* 55ms \+ 60ms\) both;/);
+  assert.match(css,/\.profile-body\.entering \.record-slot \{\n  animation-delay: calc\(min\(var\(--p, 0\), 14\) \* 55ms \+ min\(var\(--i\), 9\) \* 45ms \+ 60ms\);/);
+  // with motion reduced, or nothing there to bring in (the profile did not load), nothing is marked
+  const still=part('profile-body',{children:[part('profile-head')]});
+  h.context.holder={querySelector:()=>still};h.run('reducedMotion={matches:true};profileEnter(holder)');
+  assert.equal(still.classes.has('entering'),false);assert.deepEqual(still.children[0].turns,{});
+  h.run('reducedMotion={matches:false};profileEnter({querySelector:()=>null});profileEnter(null)');
+});
+
+// a player's page: their record, each count with its letter; and the friends who are online, beside the table on a large screen
+test('a profile writes a record as its wins, losses and draws each with its letter, Golfbot\'s too',()=>{
+  const h=harness();
+  h.run('leaderboardCache={records:{}};myFlags={earned:[],progress:{}}');
+  const bot=h.run(`profileHtml(${JSON.stringify({id:'bot:golfbot',label:'Golfbot',personal:{vs_people:{wins:12,losses:7,draws:1,games:20},pvp_streak:{streak:4},most_time:{seconds:7200}}})},null)`);
+  assert.match(bot,/<strong>Record vs People<\/strong><\/div><b class="rate">12W-7L-1D<small><\/small><\/b>/);assert.doesNotMatch(bot,/12–7–1/);
+  const side=(wins)=>({profile:{id:'account:'+wins,label:'P'+wins},overall:{rounds:10,round_wins:wins,round_losses:3,round_draws:1,round_win_rate:.6,match_wins:2,match_losses:1,match_draws:0,match_win_rate:.66}});
+  const page=h.run(`profileHtml(${JSON.stringify({id:'account:9',label:'Ann',unique_name:'ann',flags:[],personal:{}})},${JSON.stringify({player:side(6),comparison:side(4)})},{compareOpen:true})`);
+  assert.match(page,/<th scope="row">Game record<\/th><td>6W-3L-1D<\/td><td>4W-3L-1D<\/td>/);
+  assert.match(page,/<th scope="row">Series record<\/th><td>2W-1L-0D<\/td><td>2W-1L-0D<\/td>/);
+  assert.doesNotMatch(page,/W–L–D/);
+});
+test('beside the table, on a large screen: your friends, slim, with no MMR and one mark each',()=>{
+  const h=harness();
+  const friend=(name,status,more={})=>({id:'account:'+name,unique_name:name.toLowerCase(),display_name:name,avatar:'dog',mmr:1200,status,...more});
+  h.run(`state={id:"t",viewer:0,names:["Me","Bo"]};homeData.friends={signed_in:true,friends:${JSON.stringify([friend('Ann','in_game',{room_id:'r1',points:12}),friend('Bea','puzzle'),friend('Cy','online'),friend('Dee','offline',{last_seen:1})])}}`);
+  const html=h.run('boardFriendsHtml()');
+  assert.match(html,/^<span class="box-label">Friends<\/span><div class="bf-list" role="list">/);
+  // every friend, as the Play tab's box lists them: their avatar, their name, and a mark with no words by it
+  // (binoculars in a game, a dot online, none for one who is not online); no MMR, no points, nothing to press
+  const rows=html.split('<div class="bf-row ').slice(1);
+  assert.equal(rows.length,4);
+  assert.match(rows[0],/^playing" role="listitem" aria-label="Ann, in a game"><span class="bf-ava">[^]*?<\/span><b>Ann<\/b><span class="bf-state" aria-hidden="true">/);
+  assert.match(rows[1],/^playing" role="listitem" aria-label="Bea, solving the puzzle">/);
+  assert.match(rows[2],/^online" role="listitem" aria-label="Cy, online">/);
+  assert.match(rows[3],/^offline" role="listitem" aria-label="Dee, offline"><span class="bf-ava">[^]*?<\/span><b>Dee<\/b><span class="bf-state" aria-hidden="true"><\/span><\/div>/);
+  const marks=rows.map((row)=>row.slice(row.indexOf('class="bf-state"')));
+  assert.equal(marks[0]===marks[1],true);assert.notEqual(marks[0],marks[2]);
+  assert.doesNotMatch(html,/1,?200|MMR|pts|<button|data-watch|In-game|Online<|Active/);
+  for(const row of rows) assert.doesNotMatch(row.replace(/<svg[^]*?<\/svg>/g,'').replace(/aria-label="[^"]*"/,''),/>[^<]*(online|game|puzzle|ago)[^<]*</i);
+  // no friends, or the Tutorial's table: no panel at all
+  h.run('homeData.friends.friends=[]');assert.equal(h.run('boardFriendsHtml()'),'');
+  h.run(`homeData.friends.friends=${JSON.stringify([friend('Cy','online')])};state.tutorial=true`);assert.equal(h.run('boardFriendsHtml()'),'');
+  h.run('state.tutorial=false;homeData.friends=null');assert.equal(h.run('boardFriendsHtml()'),'');
+  // however many there are, each has a row (the list scrolls inside the panel)
+  h.run(`homeData.friends={signed_in:true,friends:${JSON.stringify(Array.from({length:14},(_,i)=>friend('F'+i,'online')))}}`);
+  const many=h.run('boardFriendsHtml()');assert.equal(many.split('<div class="bf-row ').length-1,14);assert.doesNotMatch(many,/more/);
+  // drawn into its place at the table, as tall as the action bar across from it (where that stands at the table's side);
+  // taken down when there is nobody to show
+  const holder={dataset:{},innerHTML:'',hidden:true,style:{}};
+  h.context.holder=holder;h.context.bar={offsetHeight:452};
+  h.run('globalThis.barAt="absolute";getComputedStyle=()=>({position:barAt});board.el={isConnected:true,querySelector:(selector)=>selector==="[data-board-friends]"?holder:selector==="[data-actionbar]"?bar:null};renderBoardFriends()');
+  assert.equal(holder.hidden,false);assert.equal(holder.innerHTML,many);assert.equal(holder.style.height,'452px');
+  h.context.bar.offsetHeight=510;h.run('sizeBoardFriends()');assert.equal(holder.style.height,'510px'); // (the bar grew: a move clock at its head)
+  h.run('barAt="static";sizeBoardFriends()');assert.equal(holder.style.height,''); // (a narrow screen: the bar lies along the bottom, and there is no panel)
+  h.run('barAt="absolute";homeData.friends.friends=[];renderBoardFriends()');assert.equal(holder.hidden,true);assert.equal(holder.innerHTML,'');
+  const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  assert.match(css,/\n\.board-friends \{\n  display: none;\n\}\n@media \(min-width: 900px\) and \(min-aspect-ratio: 1\/1\) \{\n  \.board-friends:not\(\[hidden\]\) \{\n[^}]*?display: flex;/);
+  assert.equal(h.run('BOARD_FRIENDS_SCREEN'),'(min-width: 900px) and (min-aspect-ratio: 1/1)');
+  // asked after only where it is on show: at a table, on such a screen, signed in
+  const asked=()=>h.requests.filter((request)=>request.url==='/golf/api/friends').length;
+  h.run('page="room";session.account={id:"42"};document.visibilityState="visible";refreshBoardFriends(true)');assert.equal(asked(),0); // (a small screen)
+  h.run('boardFriendsScreen.matches=true;refreshBoardFriends(true)');assert.equal(asked(),1);
+  h.run('refreshBoardFriends()');assert.equal(asked(),1); // (not again so soon)
+  h.run('page="home";refreshBoardFriends(true)');assert.equal(asked(),1);
+  h.run('page="room";session.account=null;refreshBoardFriends(true)');assert.equal(asked(),1);
+});
+
+test('a player\'s page is as wide as the home screen; Match History\'s "ago" is the size of the Friends box\'s',()=>{
+  const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  const rule=(selector)=>css.match(new RegExp(`\\n${selector.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')} \\{([^}]*)\\}`))?.[1]||'';
+  assert.match(rule('.page'),/max-width: 48rem;/);assert.match(rule('.page.scroll.profile-page'),/max-width: 48rem;/);
+  const size=(block)=>block.match(/font: 700 ([\d.]+rem)/)?.[1];
+  assert.equal(size(rule('.mh-when')),'1.3rem');assert.equal(size(rule('.mh-when')),size(rule('.friend-status')));
 });

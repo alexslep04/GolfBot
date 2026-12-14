@@ -502,6 +502,69 @@ function sideAction(action) {
   const [, label, symbol] = ACTIONS.find(([key]) => key === action);
   return `<button type="button" class="act side-act bar-act" data-action="${action}"><span class="act-ico">${icon(symbol, 24, { sw: 3.4 })}</span><span class="side-label">${padActionKey(action)}${label}</span></button>`;
 }
+/* ---------- friends, beside the table ----------
+   On a large screen there is room to the right of the table, across from the action bar:
+   a slim list of your friends stands there, as the Play tab's Friends box lists them
+   (busiest first), each with their avatar, their name (no MMR: there is not the room) and
+   one mark with no words by it: binoculars for one who is in a game, a green dot for one
+   who is online, and for one who is not, no mark and a faded avatar. No friends, no list.
+   It is as tall as the action bar it stands across from (sizeBoardFriends), and scrolls
+   if there are more friends than that has room for. It is your friends as the Play tab has them
+   (homeData.friends), asked after again every so often while the table is up. */
+const BOARD_FRIENDS_SCREEN = "(min-width: 900px) and (min-aspect-ratio: 1/1)"; // (style.css draws it on the same screens)
+const BOARD_FRIENDS_EVERY = 20000; // ms between looks, as on the Play tab
+const boardFriendsScreen = typeof matchMedia === "function" ? matchMedia(BOARD_FRIENDS_SCREEN) : { matches: false };
+/** Your friends, as the panel lists them: in a game first, then online, then the rest, as the server orders them. */
+const boardFriends = () => homeData.friends?.friends || [];
+function boardFriendsHtml() {
+  // (not in the Tutorial, where the table is the lesson's)
+  if (!state || state.tutorial) return "";
+  const friends = boardFriends();
+  if (!friends.length) return "";
+  const rows = friends.map((friend) => {
+    const kind = friend.status === "in_game" || friend.status === "puzzle" ? "playing" : friend.status === "online" ? "online" : "offline";
+    const says = kind === "playing" ? (friend.status === "puzzle" ? "solving the puzzle" : "in a game") : kind;
+    const mark = kind === "offline" ? "" : icon(kind === "playing" ? "binoculars.fill" : "circle.fill", kind === "playing" ? 20 : 12, { idle: false });
+    return `<div class="bf-row ${kind}" role="listitem" aria-label="${e(friend.display_name)}, ${says}"><span class="bf-ava">${icon(avatarIcon(friend.avatar), 19, { idle: false })}</span><b>${e(friend.display_name)}</b><span class="bf-state" aria-hidden="true">${mark}</span></div>`;
+  }).join("");
+  return `<span class="box-label">Friends</span><div class="bf-list" role="list">${rows}</div>`;
+}
+/** The panel is as tall as the action bar across the table from it (which stands at the table's side only on a wide screen). */
+function sizeBoardFriends() {
+  const holder = board.el?.querySelector?.("[data-board-friends]"),
+    bar = board.el?.querySelector?.("[data-actionbar]");
+  if (!holder?.style || !bar) return;
+  const height = getComputedStyle(bar).position === "absolute" ? bar.offsetHeight : 0;
+  holder.style.height = height ? `${height}px` : "";
+}
+window.addEventListener?.("resize", sizeBoardFriends);
+/** Draw the panel as it now stands (only when what it shows has changed). */
+function renderBoardFriends() {
+  const holder = board.el?.querySelector?.("[data-board-friends]");
+  if (!holder) return;
+  const html = boardFriendsHtml();
+  if (holder.dataset.html !== html) {
+    holder.dataset.html = html;
+    holder.innerHTML = html;
+    holder.hidden = !html;
+  }
+  sizeBoardFriends();
+}
+/** Ask after your friends again, where the panel is on show: at a table, on a large screen, signed in. */
+let boardFriendsAt = 0;
+async function refreshBoardFriends(now = false) {
+  if (page !== "room" || !board.el?.isConnected || !boardFriendsScreen.matches || !session?.account || document.visibilityState !== "visible") return;
+  if (!now && performance.now() - boardFriendsAt < BOARD_FRIENDS_EVERY) return;
+  boardFriendsAt = performance.now();
+  try {
+    homeData.friends = await api("/api/friends");
+  } catch {
+    return; // (as they were: the next look may get through)
+  }
+  renderBoardFriends();
+}
+if (typeof setInterval === "function") setInterval(refreshBoardFriends, 2000);
+boardFriendsScreen.addEventListener?.("change", () => refreshBoardFriends(true));
 function mountBoard() {
   warmAllEmotes(); // (anyone here may send any face: their pictures are made ready)
   const me = state.viewer;
@@ -568,6 +631,7 @@ function mountBoard() {
       </section>
       <div class="actionbar" data-actionbar></div>
     </div>
+    <aside class="board-friends boxed c-fw" data-board-friends aria-label="Friends online" hidden></aside>
     <div class="callout" hidden></div>
     <div class="layer" data-emote-pop></div>
     <div class="layer" data-emote-layer></div>
@@ -593,6 +657,11 @@ function mountBoard() {
   board.carry = null;
   board.emotesOpen = false;
   board.summaryHidden = false;
+  // (your friends who are online, beside the table on a large screen: as last known, then asked
+  // after; kept as tall as the action bar, whatever that comes to hold)
+  renderBoardFriends();
+  refreshBoardFriends(true);
+  if (typeof ResizeObserver === "function") new ResizeObserver(sizeBoardFriends).observe(board.el.querySelector("[data-actionbar]"));
   board.el.addEventListener("pointerdown", onBoardPointerDown);
   board.el.addEventListener("pointermove", onBoardPointerMove);
   board.el.addEventListener("pointerup", onBoardPointerUp);
@@ -4079,12 +4148,13 @@ function tutorCancelled(g, me = state.viewer) {
 /** The action buttons on show: those beside the piles, and the bar's on a wide screen (the ones with nothing to do are hidden, and left out). */
 const tutorActionButtons = () => [...(board.el?.querySelectorAll("[data-side-actions] .act:not([hidden]), [data-actionbar] .act:not([disabled])") || [])];
 const TUTOR_STEPS = [
-  { title: "Welcome to Golf!", text: () => "Golf is a card game where you want the lowest total you can get. Everyone starts with six cards face down, in two rows of three." },
-  { title: "What the cards are worth", values: true, text: () => "Number cards are worth their number. Two cards of the same rank in one column cancel each other out to 0." },
-  { kind: "do", phases: ["setup"], spot: () => [tutorHand()], text: () => "Every game starts with both players turning two of their cards face up. Double-tap any two of yours to flip them over.", done: (g) => g.phase !== "setup" },
-  { spot: () => [tutorEl('[data-score-for="me"]'), tutorEl('[data-hand="opp"]')], text: () => "Golfbot flipped two cards too. This tag says whose turn it is, and you're up first." },
-  { spot: () => [tutorDrawPile()], text: () => "This is the go-fish pile: the main draw pile. On your turn you can take the top card from here…" },
-  { spot: () => [tutorDiscardPile()], text: (g) => `…or the top card of the discard pile, which is ${rankWord(g.discard)} right now.` },
+  // (each says one thing, in as few words as say it plainly: what to do first, then why)
+  { title: "Welcome to Golf!", text: () => "The lowest score wins. You each start with six cards, face down." },
+  { title: "What the cards are worth", values: true, text: () => "Two matching cards in a column cancel to 0." },
+  { kind: "do", phases: ["setup"], spot: () => [tutorHand()], text: () => "Double-tap two of your cards to flip them face up.", done: (g) => g.phase !== "setup" },
+  { spot: () => [tutorEl('[data-score-for="me"]'), tutorEl('[data-hand="opp"]')], text: () => "Golfbot flipped two as well. This tag shows whose turn it is: yours." },
+  { spot: () => [tutorDrawPile()], text: () => "Each turn you take one card: the top of the go-fish pile, which is face down…" },
+  { spot: () => [tutorDiscardPile()], text: (g) => `…or the top of the discard pile, which is face up. Right now it's ${rankWord(g.discard)}.` },
   {
     kind: "do", phases: ["choose"],
     spot: (g) => {
@@ -4094,8 +4164,8 @@ const TUTOR_STEPS = [
     text: (g) => {
       const pair = tutorPair(g), card = g.discard;
       return pair
-        ? `You have ${rankWord(card)} face up, and the discard is ${rankWord(card)} too. Two of a rank in a column cancel out to 0, so take it: drag the discard onto the face-down card ${pair.hidden < 3 ? "above" : "below"} your ${card.label} (or tap the discard, then that card).${confirmNote()}`
-        : `The discard is ${rankWord(card)}, worth ${pointsWord(cardPoints(card))}. Take it: drag it onto one of your face-down cards to swap it in (or tap the discard, then the card).${confirmNote()}`;
+        ? `The discard is ${rankWord(card)}, and you have ${rankWord(card)}. Make a pair: drag the discard onto the face-down card ${pair.hidden < 3 ? "above" : "below"} your ${card.label}. (Or tap the discard, then that card.)${confirmNote()}`
+        : `The discard is ${rankWord(card)}, worth ${pointsWord(cardPoints(card))}. Take it: drag it onto one of your face-down cards. (Or tap the discard, then the card.)${confirmNote()}`;
     },
     // (the move the lesson is about: the discard onto the pair's face-down card, or onto any card when there is no pair to make)
     right: (g, staged) => staged.action === "swap" && !g.held && (!tutorPair(g) || staged.extra?.index === tutorPair(g).hidden),
@@ -4106,33 +4176,33 @@ const TUTOR_STEPS = [
     kind: "wait", spot: tutorBotTurn,
     text: (g) => {
       const pair = g && tutorCancelled(g);
-      return `${pair ? `Nice! Your two ${rankName(pair)}s cancel out to 0. ` : ""}That ends your turn. Now it's Golfbot's, and it plays by the same rules you do.`;
+      return `${pair ? `Nice! Your two ${rankName(pair)}s cancel to 0. ` : ""}Your turn is over. Now Golfbot plays.`;
     },
     done: tutorMyTurn,
   },
-  { kind: "do", phases: ["choose"], spot: () => [tutorDrawPile()], text: () => "Your turn again. This time, go fish: double-tap the pile to draw a card.", done: (g) => g.phase !== "choose" || tutorTurnPassed(g) },
+  { kind: "do", phases: ["choose"], spot: () => [tutorDrawPile()], text: () => "Your turn. This time, draw: double-tap the go-fish pile.", done: (g) => g.phase !== "choose" || tutorTurnPassed(g) },
   {
     // (holding the draw, a face-down card may be flipped first: then it is one or the other)
     kind: "do", phases: ["drawn", "drawn_revealed"],
     spot: (g) => [slotFor(["held", null]), tutorFlipped(g) ? slotFor([state.viewer, tutorFlipped(g).index]) : tutorHand(), tutorDiscardPile()],
     text: (g) => {
       const flipped = tutorFlipped(g);
-      if (flipped) return `You flipped ${rankWord(flipped.card)}, worth ${pointsWord(cardPoints(flipped.card))}. Keep it by dragging the ${rankName(g.held)} onto the discard pile, or drag the ${rankName(g.held)} onto the ${rankName(flipped.card)} to swap it in instead.${confirmNote()}`;
-      return `You drew ${rankWord(g.held)}, worth ${pointsWord(cardPoints(g.held))}. Drag it onto one of your cards to swap it in, or onto the discard pile to throw it away. Or double-tap a face-down card first to see it, then keep whichever of the two you like.${confirmNote()}`;
+      if (flipped) return `You flipped ${rankWord(flipped.card)}, worth ${pointsWord(cardPoints(flipped.card))}. Drag the ${rankName(g.held)} onto it to replace it, or onto the discard pile to keep the ${rankName(flipped.card)}.${confirmNote()}`;
+      return `You drew ${rankWord(g.held)}, worth ${pointsWord(cardPoints(g.held))}. Drag it onto one of your cards to keep it, or onto the discard pile to discard it. Or double-tap a face-down card to flip it first.${confirmNote()}`;
     },
     done: tutorTurnPassed,
   },
-  { kind: "wait", spot: tutorBotTurn, text: () => "Golfbot's turn again.", done: tutorMyTurn },
+  { kind: "wait", spot: tutorBotTurn, text: () => "Golfbot's turn.", done: tutorMyTurn },
   {
     // (flipped, the turn's choices are Swap, Draw and End turn: the buttons for them are singled out)
     kind: "do", phases: ["choose", "revealed"],
     spot: (g) => (g.phase === "revealed" ? [...tutorActionButtons(), g.legal?.swap?.length === 1 ? slotFor([state.viewer, g.legal.swap[0]]) : null, tutorDrawPile(), tutorDiscardPile()] : [tutorHand()]),
-    text: (g) => (g.phase === "revealed" ? "Now choose: Swap the card you flipped with the discard, Draw from the go-fish pile, or End turn. These buttons do each of those, and cards can always be dragged where you want them instead." : "One more way to play a turn: double-tap one of your face-down cards to flip it. Then you can swap it with the discard, go fish, or just end your turn."),
+    text: (g) => (g.phase === "revealed" ? "Now pick one: Swap it with the discard, Draw from the go-fish pile, or End Turn. Use these buttons, or drag the cards." : "One more option: instead of taking a card, double-tap one of your face-down cards to flip it."),
     done: tutorTurnPassed,
   },
   // (Golfbot's turn is watched, not talked over: the last word waits for yours)
   { kind: "wait", spot: tutorBotTurn, text: () => "Golfbot's turn.", done: tutorMyTurn },
-  { title: "That's the game", last: true, text: () => "Once someone has all six cards face up, everyone else gets one last turn, then every card is turned over. Lowest total wins. Finish this game against Golfbot. Good luck!" },
+  { title: "That's the game", last: true, text: () => "When one player's six cards are all face up, the other gets one last turn. Then every card is turned over, and the lowest score wins. Finish this game. Good luck!" },
 ];
 const tutorKind = (step) => step.kind || "tap";
 /** Whether a step's doing is done (a "tap" step never is: it waits for the tap). */

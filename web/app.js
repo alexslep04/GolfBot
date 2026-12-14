@@ -4053,6 +4053,8 @@ const statNumber = (value) =>
     : new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(
         value,
       );
+/** A record of wins, losses and draws, each count with its letter: "12W-7L-1D". */
+const recordText = (wins, losses, draws) => `${statNumber(wins ?? 0)}W-${statNumber(losses ?? 0)}L-${statNumber(draws ?? 0)}D`;
 const statPercent = (value) =>
   value === null
     ? "—"
@@ -4089,27 +4091,27 @@ function ruleActivationsHtml(entry, scope, named = true) {
 function statsTable(entries, scope, title, color) {
   const rating = (entry, kind) => {
     const shown = entry.ratings?.[kind];
-    return shown ? `${statNumber(shown.rating)}${shown.provisional ? "?" : ""} <small>±${statNumber(shown.rd)} · ${shown.wins}–${shown.losses}–${shown.draws}</small>` : "—";
+    return shown ? `${statNumber(shown.rating)}${shown.provisional ? "?" : ""} <small>±${statNumber(shown.rd)} · ${recordText(shown.wins, shown.losses, shown.draws)}</small>` : "—";
   };
   const first = (wins, games, rate) => (games ? `${statPercent(rate)} <small>(${statNumber(wins)} of ${statNumber(games)})</small>` : "—");
   const metrics = [
     // the two Ranked ratings belong to the player, not to the games selected below
     ...(scope === "overall" && entries.some((entry) => entry.ratings)
       ? [
-          ["MMR (series rating) · W–L–D", (s, entry) => rating(entry, "series")],
-          ["Game rating · W–L–D", (s, entry) => rating(entry, "game")],
+          ["MMR (series rating)", (s, entry) => rating(entry, "series")],
+          ["Game rating", (s, entry) => rating(entry, "game")],
         ]
       : []),
     ["Games played", (s) => statNumber(s.rounds)],
     [
-      "Game record (W–L–D)",
-      (s) => `${s.round_wins}–${s.round_losses}–${s.round_draws}`,
+      "Game record",
+      (s) => recordText(s.round_wins, s.round_losses, s.round_draws),
     ],
     ["Game win rate", (s) => statPercent(s.round_win_rate)],
     [
-      "Series record (W–L–D) · win rate",
+      "Series record · win rate",
       (s) =>
-        `${s.match_wins}–${s.match_losses}–${s.match_draws || 0} · ${statPercent(s.match_win_rate)}`,
+        `${recordText(s.match_wins, s.match_losses, s.match_draws)} · ${statPercent(s.match_win_rate)}`,
     ],
     ["Average points per game", (s) => statNumber(s.average_points)],
     ["Average opponent points", (s) => statNumber(s.average_opponent_points)],

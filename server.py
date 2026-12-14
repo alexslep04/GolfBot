@@ -2815,7 +2815,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                             mine: bool = False, limit: int = Query(default=50, ge=1, le=50)):
         """Saved matches, newest first. `kind` keeps one sort: games against Golfbot,
         tournament matches, or everything else (tables between players); `mine`, only your own."""
-        matches = store.history.for_browser(session_for(request).token, limit=limit + 1, offset=offset, kind=kind, mine=mine)
+        session = session_for(request)
+        # (signed in, your matches are your account's, whichever device or browser they were played on)
+        player = 'account:' + session.account['id'] if session.account else None
+        matches = store.history.for_browser(session.token, limit=limit + 1, offset=offset, kind=kind, mine=mine, player=player)
         if mine:
             # your recent matches (the Play tab) show everyone's MMR beside their name
             for match in matches[:limit]:
