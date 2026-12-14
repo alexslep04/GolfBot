@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 import rule_puzzles as rp
 from match_history import MatchHistory
-from server import Store, create_app
+from server import RulePuzzleMaker, Store, create_app
 
 S, H, D, C = "SHDC"
 
@@ -25,7 +25,7 @@ def deal(rule, hand, up, discard, opp=None, deck=None):
 class ScoringTests(unittest.TestCase):
     def test_the_solvers_scores_are_the_games_scores(self):
         rng = random.Random(4)
-        for rule in rp.RULES + (None,):
+        for rule in rp.RULES + ("royal_pairs", None):
             for n in range(600):
                 deck = list(rp.DECK)
                 rng.shuffle(deck)
@@ -301,8 +301,16 @@ class SolverTests(unittest.TestCase):
 
 
 class PuzzleTests(unittest.TestCase):
+    def test_no_puzzle_dealt_is_about_the_royal_pairs(self):
+        # (J-J / Q-Q is not a rule a puzzle is dealt about: not picked by chance, nor by the server's maker)
+        self.assertNotIn("royal_pairs", rp.RULES)
+        self.assertEqual(len(rp.RULES), 9)
+        maker = RulePuzzleMaker(ahead=0)
+        self.assertEqual(sorted(maker.next_rule() for _ in rp.RULES * 3), sorted(rp.RULES * 3))
+
     def test_a_puzzle_made_has_one_best_move_that_its_rule_makes(self):
-        for rule in rp.RULES:
+        # (one about the royal pairs can still be made by name)
+        for rule in rp.RULES + ("royal_pairs",):
             puzzle = rp.generate(rule, seed=11, samples=60)
             self.assertIsNotNone(puzzle, rule)
             self.assertEqual(puzzle["rule"], rule)

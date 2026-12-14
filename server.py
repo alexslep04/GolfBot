@@ -48,6 +48,7 @@ from avatars import AVATARS, BOT_AVATAR, PUZZLE_BOT_AVATAR, DEFAULT_AVATAR, cata
 from tournament import FORMAT_NAMES, MAX_ENTRANTS, Tournament
 import puzzle as daily_puzzle
 import rule_puzzles
+import puzzle_race
 import flags as achievements
 from claims import FlagClaims
 from friends import Friends
@@ -761,6 +762,12 @@ class Room:
         last["played_parts"] = told.get("parts")
         last["better"] = slip["best"] if slip else None
         last.update({key: told.get(key) for key in ("top", "place", "moves", "value")})
+        race = self.puzzle.get("race")
+        if race:
+            # (a Puzzle Race's puzzle scores in the race, and is not kept with the player's own)
+            last["race_points"] = race.score(self.seats[0], last["best"], last["top3"], time.time())
+            self.puzzle["last"] = last
+            return
         try:
             self.puzzle_store.record(self.puzzle["player"], spec["rule"], last["best"], last["top3"], last["loss"])
             last["stats"] = self.puzzle_store.stats(self.puzzle["player"])
@@ -884,8 +891,10 @@ class RulePuzzleMaker:
     """Rule puzzles, made and checked a few ahead (see rule_puzzles.generate), so the next
     one is there when it is asked for. They are made in a process of their own, one at a
     time; the rules come round in a shuffled order, each once before any comes again.
-    (With none kept ahead, a store in memory as the tests use, each is made as it is asked for.)"""
-    AHEAD = 8
+    (With none kept ahead, a store in memory as the tests use, each is made as it is asked for.)
+    The bank is deep enough to deal a Puzzle Race from (see puzzle_race.py): its players go
+    through puzzles far faster than they can be made, so a race draws on what is ready."""
+    AHEAD = 32
 
     def __init__(self, ahead=AHEAD):
         self.ahead, self.ready, self.pool, self.filling, self.bag = ahead, deque(), None, None, []
@@ -996,6 +1005,8 @@ class Store:
         self.puzzle_maker = PuzzleMaker(self.puzzles, 1 if str(history_path) == ":memory:" else daily_puzzle.CANDIDATES)
         self.rule_puzzles = rule_puzzles.PuzzleResults(self.history)
         self.rule_puzzle_maker = RulePuzzleMaker(ahead=0 if str(history_path) == ":memory:" else RulePuzzleMaker.AHEAD)
+        # Puzzle Races, gathering, under way or just over: {id: puzzle_race.Race}
+        self.races = {}
         self.friends = Friends(self.history)
         self.friends_changed = 0  # friends made or lost since the server started (see watch_records)
         # which flags each player has pressed Claim on (the first server with claims
@@ -1380,6 +1391,11 @@ def snapshot(room, token, watch=False):
         state["puzzle"] = {"kind": "move", **rule_puzzles.public(spec), "count": room.puzzle.get("count", 1),
                            "last": room.puzzle.get("last")}
         state["round"] = room.puzzle.get("count", 1)
+        if room.puzzle.get("race"):
+            # (a Puzzle Race: everyone's points, and how long is left; and what its players are
+            # saying, each from a table of their own)
+            state["puzzle"]["race"] = room.puzzle["race"].view(room.seats[0], time.time())
+            state["emotes"] = room.puzzle["race"].emotes_for(room.seats[0], time.time())
     elif room.puzzle:
         store = room.puzzle_store
         day = room.puzzle["day"]
@@ -1913,6 +1929,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         return {"username": session.username, "room_id": session.room_id if session.room_id in store.rooms else None,
                 "avatar": session.avatar, "account": session.account, "google_client_id": google_client_id,
                 "csrf_token": session.csrf_token, "google_nonce": session.google_nonce, "patch": PATCH_VERSION,
+                # the Puzzle Race, a limited-time mode: when it is released, and when it goes
+                "race_window": puzzle_race.window(time.time(), debug_mode()),
                 # this player's own stats profile: their account, or this browser as a guest
                 "player_id": 'account:' + session.account['id'] if session.account else 'browser:' + browser_id(session),
                 # a signed-in player's settings follow them (None until they save any)
@@ -3459,6 +3477,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             'invited': [store.sessions[item['target']].public_id for item in store.invitations.values()
                         if item['host'] == session.token and item['target'] in store.sessions],
             'queue': queue_view(session),
+            # the Puzzle Race this player is waiting for or in, and how many are waiting for one
+            'race': await race_seen(session),
+            'race_waiting': sum(len(race.players) for race in store.races.values() if race.open),
+            'race_window': puzzle_race.window(time.time(), debug_mode()),
             # the tournament this player is in, and their match when it is time to play
             'tournament': tournament_presence(session),
             # how many are waiting for a Ranked match, and for Quick Play
@@ -3735,8 +3757,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     async def rule_puzzle_start(request: Request):
         """Start a rule puzzle at a table of your own (still at one: the next is dealt there)."""
         session = session_for(request)
-        spec = await store.rule_puzzle_maker.take()
         old = store.rooms.get(session.room_id)
+        if old and old.rule_puzzle and old.puzzle.get("race") and session.token in old.seats and old.status != "closed":
+            return await race_next(old, session)
+        spec = await store.rule_puzzle_maker.take()
         if old and old.rule_puzzle and session.token in old.seats and old.status != "closed":
             async with old.lock:
                 old.start_puzzle(spec)
@@ -3762,6 +3786,206 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         store.rooms[room.id] = room
         session.room_id = room.id
         return snapshot(room, session.token)
+
+    # ---------- Puzzle Race (puzzle_race.py): a limited-time mode ----------
+    def race_of(token):
+        """The race a player is waiting for or in (the newest, if they have been in several)."""
+        found = [race for race in store.races.values() if token in race.players]
+        live = [race for race in found if race.status != "over"]
+        return (live or found or [None])[-1]
+
+    async def race_spec(race, index):
+        """The race's puzzle number `index` (from 0), the same for everyone in it: made the
+        first time anyone reaches it."""
+        # (two asking at once may each add one: more than was asked for, in an order that is
+        # the same for everyone all the same)
+        while len(race.specs) <= index:
+            race.specs.append(await store.rule_puzzle_maker.take())
+        return race.specs[index]
+
+    def race_ahead(race, index):
+        """Have the race's puzzles made up to number `index` before anyone asks for them (where
+        puzzles are kept ahead at all: a store in memory makes each as it is asked for)."""
+        if store.rule_puzzle_maker.ahead and len(race.specs) <= index:
+            asyncio.create_task(race_spec(race, index))
+
+    async def deal_race(race):
+        """Every player of a race that is counting down who has no table yet is sat at one."""
+        if race.status != "countdown" or all(player["room"] for player in race.players.values()):
+            return
+        spec = await race_spec(race, 0)
+        for token, player in list(race.players.items()):
+            if race.status == "countdown" and not player["room"] and token in store.sessions:
+                async with store.queue_lock:
+                    cancel_queue(token)
+                race_room(race, token, spec)
+        race_ahead(race, 3)
+
+    def race_room(race, token, spec):
+        """A table of their own for one of a race's players, dealt the race's first puzzle."""
+        session = store.sessions[token]
+        room = Room(secrets.token_urlsafe(9), "Puzzle Race", rule_puzzles.new_game(spec).rules, None, "host",
+                    True, [token, None], [session.username, "PuzzleBot"], ready=[False, True], wins=[0, 0],
+                    participants=[None, {'id': 'bot:puzzlebot', 'kind': 'bot', 'display_name': 'PuzzleBot'}],
+                    departed=[False, False], avatars=[session.avatar, PUZZLE_BOT_AVATAR],
+                    void_offered=[False, False], disconnected=[None, None], house_rules=False, house_version=None,
+                    score_preview=False, show_odds=False,
+                    puzzle={"kind": "move", "player": puzzle_player(session), "spec": spec, "count": 0, "race": race},
+                    puzzle_store=store.rule_puzzles)
+        room.start_puzzle(spec)
+        store.rooms[room.id] = room
+        session.room_id = room.id
+        race.players[token]["room"] = room.id
+        return room
+
+    async def tell_race(race, but=None):
+        """Everyone at a table of this race is shown it as it stands (but the table that has
+        just been told). Their tables have not changed, so their versions stay as they are:
+        a move one of them is making meanwhile is still good."""
+        for player in list(race.players.values()):
+            room = store.rooms.get(player["room"])
+            if room and room is not but:
+                await broadcast(room)
+
+    async def advance_races():
+        """Time passing for every race: one with enough players sits them at their tables to
+        count down, one whose countdown has run out starts, one whose time is up ends, and
+        one long over, or that everyone has left, is forgotten."""
+        now = time.time()
+        for key, race in list(store.races.items()):
+            if race.status in ("gathering", "countdown"):
+                # (a player who has gone away, or sat down elsewhere, or left the table they
+                # were given, is not kept waiting for)
+                was = (race.status, len(race.players))
+                for token, player in list(race.players.items()):
+                    if player.get("bot"):
+                        continue
+                    session = store.sessions.get(token)
+                    gone = (player["room"] not in store.rooms) if player["room"] else (not session or at_table(session) or token in race.away(now))
+                    if gone:
+                        race.leave(token)
+                # (nobody left in it, or only a debug server's bot: it is forgotten)
+                if not race.people:
+                    del store.races[key]
+                    continue
+                await deal_race(race)
+                if was != (race.status, len(race.players)):
+                    await tell_race(race)
+            if race.due(now):
+                race.begin(now)
+                # (a debug server's bot starts scoring)
+                for token, player in race.players.items():
+                    if player.get("bot"):
+                        asyncio.create_task(race_bot(race, token))
+                await tell_race(race)
+            if race.tick(now):
+                await tell_race(race)
+            if race.status in ("running", "over"):
+                # (everyone has left their table, a race still running included; or it is long over)
+                gone = all(player["left"] or player["room"] not in store.rooms for player in race.players.values())
+                if gone or (race.status == "over" and now > race.ends_at + puzzle_race.KEEP):
+                    del store.races[key]
+
+    async def race_bot(race, token):
+        """A debug server's bot in a race: every few seconds it has "played" a puzzle, with
+        the best move more often than not, and everyone in the race sees its points."""
+        try:
+            while race.status == "running" and store.races.get(race.id) is race:
+                await asyncio.sleep(random.uniform(5, 11))
+                if race.status != "running" or store.races.get(race.id) is not race:
+                    break
+                roll = random.random()
+                race.score(token, roll < 0.45, roll < 0.75, time.time())
+                await tell_race(race)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("A race's bot stopped")
+
+    async def race_seen(session):
+        """Where this player stands in a race: {"status": "off"} with none."""
+        for waiting in store.races.values():
+            waiting.here(session.token, time.time())
+        await advance_races()
+        race = race_of(session.token)
+        if not race:
+            return {"status": "off"}
+        mine = race.players.get(session.token)
+        if not mine:
+            return {"status": "off"}
+        if race.status in ("running", "over") and mine["room"] not in store.rooms:
+            # (they have left its table: the race is behind them)
+            mine["left"] = True
+            return {"status": "off"}
+        return race.view(session.token, time.time())
+
+    async def race_next(room, session):
+        """The next puzzle of a race, at a player's table of it (once they have played the one before)."""
+        race = room.puzzle["race"]
+        await advance_races()
+        if race.status == "running" and room.status == "finished":
+            spec = await race_spec(race, room.puzzle.get("count", 1))
+            async with room.lock:
+                if race.status == "running" and room.status == "finished":
+                    room.start_puzzle(spec)
+                    room.version += 1
+                    room.touched = time.time()
+                    await broadcast(room)
+            # (the race's puzzles are kept a few ahead of whoever is furthest along)
+            race_ahead(race, room.puzzle.get("count", 1) + 2)
+        return snapshot(room, session.token)
+
+    @app.get("/api/race")
+    async def race_state(request: Request):
+        """The Puzzle Race you are waiting for or in. (Asking is being here: a player
+        waiting for one to start is kept in it for as long as they go on asking.)"""
+        return await race_seen(session_for(request))
+
+    @app.post("/api/race/join")
+    async def race_join(body: Join, request: Request):
+        """Join the Puzzle Race that is gathering (the first to join starts one gathering)."""
+        session = session_for(request)
+        out = puzzle_race.window(time.time(), debug_mode())
+        if not out["open"]:
+            # (a limited-time mode: not before it is released, nor once it has gone)
+            raise HTTPException(403, "Puzzle Race is not out yet." if out["opens_in"] else "Puzzle Race has ended.")
+        await advance_races()
+        leave_old(session, 'joining a race')
+        set_name(session, body.username)
+        choose_avatar(session, body.avatar)
+        session.online_until = time.time() + 30
+        # (out of any race still waiting to start, and out of the queues: one thing at a time)
+        for race in store.races.values():
+            if race.status in ("gathering", "countdown"):
+                race.leave(session.token)
+        async with store.queue_lock:
+            cancel_queue(session.token)
+        race = next((race for race in store.races.values() if race.open), None)
+        if race is None:
+            if len(store.races) >= 50:
+                raise HTTPException(503, "Too many races are under way. Try again shortly.")
+            race = puzzle_race.Race()
+            store.races[race.id] = race
+        race.join(session.token, puzzle_player(session), session.username, session.avatar, time.time())
+        if debug_mode() and len(race.players) < puzzle_race.MIN_PLAYERS:
+            # (a debug server: nobody else need be there to try it, a bot races too)
+            race.add_bot("PuzzleBot", PUZZLE_BOT_AVATAR, time.time())
+        # (its first puzzles are made ready while it gathers; with enough players now, they are
+        # sat at their tables, where the countdown is, and those already there are told)
+        race_ahead(race, 2)
+        await deal_race(race)
+        await tell_race(race)
+        return race.view(session.token, time.time())
+
+    @app.post("/api/race/leave")
+    async def race_leave(request: Request):
+        """Leave the queue for a race (a race you have a table at is left by leaving the table)."""
+        session = session_for(request)
+        for race in list(store.races.values()):
+            if race.status in ("gathering", "countdown") and session.token in race.players and not race.players[session.token]["room"]:
+                race.leave(session.token)
+        await advance_races()
+        return {"status": "off"}
 
     @app.post("/api/solo")
     async def solo(settings: SoloSettings, request: Request):
@@ -3958,7 +4182,12 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     async def action(room_id: str, move: Move, request: Request):
         session = session_for(request)
         room = find_room(room_id)
+        race = room.puzzle.get("race") if room.puzzle else None
+        if race and race.status != "running":
+            # (a Puzzle Race is played only while its time is running: not before it starts, nor after)
+            raise HTTPException(409, "The race is over." if race.status == "over" else "The race has not started yet.")
         async with room.lock:
+            scored = race and room.status == "playing"
             try:
                 apply_move(room, session.token, move)
             except (ValueError, TypeError, IndexError) as error:
@@ -3966,7 +4195,11 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             await broadcast(room)
             schedule_reaction(room)
             kick_bot(room)
-            return snapshot(room, session.token)
+            seen = snapshot(room, session.token)
+        if scored and room.status == "finished":
+            # (a puzzle of a race played: everyone else in the race sees the points change)
+            await tell_race(race, but=room)
+        return seen
 
     zones = available_timezones()
 
@@ -4035,9 +4268,16 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             room.emotes[player] = {"id": body.emote, "player": player, "sequence": room.emote_sequence,
                                    "expires_at": time.time() + EMOTE_SECONDS,
                                    **({"seat": seat, "slot": slot, "name": session.username} if watching else {})}
+            race = room.puzzle.get("race") if room.puzzle and not watching else None
+            if race:
+                # (a Puzzle Race: it is said to everyone in the race, each at a table of their own)
+                race.emote(session.token, body.emote, time.time() + EMOTE_SECONDS)
             # Cosmetic events must not invalidate a simultaneous card action.
             await broadcast(room)
-            return snapshot(room, session.token, watch=watching)
+            seen = snapshot(room, session.token, watch=watching)
+        if race:
+            await tell_race(race, but=room)
+        return seen
 
     def note_emote_spam(room, seat, emote):
         """The same emote sent three times in a row inside two seconds, while the game is
@@ -4232,6 +4472,11 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 # a puzzle is nobody else's: leaving just puts it away
                 room.status, room.departed = "closed", [True, True]
                 store.rooms.pop(room.id, None)
+                race = room.puzzle.get("race")
+                if race:
+                    # (a Puzzle Race's table: the race is left with it, and the others in it are told)
+                    race.leave(session.token)
+                    await tell_race(race)
                 return {"left": True}
             if store.queue_results.get(session.token) == room.id:
                 store.queue_results.pop(session.token, None)

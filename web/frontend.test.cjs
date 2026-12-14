@@ -1894,13 +1894,14 @@ test('Quick Play sits under Play Ranked in Start a Game, with a queue, count and
   assert.ok(at('data-queue-toggle="ranked"')>0&&at('data-queue-toggle="ranked"')<at('data-queue-toggle="quick"')&&at('data-queue-toggle="quick"')<at('data-nav="solo"'),html);
   assert.match(html,/class="btn c-s4 start-mode" data-queue-toggle="quick">[^]*?Quick Play<span class="sub" id="quick-sub">Casual games, nothing at stake<\/span>/);
   assert.match(html,/id="quick-count" class="badge" hidden/);
-  assert.match(html,/Play Ranked<span class="sub" id="queue-sub" hidden><\/span>/);
+  // (and Play Ranked says what it is, too)
+  assert.match(html,/Play Ranked<span class="sub" id="queue-sub">Play a series, gain MMR!<\/span>/);
   assert.equal(h.run('queueWaiting()'),5); // (both queues together, on Start a Game's corner and the Play tab)
-  // waiting in the Quick Play queue: its sub line says so, Ranked's stays empty, and Start a Game (closed) names the queue
+  // waiting in the Quick Play queue: its sub line says so, Ranked's still says what it is, and Start a Game (closed) names the queue
   h.run('presenceState.queue={status:"waiting",mode:"quick"}');
   assert.equal(h.run('queuedIn("quick")'),true);assert.equal(h.run('queuedIn("ranked")'),false);
   const open=h.run('startGameHtml()');
-  assert.match(open,/id="quick-sub">In queue… tap to leave</);assert.match(open,/id="queue-sub" hidden><\/span>/);
+  assert.match(open,/id="quick-sub">In queue… tap to leave</);assert.match(open,/id="queue-sub">Play a series, gain MMR!<\/span>/);
   h.run('startOpen=false');
   assert.match(h.run('startGameHtml()'),/Start a Game<span class="sub">Quick Play · In queue… tap to leave<\/span>/);
   // the pill names the queue, waiting and with a match found (casual games, not a series)
@@ -2364,4 +2365,60 @@ test('Aces marks what has changed since it was last looked at: counts on its tab
   set(boards(['d','a','b','c','e'],['a'],['z','a'],{luck:{id:'b',label:'b'}}));h.run('acesCheck()');
   assert.deepEqual(counts(),{records:0,pvp:0,solo:0,puzzles:1});assert.equal(h.run('tabCount')[1],1);
   h.run('acesView="puzzles"');assert.deepEqual(pills(h.run('acesPaneHtml()')),[['z','new c-s4','NEW','new on the board'],['a','down c-p2','−1','down 1 place']]);
+});
+
+test('Puzzle Race: a limited-time button, a queue pill like the other queues, and helpers for the table',async()=>{
+  const h=harness();
+  h.run('startOpen=true;presenceState.queue={status:"off"};raceLobby=null');
+  const start=h.run('startGameHtml()');
+  assert.match(start,/<button type="button" class="btn c-s5 race-mode start-mode" data-race-join>[^]*?Puzzle Race<span class="sub" id="race-sub">1 min to race others in puzzles<\/span>[^]*?<span class="flag-new race-limited c-p2" data-race-pill><span>7 days left<\/span><\/span><span id="race-count" class="badge" hidden><\/span><\/button>/);
+  // it is out for a week: the pill counts the days it has left (a day begun is a day left)
+  const pillAt=(win)=>{h.run(`raceWin=${JSON.stringify(win)};raceWinAt=performance.now()`);return h.run('racePillHtml()').replace(/<svg[^]*?<\/svg>/,'[unlock]');};
+  assert.equal(pillAt({open:true,opens_in:0,closes_in:7*86400,days:7}),'<span>7 days left</span>');
+  assert.equal(pillAt({open:true,opens_in:0,closes_in:6*86400-5,days:7}),'<span>6 days left</span>');
+  assert.equal(pillAt({open:true,opens_in:0,closes_in:3600,days:7}),'<span>1 day left</span>');
+  // before it is released: a padlock and the time to go (hours:minutes, then minutes:seconds), and its button is locked
+  assert.equal(pillAt({open:false,opens_in:5*3600+42*60+10,closes_in:8*86400,days:7}),'[unlock]<span>05:42</span>');
+  assert.match(h.run('racePillHtml()'),/^<svg class="ico[^"]*"/);assert.equal(h.run('racePillHtml()').match(/<path d="([^"]*)"/)[1],h.run('glyph("lock.fill",12)').match(/<path d="([^"]*)"/)[1]);
+  assert.equal(pillAt({open:false,opens_in:41*60+7,closes_in:8*86400,days:7}),'[unlock]<span>41:07</span>');
+  assert.deepEqual([h.run('raceWindowNow().open'),h.run('raceWindowNow().over')],[false,false]);
+  assert.match(h.run('startGameHtml()'),/class="btn c-s5 race-mode locked start-mode" data-race-join>/);
+  // once it has gone, so has its button
+  h.run('raceWin={open:false,opens_in:0,closes_in:0,days:7};raceWinAt=performance.now()');
+  assert.equal(h.run('raceWindowNow().over'),true);assert.doesNotMatch(h.run('startGameHtml()'),/data-race-join/);
+  h.run('raceWin={open:true,opens_in:0,closes_in:7*86400,days:7};raceWinAt=performance.now()');
+  // in its queue: the pill the other queues have, in its own color, with Leave; and its button says so
+  h.run('raceLobby={id:"r1",status:"gathering",players:[]}');
+  assert.equal(h.run('raceWaiting()'),true);assert.equal(h.run('raceSub()'),'In queue… tap to leave');
+  assert.match(h.run('queuePillHtml({status:"waiting",mode:"race"})'),/^<div class="queue-pill race"><span class="queue-info" role="status" aria-label="Puzzle Race: In queue">[^]*?data-race-leave aria-label="Leave the Puzzle Race queue"/);
+  // (sat at a table for it: no longer in the queue)
+  h.run('raceLobby={id:"r1",status:"countdown",room_id:"x",players:[]}');assert.equal(h.run('raceWaiting()'),false);
+  assert.deepEqual(['90','59.9','9.01','0'].map((s)=>h.run(`raceClock(${s})`)),['1:30','1:00','0:10','0:00']);
+  assert.deepEqual([1,2,3,11,22].map((n)=>h.run(`placeWord(${n})`)),['1st','2nd','3rd','11th','22nd']);
+  assert.equal(h.run('raceNotYet({status:"countdown"})'),true);assert.equal(h.run('raceNotYet({status:"running"})'),false);
+  assert.deepEqual([120,90,60].map((s)=>h.run(`raceLength(${s})`)),['2 minutes','90 seconds','1 minute']);
+  // your points still flying to you are not yet shown: your score without them, and the place that leaves you in
+  h.run('raceTest={players:[{name:"You",you:true,seat:0,points:6},{name:"Bo",seat:1,points:4},{name:"Cy",seat:2,points:3}]}');
+  assert.deepEqual([...h.run('raceShown(raceTest,0).map((p)=>p.name+p.points)')],['You6','Bo4','Cy3']);
+  assert.deepEqual([...h.run('raceShown(raceTest,2).map((p)=>p.name+p.points)')],['You4','Bo4','Cy3']);
+  assert.deepEqual([...h.run('raceShown(raceTest,3).map((p)=>p.name+p.points)')],['Bo4','You3','Cy3']);
+  // (level with someone meanwhile, whoever was ahead before stays ahead: you only pass them as the point lands)
+  assert.deepEqual([...h.run('raceShown(raceTest,2,[1,0,2]).map((p)=>p.name+p.points)')],['Bo4','You4','Cy3']);
+  assert.deepEqual([...h.run('raceShown(raceTest,3,[1,2,0]).map((p)=>p.name+p.points)')],['Bo4','Cy3','You3']);
+  assert.equal(h.run('raceTest.players[0].points'),6);
+  // what a racer says on the result is a speech bubble beside their name, in their color (as in a tournament's standings)
+  h.run('state={viewer:0,names:["You"]};activeEmotes={101:{id:"gg",sequence:4,ends:Date.now()+4000},0:{id:"laughing",sequence:5,ends:Date.now()+4000}}');
+  assert.match(h.run('rowEmote(101,"c-s1","Bo")'),/^<span class="spectator-emote from-left cup-emote c-s1" role="status" aria-label="Bo: Good game!" style="animation-delay:-\d+ms"><b class="spectator-say">Good game!<\/b><\/span>$/);
+  assert.match(h.run('rowEmote(0,"c-s0","Ann")'),/^<span class="spectator-emote from-left cup-emote c-s0" role="status" aria-label="Ann: Laughing"[^>]*><img src="[^"]*" alt=""><\/span>$/);
+  assert.equal(h.run('rowEmote(102,"c-s2","Cy")'),'');
+  h.run('activeEmotes={};state=null');
+  // (queued for a race, Start a Game says so without naming it again)
+  h.run('raceLobby={id:"r1",status:"gathering",players:[]};startOpen=false;root.querySelector=(selector)=>selector===".start-btn"?(globalThis.startBtn||={innerHTML:"",querySelector:()=>null}):null;setCount=()=>{};renderStartLabel()');
+  assert.match(h.run('startBtn.innerHTML'),/Start a Game<span class="sub">In queue… tap to leave<\/span>/);assert.doesNotMatch(h.run('startBtn.innerHTML'),/Puzzle Race/);
+  // before the start, every card of the hand is face down; once it is running, the puzzle's own show
+  const slot=(visible)=>({visible,card:{label:"7",suit:"H",rank:7}});
+  h.run(`state={id:"t",viewer:0,names:["Me","PuzzleBot"],round:1,puzzle:{kind:"move",race:{status:"countdown"}},game:{phase:"choose",players:[${JSON.stringify([slot(true),slot(false)])},${JSON.stringify([slot(true)])}],discard:null,held:null,draw_count:5,turn_order:[0,1],current:0}}`);
+  assert.deepEqual([h.run('boardView().table["0:0"].key'),h.run('boardView().table["0:1"].key')],['X','X']);
+  h.run('state.puzzle.race.status="running"');
+  assert.notEqual(h.run('boardView().table["0:0"].key'),'X');assert.equal(h.run('boardView().table["0:1"].key'),'X');
 });

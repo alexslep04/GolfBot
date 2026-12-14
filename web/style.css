@@ -4651,11 +4651,35 @@ button.tag-rules:active > .tag-in {
   font: 700 1.4rem/1.2 var(--text);
 }
 /* the line under the verdict: white, in an edge of the primary text color */
+/* (its outline is a ring of the letters' own shadows, a 0.225rem step every way round, not
+   a stroke: Chrome joins a text's stroke with a miter whatever it is asked for, which threw
+   a spike out past the outline at any sharp corner, the top of a 4, the foot of an N) */
 .summary.floating .result-title small {
   color: var(--paper);
   font-size: 1.6rem;
-  -webkit-text-stroke: 0.45rem var(--black);
-  paint-order: stroke fill;
+  text-shadow:
+    /* (first, and so on top: the letters again a hair to each side, which closes the hairline
+       seams this font has where the parts of a letter meet, a z's stroke and its bars) */
+    0.04rem 0 0 currentColor,
+    -0.04rem 0 0 currentColor,
+    0 0.04rem 0 currentColor,
+    0 -0.04rem 0 currentColor,
+    0.225rem 0.000rem 0 var(--black),
+    0.208rem 0.086rem 0 var(--black),
+    0.159rem 0.159rem 0 var(--black),
+    0.086rem 0.208rem 0 var(--black),
+    0.000rem 0.225rem 0 var(--black),
+    -0.086rem 0.208rem 0 var(--black),
+    -0.159rem 0.159rem 0 var(--black),
+    -0.208rem 0.086rem 0 var(--black),
+    -0.225rem 0.000rem 0 var(--black),
+    -0.208rem -0.086rem 0 var(--black),
+    -0.159rem -0.159rem 0 var(--black),
+    -0.086rem -0.208rem 0 var(--black),
+    0.000rem -0.225rem 0 var(--black),
+    0.086rem -0.208rem 0 var(--black),
+    0.159rem -0.159rem 0 var(--black),
+    0.208rem -0.086rem 0 var(--black);
   opacity: 1;
 }
 /* the post-game graph: points through the game, one line per player */
@@ -8413,7 +8437,6 @@ button.mt-player:active {
 .rules-box > .label,
 .corner b,
 .emote-bar-name,
-.summary.floating .result-title small,
 .lead-rate.streak-rate,
 .board-row .rate .streak-num,
 .boxed > .box-label,
@@ -10418,4 +10441,375 @@ button.st-status.st-watch:active {
 /* (the coach speaks for the prompt while it is up) */
 .board.tutoring .callout {
   display: none;
+}
+
+/* ---------- Puzzle Race: a limited-time mode (board.js, renderRace; tabs.js, the waiting) ---------- */
+/* Its button in Start a Game, with a LIMITED TIME pill on its corner */
+.btn.race-mode {
+  position: relative;
+}
+/* (on its left corner) */
+.flag-new.race-limited {
+  top: -1rem;
+  right: auto;
+  left: 1.2rem;
+  padding: 0.2rem 0.8rem 0.1rem;
+  font-size: 1.15rem;
+  rotate: -4deg;
+}
+.btn.race-mode .badge {
+  right: -0.6rem;
+}
+/* (its pill: how many days it has left; or, before it is out, a padlock and the time to go) */
+.flag-new.race-limited {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+/* (the padlock: a plain glyph in the pill's own white) */
+.flag-new.race-limited > .ico {
+  flex: none;
+}
+/* (not out yet: there, but dimmed; pressed, it says how long there is to go) */
+.btn.race-mode.locked > :not(.race-limited) {
+  opacity: 0.5;
+}
+/* What a race says before it starts: that it is waiting, or counting down, and the count */
+.race-status {
+  margin: 0;
+  font: 700 2rem/1.2 var(--text);
+  color: var(--ct);
+}
+.race-count {
+  display: flex;
+  justify-content: center;
+  height: 7rem;
+  --fill: var(--c);
+  --stroke: var(--paper);
+}
+.race-count .stk {
+  font: 700 7rem/1 var(--round);
+  --sw: 1rem;
+}
+/* At the table: the race stands where the opponent's side would be (nobody is across the
+   table: a puzzle is one move, and PuzzleBot makes none), over that side, which is hidden. */
+.b-top {
+  position: relative;
+}
+.board.racing .b-top > .b-main,
+.board.racing .b-top > .b-side {
+  position: relative;
+  visibility: hidden;
+}
+/* Under its bar and its seconds' tag: everyone racing, in the middle of the room below the
+   tag's foot (the tag hangs deeper than the bar, and its depth is kept clear at the top) */
+.race-panel {
+  position: absolute;
+  inset: 0 0.8rem 0.4rem;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  padding-top: calc(env(safe-area-inset-top) + 10.8rem);
+}
+.race-panel[hidden] {
+  display: none;
+}
+/* Along its top, as the opponent's side of a table has them, and in their very places (over
+   the hidden rules bar and name tag, so as wide as they are on every screen): the mode's name
+   on a bar made as the rules bar is, and beside it the seconds left on a tag made as a
+   player's name tag is, with its deeper chin and the band along it. Both are square at the
+   top, running up under the notch (.b-top .tag pads them by the safe area), and rounded only
+   at the foot. */
+.b-top .tag.race-bar,
+.b-top .tag.race-time {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  width: auto;
+  visibility: visible;
+}
+.b-top .tag.race-bar[hidden],
+.b-top .tag.race-time[hidden] {
+  display: none;
+}
+.b-top .tag.race-bar {
+  padding-bottom: 0.8rem;
+}
+.race-bar > .tag-in {
+  justify-content: center;
+  padding: 0.8rem 1.4rem;
+  min-height: 0;
+}
+.race-time > .tag-in {
+  min-height: 0;
+  padding: 1.2rem 0.2rem 1rem;
+}
+/* (a wide screen: the race is as wide as what is on the table, a hand and the name tag beside it) */
+@media (min-width: 760px) {
+  .race-panel {
+    inset-inline: calc((100% - 42.4rem) / 2);
+  }
+}
+/* (what the numbers are, along the tag's chin: in white, as whose turn it is) */
+.race-time > .turn-label {
+  opacity: 1;
+  transform: none;
+  color: #fff;
+  mix-blend-mode: normal;
+}
+.race-title {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  font: 700 2rem/1 var(--text);
+  --fill: var(--c);
+  --stroke: var(--paper);
+}
+/* the clock: the seconds left as a name tag has a player's points (.score: the numerals big,
+   "seconds" under them where "pts" would be, a little smaller to fit the word) */
+.race-clock {
+  --fill: var(--c);
+  --stroke: var(--paper);
+}
+.race-clock .stk {
+  font-variant-numeric: tabular-nums;
+}
+.race-time .score .pts {
+  font-size: 1.5rem;
+  letter-spacing: -0.02rem;
+  --sw: 0.5rem;
+}
+/* (the last ten seconds: red, the word under the number too, and the number beating) */
+.race-time.clock-low .score .pts {
+  --fill: var(--p2);
+}
+.race-clock.low {
+  --fill: var(--p2);
+  animation: race-low 1s ease-in-out infinite;
+}
+/* (dark themes: red is the outline, round a dark fill of it, as a name tag's numerals are there) */
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) :is(.race-clock.low, .race-time.clock-low .score .pts) {
+  --fill: var(--p2b);
+  --stroke: var(--p2);
+}
+@keyframes race-low {
+  50% {
+    scale: 1.12;
+  }
+}
+/* Under the bar: everyone racing, in the middle of the room there is (the countdown stands
+   there before the start) */
+.race-standings {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+}
+.race-holder {
+  width: 100%;
+}
+.race-holder[hidden],
+.race-starting[hidden] {
+  display: none;
+}
+/* as a Watch card's players: floating, the avatar over the name, the points under in the
+   player's own color; whoever leads is first, at the top left; all of them centered */
+.race-players.wc-players {
+  justify-content: center;
+  gap: 0.8rem 0.6rem;
+}
+.race-cell .wc-who {
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.race-cell .wc-who b {
+  color: var(--fw-text);
+  text-align: center;
+}
+.race-cell.left {
+  opacity: 0.5;
+}
+/* (two racing: each has half the table, drawn big) */
+.race-players.n2 .wc-who b {
+  font-size: 2.2rem;
+}
+.race-players.n2 .wc-score {
+  font-size: 7.2rem;
+  --sw: 1rem;
+}
+.race-players.n2 .wc-score .pts {
+  font-size: 2.4rem;
+  --sw: 0.6rem;
+  margin-left: 0.4rem;
+}
+/* (more than three: a second row, so a little smaller still) */
+.race-players.n4 .wc-score,
+.race-players.n5 .wc-score {
+  font-size: 3.2rem;
+}
+/* Before the start: the countdown where the players will be */
+.race-starting {
+  display: grid;
+  justify-items: center;
+  gap: 0.2rem;
+  text-align: center;
+  color: var(--fw-text);
+}
+.race-starting .race-status {
+  color: var(--fw-text);
+}
+.race-starting .race-count {
+  height: 9rem;
+  align-items: center;
+}
+.race-starting .race-count .stk {
+  font-size: 9rem;
+  --sw: 1.2rem;
+}
+/* (under the count: "vs", then each rival's avatar by their name, or what is being waited for) */
+.race-who {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem 1rem;
+  font: 700 1.6rem/1.2 var(--text);
+  color: var(--fw);
+}
+.race-rival {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  --fill: var(--c2);
+  --stroke: var(--c);
+}
+.race-rival b {
+  color: var(--fw-text);
+}
+/* (and the table is not played at yet: its cards lie face down, nothing on it answers) */
+.board.race-waiting .b-mid,
+.board.race-waiting .b-bottom .b-main {
+  pointer-events: none;
+}
+.board.race-waiting .b-bottom .tag-score,
+.board.race-waiting .callout,
+.board.race-waiting .actionbar {
+  visibility: hidden;
+}
+/* The race's queue pill, in the blue of its button in Start a Game */
+.queue-pill.race {
+  border-color: var(--s5);
+  background: var(--s5b);
+  color: var(--s5t);
+  --c: var(--s5);
+  --c2: var(--s5b);
+  --ct: var(--s5t);
+}
+.queue-pill.race .queue-info {
+  --fill: var(--s5);
+}
+.queue-pill.race .side-act.queue-leave {
+  color: var(--s5t);
+  --fill: var(--s5);
+  --stroke: var(--paper);
+}
+/* What the puzzle just played earned, for a moment, before the next is dealt */
+.race-flash {
+  position: absolute;
+  left: 50%;
+  /* (in the open between the race and the piles, clear of your points, which its own fly up to; over anything that is moving there) */
+  top: 39.5%;
+  z-index: 95;
+  display: grid;
+  justify-items: center;
+  gap: 0.2rem;
+  padding: 0.8rem 2.2rem 1rem;
+  border: 0.4rem solid var(--c);
+  border-radius: 2.4rem;
+  background: var(--c2);
+  color: var(--ct);
+  box-shadow: 0.4rem 0.4rem 0 var(--shadow);
+  translate: -50% -50%;
+  pointer-events: none;
+  animation: race-flash 0.65s cubic-bezier(0.34, 1.5, 0.64, 1) both;
+}
+@keyframes race-flash {
+  from {
+    scale: 0.5;
+    opacity: 0;
+  }
+  35%,
+  80% {
+    scale: 1;
+    opacity: 1;
+  }
+  to {
+    scale: 0.9;
+    opacity: 0;
+  }
+}
+.race-flash-pts {
+  --fill: var(--c);
+  --stroke: var(--paper);
+}
+/* (the card then flies from there into your points, on a layer over everything: see playRacePoints) */
+.race-fx {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  pointer-events: none;
+}
+.race-flash.flying {
+  margin: 0;
+  animation: none;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+.race-flash-pts .stk {
+  font: 700 5rem/1 var(--round);
+  --sw: 0.8rem;
+}
+.race-flash-words {
+  font: 700 1.8rem/1.1 var(--text);
+}
+/* The race's result: everyone, in order, as a board's rows */
+.race-result .race-final {
+  margin-bottom: 1.2rem;
+}
+.race-result .race-final .board-row {
+  padding-block: 0.8rem;
+}
+/* (what a player says with an emote: a speech bubble in their own color beside their name,
+   its tail pointing back at it, as beside a name in a tournament's standings) */
+.race-result .race-final .race-say {
+  position: relative;
+  flex: none;
+  align-self: center;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.race-result .race-final .race-say .spectator-emote.cup-emote {
+  left: 1.4rem;
+}
+.race-result .race-first {
+  --c: var(--p3);
+  --c2: var(--p3b);
+  --ct: var(--p3t);
+  border-color: var(--p3);
+  background: var(--p3b);
+  color: var(--p3t);
+}
+@media (prefers-reduced-motion: reduce) {
+  .race-clock.low,
+  .race-flash {
+    animation: none;
+  }
 }

@@ -1316,6 +1316,19 @@ async function homeClick(button, data, event) {
     await startTutorial();
     return true;
   }
+  if ("raceJoin" in data || "raceAgain" in data) {
+    // (its button, pressed while in its queue, leaves the queue: as the other queues' do;
+    // pressed before the mode is out, it says how long there is to go)
+    const out = raceWindowNow();
+    if ("raceJoin" in data && raceWaiting()) await leaveRace();
+    else if (!out.open) toast(out.over ? "Puzzle Race has ended." : `Puzzle Race unlocks in ${raceUnlockClock(out.opensIn)}.`);
+    else await joinRace();
+    return true;
+  }
+  if ("raceLeave" in data) {
+    await leaveRace();
+    return true;
+  }
   if ("rulePuzzles" in data || "rulePuzzleNext" in data) {
     closeSheet(); // (the next one is also in the table's menu)
     await startRulePuzzle();
@@ -1553,6 +1566,130 @@ async function startRulePuzzle() {
   if (here) accept(next);
   else if (epoch === tableEpoch) enterRoom(next);
 }
+/* ---------- Puzzle Race: a limited-time mode (see puzzle_race.py) ----------
+   Two or more players, the same rule puzzles, two minutes: the most points wins. Joining
+   puts you in the queue for the race that is gathering, shown as the other queues are: a
+   pill at the top, with Leave on it. Once there are two, everyone is sat at a table of
+   their own, where it counts down from ten and then starts (the board draws the race
+   there: see renderRace in board.js). */
+const RACE_SUB = "1 min to race others in puzzles";
+/* It is a limited-time mode: released at a set moment and gone a week later (puzzle_race.py;
+   a debug server has it always). The server says how long there is to each (raceWindowTold),
+   and the pill on its button counts it: a padlock and the time to go until it is
+   released ("05:42": hours and minutes, then minutes and seconds in the last hour), then
+   how many days it has left ("7 days left"). Before it is out its button is there, locked;
+   once it has gone, the button goes too. */
+let raceWin = null, // {open, opens_in, closes_in, days}, as last told
+  raceWinAt = 0; // when that was, by this page's clock
+function raceWindowTold(win) {
+  if (!win || typeof win !== "object") return;
+  raceWin = win;
+  raceWinAt = performance.now();
+  paintRacePill();
+}
+/** The mode as it stands now: {open, over, opensIn, closesIn} (seconds). Not told yet, it is taken to be out. */
+function raceWindowNow() {
+  if (!raceWin) return { open: true, over: false, opensIn: 0, closesIn: 7 * 86400, days: 7 };
+  const gone = (performance.now() - raceWinAt) / 1000;
+  const opensIn = Math.max(0, raceWin.opens_in - gone),
+    closesIn = Math.max(0, raceWin.closes_in - gone);
+  return { open: opensIn <= 0 && closesIn > 0, over: closesIn <= 0, opensIn, closesIn, days: raceWin.days || 7 };
+}
+/** The time until it is released: "05:42" (hours:minutes) with an hour or more to go, then "41:07" (minutes:seconds). */
+function raceUnlockClock(seconds) {
+  const whole = Math.max(0, Math.ceil(seconds));
+  const pair = (a, b) => `${String(a).padStart(2, "0")}:${String(b).padStart(2, "0")}`;
+  return whole >= 3600 ? pair(Math.floor(whole / 3600), Math.floor((whole % 3600) / 60)) : pair(Math.floor(whole / 60), whole % 60);
+}
+/** What the pill on the button says. */
+function racePillHtml() {
+  const out = raceWindowNow();
+  if (out.opensIn > 0) return `${glyph("lock.fill", 12)}<span>${raceUnlockClock(out.opensIn)}</span>`;
+  const days = Math.min(out.days, Math.max(1, Math.ceil(out.closesIn / 86400)));
+  return `<span>${days} ${days === 1 ? "day" : "days"} left</span>`;
+}
+/** The pill and the button kept up to date (once a second while they show: see below). */
+function paintRacePill() {
+  const pill = typeof document === "object" && document.querySelector?.("[data-race-pill]");
+  if (!pill) return;
+  const out = raceWindowNow();
+  const button = pill.closest?.(".race-mode");
+  if (out.over && button) return void button.remove();
+  const html = racePillHtml();
+  if (pill.dataset.html !== html) {
+    pill.dataset.html = html;
+    pill.innerHTML = html;
+  }
+  button?.classList.toggle("locked", !out.open);
+}
+if (typeof setInterval === "function") setInterval(paintRacePill, 1000);
+let raceLobby = null, // the race being queued for, as last told (null: not in its queue)
+  raceTimer = 0;
+/** Whether this player is in the queue for a race (not yet sat at a table for one). */
+const raceWaiting = () => !!raceLobby && ["gathering", "countdown"].includes(raceLobby.status) && !raceLobby.room_id;
+/** What the Puzzle Race button says under its name: what the mode is, or that you are queued for it. */
+const raceSub = () => (raceWaiting() ? "In queue… tap to leave" : RACE_SUB);
+/** The race's queue, drawn wherever a queue is: the pill, and its button in Start a Game. */
+function paintRaceQueue() {
+  renderQueueBanner();
+  const sub = document.getElementById("race-sub");
+  if (sub && sub.textContent !== raceSub()) sub.textContent = raceSub();
+  renderStartLabel();
+}
+/** Join the queue for the race that is gathering (leaving any table, and any other queue, you were in). */
+async function joinRace() {
+  const epoch = tableEpoch;
+  if (session.room_id && !(await abandonExisting())) return;
+  if (epoch !== tableEpoch && page === "room") return;
+  if (page === "room") {
+    state = null;
+    home();
+  }
+  let race;
+  try {
+    race = await api("/api/race/join", "POST", { username: name(), avatar: session.avatar });
+  } catch (error) {
+    return toast(error.message);
+  }
+  // (the server takes a player joining a race out of the other queues)
+  if (["waiting", "offer"].includes(presenceState.queue?.status)) presenceState.queue = { status: "off" };
+  await followRace(race);
+}
+/** Once a second while in its queue: how it stands, and off to the table once there is one. */
+async function pollRace() {
+  if (!raceWaiting()) return clearInterval(raceTimer);
+  let seen;
+  try {
+    seen = await api("/api/race");
+  } catch {
+    return;
+  }
+  if (raceLobby) await followRace(seen);
+}
+/** A race told by the server (asked after here, or with everything else it tells the page). */
+async function followRace(race) {
+  if (!race || typeof race !== "object") return;
+  clearInterval(raceTimer);
+  if (race.room_id && race.status !== "over") {
+    // a table has been dealt for it (the countdown is there): to it, unless already at it
+    raceLobby = null;
+    paintRaceQueue();
+    if (page !== "room" || state?.id !== race.room_id) await resume(race.room_id);
+    return;
+  }
+  raceLobby = ["gathering", "countdown"].includes(race.status) ? race : null;
+  if (raceWaiting()) raceTimer = setInterval(pollRace, 1000);
+  paintRaceQueue();
+}
+/** Leave the race's queue. */
+async function leaveRace() {
+  raceLobby = null;
+  clearInterval(raceTimer);
+  paintRaceQueue();
+  try {
+    await api("/api/race/leave", "POST");
+  } catch {}
+}
 /** Every best score today (the panel only has room for four). */
 async function puzzleBoardSheet() {
   const info = await api("/api/puzzle?limit=50");
@@ -1726,10 +1863,11 @@ function startGameHtml() {
     <div class="start-modes" id="start-modes" ${startOpen ? "" : "hidden"}>
       ${session.room_id ? mode('data-nav="resume"', "c-fw", "play.fill", "Resume your table", "Pick up where you left off") : ""}
       ${mode('data-nav="friends"', "c-p1", "figure.2", "Play with Friends", "or Pass &amp; Play", `<span id="lobby-count" class="badge" hidden></span>`)}
-      ${mode('data-queue-toggle="ranked"', "c-p3", "sparkles", "Play Ranked", queuedIn("ranked") ? e(queueLabel()) : "", `<span id="queue-count" class="badge" hidden></span>`, "queue-sub")}
+      ${mode('data-queue-toggle="ranked"', "c-p3", "sparkles", "Play Ranked", queuedIn("ranked") ? e(queueLabel()) : RANKED_SUB, `<span id="queue-count" class="badge" hidden></span>`, "queue-sub")}
       ${mode('data-queue-toggle="quick"', "c-s4", "bolt.fill", "Quick Play", queuedIn("quick") ? e(queueLabel()) : QUICK_PLAY_SUB, `<span id="quick-count" class="badge" hidden></span>`, "quick-sub")}
       ${mode('data-nav="solo"', "c-p2", "dumbbell.fill", "Play Solo", "Test your skills vs Golfbot")}
       ${mode("data-rule-puzzles", "c-p4", "puzzlepiece.fill", "Play Puzzles", "One move: find the best play")}
+      ${raceWindowNow().over ? "" : mode("data-race-join", `c-s5 race-mode${raceWindowNow().open ? "" : " locked"}`, "flag.pattern.checkered", "Puzzle Race", raceSub(), `<span class="flag-new race-limited c-p2" data-race-pill>${racePillHtml()}</span><span id="race-count" class="badge" hidden></span>`, "race-sub")}
       ${document.documentElement.dataset?.debug !== undefined ? mode("data-debug-bots", "c-fw", "ladybug.fill", "Debug Table", "You and seven bots") : ""}
     </div>
     <button type="button" class="btn start-btn c-p3${startOpen ? " dimmed" : ""}" data-start-toggle aria-expanded="${startOpen}" aria-controls="start-modes">${startOpen ? `<span>Close</span>` : `${twin("figure.golf")[0]}<span>Start a Game${queued ? `<span class="sub">${e(queueStartLabel())}</span>` : ""}</span>${twin("figure.golf")[1]}${startCorner()}`}</button>
@@ -1745,7 +1883,7 @@ const startCorner = () =>
 function renderStartLabel() {
   const button = root.querySelector(".start-btn");
   if (!button || startOpen) return;
-  const label = ["waiting", "offer"].includes(presenceState.queue?.status) ? queueStartLabel() : "";
+  const label = raceWaiting() ? raceSub() : ["waiting", "offer"].includes(presenceState.queue?.status) ? queueStartLabel() : "";
   const sub = button.querySelector(".sub");
   if ((sub?.textContent || "") === label) return;
   const twin = [tilted("figure.golf", 30), tilted("figure.golf", 30, { mirror: true })];

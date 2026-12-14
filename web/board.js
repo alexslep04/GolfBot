@@ -510,11 +510,14 @@ function mountBoard() {
   booted(); // a refresh at the table lands here first
   root.innerHTML = `<div class="board" data-board>
     <section class="b-top">
+      <div class="race-panel" data-race hidden></div>
       <div class="b-main">
+        <div class="tag race-bar c-s5" data-race-bar hidden><span class="tag-in"><span class="race-title">${tilted("flag.pattern.checkered", 26, { key: "race-flag" })}<span>Puzzle Race</span></span></span></div>
         <button type="button" class="tag tag-rules" data-rules-for="opp"><span class="tag-in"><span class="txt"></span><span class="icons"></span></span></button>
         <div class="hand" data-hand="opp">${hand("opp", HAND_TILT[1])}</div>
       </div>
       <div class="b-side">
+        <div class="tag tag-score race-time c-s5" data-race-time hidden><span class="tag-in"><span class="score"><span class="digits race-clock" data-race-clock role="timer" aria-label="Seconds left"></span>${stickerText("seconds", { cls: "pts", key: "race-seconds" })}</span></span><span class="turn-label" data-race-time-label aria-hidden="true">Time left</span></div>
         <button type="button" class="tag tag-score" data-score-for="opp" data-stats-for="opp"><span class="tag-in"></span><span class="watch-badge" data-watch-badge hidden></span><span class="turn-label" data-turn-label aria-hidden="true">Up next</span></button>
         <span class="tag-avatar" data-avatar-for="opp" aria-hidden="true"></span>
         <div class="turn-slot" data-turn-slot></div>
@@ -654,11 +657,14 @@ function boardView() {
     me = state.viewer,
     opp = opponentSeat();
   // (each card in the custom design of the player it belongs to: see tableSkin)
+  // (a Puzzle Race that has not started: every card lies face down, and the puzzle's own are
+  // turned over as the countdown ends)
+  const down = typeof raceNotYet === "function" && raceNotYet(state.puzzle?.race);
   const hand = (player) =>
     g.players[player].map((slot) => ({
-      key: slot.visible ? cardKey(slot.card) : "X",
+      key: slot.visible && !down ? cardKey(slot.card) : "X",
       card: slot.card,
-      skin: tableSkin(slot.visible && slot.card, player),
+      skin: tableSkin(slot.visible && !down && slot.card, player),
     }));
   const table = {};
   for (const player of [me, opp])
@@ -725,6 +731,7 @@ function renderBoard() {
   board.view = view;
   renderTags();
   renderChrome();
+  renderRace();
   paintSelection();
   drainFlip();
   settlePrimed();
@@ -1656,7 +1663,8 @@ function renderEmotes() {
     const shown = `${activeEmotes[player]?.sequence || 0}|${opponentEmotesMuted}`;
     if (tile.dataset.shown === shown) continue;
     tile.dataset.shown = shown;
-    tile.innerHTML = playerEmote(player, true);
+    // (beside a name in a list, a speech bubble: see rowEmote; else the emote itself, over the tile)
+    tile.innerHTML = tile.dataset.tileSay ? rowEmote(player, tile.dataset.tileSay, tile.dataset.tileName || "") : playerEmote(player, true);
   }
   const pop = board.el.querySelector("[data-emote-pop]");
   // (drawn again while it is open, for the bell in it or a change to the bar: it stays put)
@@ -1798,6 +1806,17 @@ function spectatorEmote(key) {
   const row = (Number(item.slot) || 0) % 6;
   const name = item.name ? `<span class="spectator-name">${e(item.name)}</span>` : "";
   return `<div class="spectator-emote ${side} ${colorFor(seat)}" data-emote-player="${e(key)}" role="status" aria-label="${e(item.name || "A spectator")}, watching ${e(state.names[seat])}: ${e(emoteNames[item.id])}" style="animation-delay:-${age}ms;--slot:${row}">${art}${name}</div>`;
+}
+/** A player's emote beside their name in a list of results (a race's): a speech bubble in their
+ *  color (`color`, a seat's class), its tail pointing back at the name, as beside a name in a
+ *  tournament's standings (cupEmoteHtml, tournament.js). */
+function rowEmote(player, color, name) {
+  if (opponentEmotesMuted && player !== state.viewer) return "";
+  const item = activeEmotes[player];
+  if (!item || item.ends <= Date.now()) return "";
+  const age = Math.max(0, 4000 - (item.ends - Date.now()));
+  const art = TEXT_EMOTES.includes(item.id) ? `<b class="spectator-say">${e(emoteNames[item.id])}</b>` : `<img src="${emoteSrc(item.id)}" alt="">`;
+  return `<span class="spectator-emote from-left cup-emote ${color}" role="status" aria-label="${e(name)}: ${e(emoteNames[item.id] || "")}" style="animation-delay:-${age}ms">${art}</span>`;
 }
 function playerEmote(player, onTile = false) {
   if (opponentEmotesMuted && player !== state.viewer) return "";
@@ -2041,6 +2060,7 @@ function renderPuzzle() {
   const holder = board.el.querySelector("[data-summary]");
   if (!holder) return;
   const info = state.puzzle;
+  if (info.race) return renderRacePuzzle(holder, info);
   const last = state.status === "finished" && info.last;
   if (!last) {
     board.sawPlay = state.status === "playing";
@@ -2213,6 +2233,347 @@ function renderRulePuzzle(holder, info, last) {
 function puzzleLevelBadgeHtml(level, { color = "c-p3", live = false } = {}) {
   return `<span class="pz-level-badge ${color}" role="img" aria-label="Level ${level}"><span class="pz-level-word">${stickerText("level", { key: "pz-level-word" })}</span><span class="pz-level-num"${live ? " data-pz-num" : ""}>${stickerText(String(level), { split: true, key: "pz-level-num" })}</span></span>`;
 }
+/* ---------- Puzzle Race (see puzzle_race.py; the waiting for one is in tabs.js) ----------
+   A race is played at a puzzle's table, but nobody is across it: a puzzle is one move, and
+   PuzzleBot makes none. So its side of the table is put away, and the race stands there
+   instead: how long is left, and everyone's points, the leader first. Each puzzle played
+   flashes what it earned and the next is dealt at once; when the time is up, the places. */
+const RACE_FLASH = 650; // ms a puzzle's points are shown before the next is dealt
+const placeWord = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
+/** m:ss of a number of seconds, rounded up (never less than nothing). */
+function raceClock(seconds) {
+  const whole = Math.ceil(Math.max(0, seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+/** Whether a race has not started yet: its players at their tables, waiting or counting down. */
+const raceNotYet = (race) => !!race && ["gathering", "countdown"].includes(race.status);
+/** How long a race lasts, in words: "1 minute", "90 seconds". */
+const raceLength = (seconds) => (seconds % 60 ? `${seconds} seconds` : `${seconds / 60} ${seconds === 60 ? "minute" : "minutes"}`);
+/** Sticker letters changed in place, a letter at a time, so each keeps its drift (drawn afresh only when there are more or fewer). */
+function setStickerText(el, text, key) {
+  const letters = el.querySelectorAll?.(":scope > .stk") || [];
+  const chars = [...text];
+  if (letters.length !== chars.length) return void (el.innerHTML = stickerText(text, { split: true, key }));
+  chars.forEach((char, i) => {
+    if (letters[i].dataset.t === char) return;
+    letters[i].dataset.t = char;
+    letters[i].textContent = char;
+  });
+}
+/**
+ * The race, in place of the opponent's side of the table: along the top, in the very places of
+ * the opponent's rules bar and name tag (so at their widths on every screen: they are part of
+ * the board, see mountBoard), a bar made as the one with the mode's name, and beside it a tag
+ * made as the other with the seconds left, as that has a player's points (both run up under the notch); and
+ * under them everyone racing, as a card on Watch shows a game's players: each one's avatar
+ * over their name, floating, with their points under in their own color, whoever leads
+ * first, at the top left. They are kept in step as that card is (patchWatchCard, tabs.js):
+ * a score that moves pops, and a player who passes another slides to their new place.
+ * Two racing are drawn big, side by side; more, at the size of a Watch card's. Before the
+ * start, the countdown stands where the players will be, over who you are up against.
+ */
+function renderRace() {
+  const panel = board.el?.querySelector("[data-race]");
+  if (!panel) return;
+  const race = state.puzzle?.race;
+  const waiting = raceNotYet(race);
+  board.el.classList.toggle("racing", !!race);
+  board.el.classList.toggle("race-waiting", waiting);
+  panel.hidden = !race;
+  // (its bar and its seconds' tag stand in the opponent's own places: where the rules bar and the name tag are, at their widths)
+  for (const part of board.el.querySelectorAll("[data-race-bar], [data-race-time]")) part.hidden = !race;
+  if (!race) {
+    clearInterval(board.raceTick);
+    board.raceTick = 0;
+    return;
+  }
+  // (when it starts and ends, by this page's clock: kept steady, not moved by each telling's small lateness)
+  const steady = (key, seconds) => {
+    const at = performance.now() + seconds * 1000;
+    if (board.raceId !== race.id || board.raceWas !== race.status || Math.abs((board[key] || 0) - at) > 700) board[key] = at;
+  };
+  if (race.status === "countdown") steady("raceStarts", race.starts_in);
+  if (race.status === "running") steady("raceEnds", race.remaining);
+  const started = board.raceId === race.id && raceNotYet({ status: board.raceWas }) && !waiting;
+  board.raceId = race.id;
+  board.raceWas = race.status;
+  patch("race", panel, race.id, () =>
+    `<div class="race-standings"><div class="race-starting c-s5" data-race-starting hidden></div><div class="race-holder" data-race-card></div></div>`);
+  // before the start: the countdown (or the wait for a second player), where the players will be
+  const starting = panel.querySelector("[data-race-starting]"),
+    holder = panel.querySelector("[data-race-card]");
+  if (starting && holder) {
+    if (waiting) {
+      // (who you are up against: each one's avatar by their name, in their own color)
+      const rivals = race.players
+        .filter((player) => !player.you)
+        .map((player) => `<span class="race-rival ${SEAT_COLORS[player.seat % SEAT_COLORS.length]}">${icon(avatarIcon(player.avatar), 20, { idle: false })}<b>${e(player.name)}</b></span>`)
+        .join("");
+      const html = race.status === "countdown"
+        ? `<p class="race-status">Race starts in</p><div class="race-count" data-race-count></div><p class="race-who"><span>vs</span>${rivals}</p>`
+        : `<p class="race-status">Waiting for another player…</p><p class="race-who">The race starts 5 seconds after someone joins</p>`;
+      if (starting.dataset.html !== html) {
+        starting.dataset.html = html;
+        starting.innerHTML = html;
+      }
+      starting.classList.remove("going");
+      starting.hidden = false;
+      holder.hidden = true;
+    } else if (!starting.hidden && !starting.classList.contains("going")) {
+      // the race is on: the countdown goes (bigger, and away), and the players come in where it was
+      holder.hidden = false;
+      if (started && !reducedMotion.matches && starting.animate) {
+        starting.classList.add("going");
+        starting.animate([{ scale: "1", opacity: 1 }, { scale: "1.5", opacity: 0 }], { duration: 380, easing: "ease-in", fill: "forwards" }).finished.then(() => {
+          starting.hidden = true;
+          starting.classList.remove("going");
+          starting.getAnimations?.().forEach((animation) => animation.cancel());
+        }, () => {});
+        holder.animate?.([{ scale: "0.6", opacity: 0 }, { scale: "1", opacity: 1 }], { duration: 480, delay: 200, easing: "cubic-bezier(0.34, 1.5, 0.64, 1)", fill: "backwards" });
+        haptic("win");
+      } else starting.hidden = true;
+    }
+  }
+  // everyone racing: two are drawn big, more at a Watch card's size (your points still
+  // flying to you are not yet counted: see raceEarned)
+  if (board.raceHeldFor !== race.id) board.raceHeld = 0;
+  board.raceHeldFor = race.id;
+  raceEarned();
+  const shown = raceShown(race, board.raceHeld || 0, [...(holder?.querySelectorAll(".race-cell") || [])].map((cell) => Number(cell.dataset.seat)));
+  const duo = race.players.length === 2;
+  const cells = shown
+    .map((player) => `<div class="wc-player race-cell ${SEAT_COLORS[player.seat % SEAT_COLORS.length]}${player.you ? " you" : ""}${player.left ? " left" : ""}" data-seat="${player.seat}" data-sig="${player.points}/${player.left ? 1 : 0}/${e(player.name)}"><span class="wc-who">${icon(avatarIcon(player.avatar), duo ? 40 : 22, { idle: false })}<span><b>${player.you ? youStar() : ""}${e(player.name)}</b></span></span><span class="wc-score" data-k="p" data-v="${player.points}">${stickerText(String(player.points), { split: true, key: `race:${player.seat}` })}${stickerText("pts", { cls: "pts", key: `race:${player.seat}:u` })}</span></div>`)
+    .join("");
+  const card = `<div class="race-card" role="group" aria-label="Race standings"><div class="wc-players race-players n${Math.min(race.players.length, 5)}">${cells}</div></div>`;
+  const signature = JSON.stringify([race.id, shown.map((player) => [player.seat, player.points, player.left, player.name, player.avatar])]);
+  if (holder && board.signatures.raceCard !== signature) {
+    board.signatures.raceCard = signature;
+    const template = document.createElement("template");
+    template.innerHTML = card;
+    const fresh = template.content?.firstElementChild,
+      shown = holder.firstElementChild;
+    // (patched as a Watch card is, where there is one to patch and a page to do it on)
+    if (fresh && shown && typeof patchWatchCard === "function") patchWatchCard(shown, fresh, !reducedMotion.matches);
+    else holder.innerHTML = card;
+  }
+  tickRace();
+  if (!board.raceTick) board.raceTick = setInterval(tickRace, 200);
+}
+/** The race's clock, a few times a second: the countdown to its start, then the time left; and
+ *  when either runs out, the server is asked how things stand. */
+function tickRace() {
+  const race = state?.puzzle?.race;
+  const clock = board.el?.isConnected && board.el.querySelector("[data-race-clock]");
+  if (!race || !clock) {
+    clearInterval(board.raceTick);
+    board.raceTick = 0;
+    return;
+  }
+  const now = performance.now();
+  const left = race.status === "running" ? (board.raceEnds - now) / 1000 : race.duration;
+  // (in sticker numerals, each drifting on its own: changed in place, so none starts over as the seconds pass)
+  // (the seconds left, as a name tag has a player's points: the number big, what it counts under it)
+  const seconds = race.status === "over" ? 0 : Math.ceil(Math.max(0, left));
+  setStickerText(clock, String(seconds), "race-clock");
+  const unit = clock.parentElement?.querySelector(".pts"),
+    word = seconds === 1 ? "second" : "seconds";
+  if (unit && unit.dataset.t !== word) {
+    unit.dataset.t = word;
+    unit.textContent = word;
+  }
+  const low = race.status === "running" && left <= 10;
+  clock.classList.toggle("low", low);
+  // (the band along the foot of its tag says what the numbers are; it flashes through the last seconds, as a move's clock does)
+  const tag = clock.closest(".race-time"),
+    label = tag?.querySelector("[data-race-time-label]"),
+    words = race.status === "over" ? "Time's up" : "Time left";
+  tag?.classList.toggle("clock-low", low);
+  if (label && label.textContent !== words) label.textContent = words;
+  // (before the start: the seconds to go, where the players will be)
+  const count = board.el.querySelector("[data-race-count]");
+  const toStart = race.status === "countdown" ? (board.raceStarts - now) / 1000 : null;
+  if (count && toStart != null) {
+    const whole = String(Math.max(0, Math.ceil(toStart)));
+    if (count.dataset.at !== whole) {
+      count.dataset.at = whole;
+      count.innerHTML = stickerText(whole, { split: true, key: "race-count" });
+      if (!reducedMotion.matches) count.animate?.([{ scale: "1.35" }, { scale: "1" }], { duration: 320, easing: "cubic-bezier(0.34, 1.5, 0.64, 1)" });
+      haptic("tap");
+    }
+  }
+  const due = (race.status === "running" && left <= 0) || (toStart != null && toStart <= 0);
+  if (due && now - (board.raceAsked || 0) > 700) {
+    board.raceAsked = now;
+    const id = state.id;
+    // (asking after the race is what moves it on: it starts, or ends, when its time has come)
+    api("/api/race")
+      .then(() => api(`/api/lobbies/${id}/state`))
+      .then((next) => state?.id === id && accept(next))
+      .catch(() => {});
+  }
+}
+/* A puzzle's points are not simply added to your score: the card that says what the puzzle
+   earned (the flash over the table: "+3 Best move!") stands a moment, then flies up into
+   your points in the race, shrinking as it goes, and they take it in as it lands: the
+   number pops to its new total, sparks are thrown up, and you slide past whoever it puts
+   you ahead of. Landing in first place is the level up of it: a ring and a burst round
+   you. Until the card lands its points are held back from what is shown (board.raceHeld),
+   for you alone; the next puzzle is dealt meanwhile, as soon as ever. (A puzzle that
+   earned nothing has nothing to fly: its card just goes.) */
+const RACE_POINTS = { wait: 380, flight: 460 };
+/** The race's players as they are shown: yours without the `held` points still in the air, and so
+ *  in the place that leaves you. (Of two then level, whoever was ahead stays ahead: `before` is the
+ *  seats in the order last shown.) */
+function raceShown(race, held = 0, before = []) {
+  if (!held) return race.players;
+  const was = (player, i) => (before.includes(player.seat) ? before.indexOf(player.seat) : before.length + i);
+  return race.players
+    .map((player, i) => [player.you ? { ...player, points: Math.max(0, player.points - held) } : player, was(player, i)])
+    .sort((a, b) => b[0].points - a[0].points || a[1] - b[1])
+    .map(([player]) => player);
+}
+/** A puzzle of the race just played is noticed, once: its points are held back, and set flying. */
+function raceEarned() {
+  const info = state?.puzzle,
+    race = info?.race;
+  if (!race || race.status !== "running") return void (board.raceHeld = 0);
+  const last = state.status === "finished" && info.last;
+  const key = last && `${state.id}|race|${info.count}`;
+  if (!key || board.raceEarnedKey === key) return;
+  board.raceEarnedKey = key;
+  const earned = last.race_points || 0;
+  if (!earned || reducedMotion.matches || !board.el?.animate || typeof setTimeout !== "function") return;
+  board.raceHeld = (board.raceHeld || 0) + earned;
+  setTimeout(playRacePoints, RACE_POINTS.wait, earned, race.id);
+}
+/** The card of what a puzzle earned flies into your score (see above). */
+function playRacePoints(earned, raceId) {
+  const el = board.el;
+  const alive = () => !!el?.isConnected && board.el === el && state?.puzzle?.race?.id === raceId && state.puzzle.race.status === "running";
+  /** The points are in: no longer held back, and the race drawn with them. */
+  const release = () => {
+    board.raceHeld = Math.max(0, (board.raceHeld || 0) - earned);
+    if (el?.isConnected && board.el === el && state?.puzzle?.race) renderRace();
+  };
+  const mine = () => el.querySelector(".race-cell.you");
+  const leading = () => !!el.querySelector(".race-players")?.firstElementChild?.classList.contains("you");
+  const card = alive() && el.querySelector(".race-flash");
+  const score = card && mine()?.querySelector(".wc-score");
+  if (!score) return release();
+  // (the layer it flies on, over everything: in your own color, as your points are)
+  const color = [...(mine()?.classList || [])].find((name) => /^c-/.test(name)) || "c-p4";
+  const fx = document.createElement("span");
+  fx.className = `race-fx ${color}`;
+  el.append(fx);
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+  const centre = (node) => {
+    const box = fx.getBoundingClientRect(),
+      r = node.getBoundingClientRect();
+    return { x: r.left - box.left + r.width / 2, y: r.top - box.top + r.height / 2 };
+  };
+  const from = centre(card),
+    to = centre(score);
+  // the card itself goes on standing where it was, on that layer (the table under it is
+  // dealt its next puzzle meanwhile, and what was drawn over it is cleared away)
+  const flying = card.cloneNode(true);
+  flying.classList.add("flying");
+  flying.removeAttribute("role");
+  flying.style.cssText = `left:${from.x.toFixed(1)}px;top:${from.y.toFixed(1)}px`;
+  fx.append(flying);
+  card.style.visibility = "hidden";
+  const dx = to.x - from.x,
+    dy = to.y - from.y;
+  // a little back and bigger first, as something about to be thrown; then into your points, small
+  flying.animate(
+    [
+      { transform: "translate(0, 0) scale(1) rotate(0deg)", opacity: 1, easing: "cubic-bezier(0.3, 0, 0.5, 1)" },
+      { transform: `translate(${(-dx * 0.08).toFixed(1)}px, ${(-dy * 0.1).toFixed(1)}px) scale(1.1) rotate(${dx < 0 ? 5 : -5}deg)`, opacity: 1, offset: 0.26, easing: "cubic-bezier(0.55, 0, 0.85, 0.6)" },
+      { transform: `translate(${(dx * 0.9).toFixed(1)}px, ${(dy * 0.9).toFixed(1)}px) scale(0.3) rotate(${dx < 0 ? -8 : 8}deg)`, opacity: 1, offset: 0.9 },
+      { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(0.16) rotate(${dx < 0 ? -10 : 10}deg)`, opacity: 0 },
+    ],
+    { duration: RACE_POINTS.flight, fill: "forwards" },
+  );
+  setTimeout(() => {
+    flying.remove();
+    const led = alive() && leading();
+    release();
+    if (!alive()) return;
+    haptic("snap");
+    // (where your points are now: they may have moved as others scored)
+    const cell = mine(),
+      at = cell?.querySelector(".wc-score") ? centre(cell.querySelector(".wc-score")) : to;
+    fxSparks(fx, rem, at.x, at.y, ["var(--paper)", "var(--c)", "var(--p4)"], 5 + earned * 2, 1.8 + earned * 0.4);
+    // (you give a little hop as it lands)
+    cell?.querySelector(".wc-who")?.animate([{ translate: "0 0" }, { translate: "0 -0.6rem", offset: 0.35 }, { translate: "0 0" }], { duration: 380, easing: "ease-out" });
+    if (cell && !led && leading() && state.puzzle.race.players.length > 1) {
+      // into first place: a ring opens round you, and a burst, once you are there
+      haptic("win");
+      setTimeout(() => {
+        if (!alive() || !mine()) return;
+        const here = centre(mine());
+        const ring = document.createElement("span");
+        ring.className = "pz-ring";
+        ring.style.cssText = `left:${here.x.toFixed(1)}px;top:${here.y.toFixed(1)}px`;
+        fx.append(ring);
+        ring.animate([{ transform: "translate(-50%, -50%) scale(0.3)", opacity: 0.9 }, { transform: "translate(-50%, -50%) scale(1.6)", opacity: 0 }], { duration: 620, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)", fill: "both" });
+        fxSparks(fx, rem, here.x, here.y, ["var(--p3)", "var(--paper)", "var(--p3)", "var(--c)"], 12, 4.2);
+      }, 300);
+    }
+  }, RACE_POINTS.flight);
+  setTimeout(() => fx.remove(), RACE_POINTS.flight + 1700);
+}
+/** A race's table between puzzles, and at its end. */
+function renderRacePuzzle(holder, info) {
+  const race = info.race;
+  if (race.status === "over") return renderRaceResult(holder, race);
+  if (raceNotYet(race)) {
+    // (before the start: nothing over the table; the countdown is up where the players will be)
+    patch("summary", holder, "", "");
+    return;
+  }
+  const last = state.status === "finished" && info.last;
+  if (!last) {
+    board.sawPlay = state.status === "playing";
+    patch("summary", holder, "", "");
+    return;
+  }
+  // the puzzle just played: what it earned, for a moment, and then the next
+  const earned = last.race_points || 0;
+  const key = `${state.id}|race|${info.count}`;
+  patch("summary", holder, key, () => {
+    const words = last.best ? "Best move!" : last.top3 ? "Top 3 move" : "Missed";
+    return `<div class="race-flash ${earned ? "c-p4" : "c-p2"}" role="status"><span class="race-flash-pts">${stickerText(`+${earned}`, { split: true, key: "race-flash" })}</span><span class="race-flash-words">${words}</span></div>`;
+  });
+  if (board.raceNext !== key) {
+    board.raceNext = key;
+    haptic(earned ? "snap" : "tap");
+    setTimeout(() => {
+      if (state?.id && key === `${state.id}|race|${state.puzzle?.count}` && state.puzzle?.race?.status === "running" && state.status === "finished") startRulePuzzle();
+    }, RACE_FLASH);
+  }
+}
+/** The race is over: where you came, and everyone's points. */
+function renderRaceResult(holder, race) {
+  const me = race.players.find((player) => player.you) || { points: 0, solved: 0 };
+  const place = race.place || race.players.findIndex((player) => player.you) + 1;
+  const won = place === 1 && me.points > 0;
+  const key = `${state.id}|race-over`;
+  const signature = JSON.stringify([key, race.players, board.summaryHidden]);
+  patch("summary", holder, signature, () => {
+    if (board.summaryHidden)
+      return `<div class="summary mini"><button type="button" class="btn small c-s5" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
+    const animate = board.resultShown?.key !== key;
+    // (first place is the winner's: yellow, with a win's entrance and drift; the rest as a loss is told)
+    const heading = resultTitle(place === 1 ? "win" : "lose", `${placeWord(place)} place of ${race.players.length}`, `${me.points} pts · ${me.solved} ${me.solved === 1 ? "puzzle" : "puzzles"}`, `${placeWord(place)} Place`, { key, feedback: animate ? (won ? "win" : "lose") : null });
+    const rows = race.players
+      .map((player, i) => `<div class="list-item board-row ${player.you ? "c-p1 mine" : "c-fw"}${i === 0 ? " race-first" : ""}" style="--i:${i}"><span class="rank">${i === 0 ? tilted("trophy.fill", 28, { key: "race-trophy" }) : stickerText(String(i + 1), { key: `race-rank:${i}` })}</span><div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(avatarIcon(player.avatar), 16, { idle: false })}</span><span class="lb-who">${player.you ? "You" : e(player.name)}</span><span class="race-say" data-tile-emote="${player.you ? 0 : 100 + player.seat}" data-tile-say="${SEAT_COLORS[player.seat % SEAT_COLORS.length]}" data-tile-name="${e(player.name)}"></span></strong><small>${player.solved} ${player.solved === 1 ? "puzzle" : "puzzles"} · ${player.best} best ${player.best === 1 ? "move" : "moves"}${player.left ? " · left" : ""}</small></div><b class="rate lead-rate ${i === 0 ? "c-p3" : "c-fw"}"><span class="lead-stack under"><span class="lead-num">${stickerText(String(player.points), { split: true, key: `race-final:${i}` })}</span>${stickerText("pts", { cls: "pts", key: `race-final:${i}:unit` })}</span></b></div>`)
+      .join("");
+    const sticker = (attrs, symbol, label) => `<button type="button" class="close-btn c-fw" ${attrs}>${icon(symbol, 30)}<span>${label}</span></button>`;
+    const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
+    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result race-result" role="dialog" aria-label="Race result" style="--t:-${lag}s">${heading}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle Race · ${raceLength(race.duration)}</p><div class="list leader-list race-final">${rows}</div><div class="stack"><div class="summary-actions">${sticker("data-leave", "rectangle.portrait.and.arrow.right", "Quit")}<button type="button" class="btn c-s5 summary-main" data-race-again>${tilted("flag.pattern.checkered", 28)}<span>${padTag("y")}Race again</span></button>${sticker('data-summary-toggle aria-label="View the board"', "binoculars.fill", "View")}</div></div></div>${summaryEmotesHtml()}</section>`;
+  });
+  fitSummary();
+}
 /** "5 more points to level up!": how far the next level is. */
 const puzzleLevelLeft = (left) => `${left} more ${left === 1 ? "point" : "points"} to level up!`;
 /**
@@ -2242,6 +2603,25 @@ function puzzleLevelHtml({ total, earned, per_level: perLevel }, animate) {
  * Everything is drawn in its final state first (puzzleLevelHtml), so with motion reduced,
  * or should any of this fail, the bar simply stands as it should.
  */
+/** A few sparks thrown out from a point of a layer (`fx`), in the given colors; `reach` in rem. */
+function fxSparks(fx, rem, x, y, colors, count, reach) {
+  for (let i = 0; i < count; i++) {
+    const dot = document.createElement("span");
+    dot.className = "pz-spark";
+    dot.style.cssText = `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;background:${colors[i % colors.length]}`;
+    fx.append(dot);
+    // (evenly round, each a little off its place, so no two bursts look alike)
+    const turn = (i / count) * Math.PI * 2 + ((i * 7) % 5) * 0.21,
+      far = reach * rem * (0.65 + ((i * 3) % 4) * 0.14);
+    dot.animate(
+      [
+        { transform: "translate(-50%, -50%) scale(1)", opacity: 1 },
+        { transform: `translate(calc(-50% + ${(Math.cos(turn) * far).toFixed(1)}px), calc(-50% + ${(Math.sin(turn) * far).toFixed(1)}px)) scale(0.2)`, opacity: 0 },
+      ],
+      { duration: 460 + (i % 3) * 70, easing: "cubic-bezier(0.15, 0.7, 0.3, 1)", fill: "forwards" },
+    ).finished.then(() => dot.remove(), () => dot.remove());
+  }
+}
 const PZ_LEVEL = { wait: 620, gap: 190, flight: 620, levelUp: 760 };
 function playPuzzleLevel(meter, progress) {
   const { total, earned, per_level: perLevel } = progress || {};
@@ -2290,25 +2670,7 @@ function playPuzzleLevel(meter, progress) {
       r = el.getBoundingClientRect();
     return { x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height };
   };
-  /** A few sparks thrown out from a point, in the given colors. */
-  const sparks = (x, y, colors, count, reach) => {
-    for (let i = 0; i < count; i++) {
-      const dot = document.createElement("span");
-      dot.className = "pz-spark";
-      dot.style.cssText = `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;background:${colors[i % colors.length]}`;
-      fx.append(dot);
-      // (evenly round, each a little off its place, so no two bursts look alike)
-      const turn = (i / count) * Math.PI * 2 + ((i * 7) % 5) * 0.21,
-        far = reach * rem * (0.65 + ((i * 3) % 4) * 0.14);
-      dot.animate(
-        [
-          { transform: "translate(-50%, -50%) scale(1)", opacity: 1 },
-          { transform: `translate(calc(-50% + ${(Math.cos(turn) * far).toFixed(1)}px), calc(-50% + ${(Math.sin(turn) * far).toFixed(1)}px)) scale(0.2)`, opacity: 0 },
-        ],
-        { duration: 460 + (i % 3) * 70, easing: "cubic-bezier(0.15, 0.7, 0.3, 1)", fill: "forwards" },
-      ).finished.then(() => dot.remove(), () => dot.remove());
-    }
-  };
+  const sparks = (x, y, colors, count, reach) => fxSparks(fx, rem, x, y, colors, count, reach);
   /** The bar gives under a point landing on it, and springs back. */
   const bump = (much = 1) =>
     track.animate(
@@ -3641,7 +4003,8 @@ function renderPuzzleTip() {
       localStorage.setItem(puzzleHelpKey(), "1");
     } catch {}
   }
-  const show = page === "room" && state?.puzzle && !state.spectator && !over && !prefs.hideTips && !puzzleHelpSeen() && sheetRoot.hidden;
+  // (not in a Puzzle Race: there is no time to read it)
+  const show = page === "room" && state?.puzzle && !state.puzzle.race && !state.spectator && !over && !prefs.hideTips && !puzzleHelpSeen() && sheetRoot.hidden;
   const gear = show ? board.el?.querySelector("[data-game-menu]") : null;
   if (!gear) {
     if (tip) tip.hidden = true;

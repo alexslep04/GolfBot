@@ -29,8 +29,9 @@ from collections import Counter
 from itertools import combinations, permutations
 from math import perm
 
-# the rules a puzzle may be about (the others need an opponent who moves)
-RULES = ("royal_pairs", "angel_numbers", "king_queen", "holdem", "v10", "tricky_straights",
+# the rules a puzzle may be about (the others need an opponent who moves; and J-J / Q-Q,
+# "royal_pairs", is not dealt: a puzzle about it can still be made by name, and solved)
+RULES = ("angel_numbers", "king_queen", "holdem", "v10", "tricky_straights",
          "ripped_five", "roman_fives", "suited_rows", "all_in_color")
 BP = (0, 1, -2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 10, 0)  # base Golf points by rank
 ROWS = ((0, 1, 2), (3, 4, 5))
