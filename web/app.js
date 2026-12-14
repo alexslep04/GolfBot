@@ -816,7 +816,7 @@ function queueLabel() {
 // the two queues: Ranked (a rated series of five) and Quick Play (casual games, one after
 // another, nothing at stake); a player waits in one at a time
 const QUEUE_NAMES = { ranked: "Ranked", quick: "Quick Play", race: "Puzzle Race" };
-const QUICK_PLAY_SUB = "Casual games, nothing at stake";
+const QUICK_PLAY_SUB = "Nothing at stake!";
 const RANKED_SUB = "Play a series, gain MMR!";
 /** Which queue the player is in, or has a match offered from: "Ranked" or "Quick Play". */
 function queueModeName(queue = presenceState.queue) {

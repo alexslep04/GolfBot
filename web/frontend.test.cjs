@@ -1892,7 +1892,7 @@ test('Quick Play sits under Play Ranked in Start a Game, with a queue, count and
   const html=h.run('startGameHtml()');
   const at=(mark)=>html.indexOf(mark);
   assert.ok(at('data-queue-toggle="ranked"')>0&&at('data-queue-toggle="ranked"')<at('data-queue-toggle="quick"')&&at('data-queue-toggle="quick"')<at('data-nav="solo"'),html);
-  assert.match(html,/class="btn c-s4 start-mode" data-queue-toggle="quick">[^]*?Quick Play<span class="sub" id="quick-sub">Casual games, nothing at stake<\/span>/);
+  assert.match(html,/class="btn c-s4 start-mode" data-queue-toggle="quick">[^]*?Quick Play<span class="sub" id="quick-sub">Nothing at stake!<\/span>/);
   assert.match(html,/id="quick-count" class="badge" hidden/);
   // (and Play Ranked says what it is, too)
   assert.match(html,/Play Ranked<span class="sub" id="queue-sub">Play a series, gain MMR!<\/span>/);
@@ -2381,6 +2381,8 @@ test('Puzzle Race: a limited-time button, a queue pill like the other queues, an
   assert.equal(pillAt({open:false,opens_in:5*3600+42*60+10,closes_in:8*86400,days:7}),'[unlock]<span>05:42:10</span>');
   assert.match(h.run('racePillHtml()'),/^<svg class="ico[^"]*"/);assert.equal(h.run('racePillHtml()').match(/<path d="([^"]*)"/)[1],h.run('glyph("lock.fill",12)').match(/<path d="([^"]*)"/)[1]);
   assert.equal(pillAt({open:false,opens_in:41*60+7,closes_in:8*86400,days:7}),'[unlock]<span>41:07</span>');
+  // (Play Solo and Play Puzzles say only their names: no line under them)
+  assert.match(h.run('startGameHtml()'),/data-nav="solo">[^]*?<span>Play Solo<\/span>[^]*?data-rule-puzzles>[^]*?<span>Play Puzzles<\/span>/);
   assert.deepEqual([h.run('raceWindowNow().open'),h.run('raceWindowNow().over')],[false,false]);
   // (pressed while locked, its button says how long in words)
   assert.deepEqual([4*3600+20*60+9,3600+60,3600,20*60+5,60,59].map((s)=>h.run(`raceUnlockWords(${s})`)),['4 hrs and 20 mins','1 hr and 1 min','1 hr and 0 mins','20 mins','1 min','less than a minute']);
