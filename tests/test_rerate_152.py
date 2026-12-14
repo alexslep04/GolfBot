@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -63,7 +64,9 @@ class Rerate152Tests(unittest.TestCase):
         payload = json.loads(self.service.db.execute("SELECT payload FROM matches WHERE id=?", (repair.MATCH,)).fetchone()[0])
         self.assertEqual(payload['rounds'][0]['game_rating'], GAME_ONE)
         self.assertEqual(payload['rounds'][-1]['mmr'], REDONE)
-        board = {row['id']: (row['mmr'], row['provisional'], row['wins'], row['losses']) for row in self.service.leaderboard()['pvp']}
+        # (the board as it stood then, in split 1: a later split would have started everyone over)
+        with patch('progression.time.time', return_value=repair.SERIES[1]):
+            board = {row['id']: (row['mmr'], row['provisional'], row['wins'], row['losses']) for row in self.service.leaderboard()['pvp']}
         self.assertEqual(board, {repair.NATHAN: (1135, False, 36, 29), repair.SPENCE: (1119, False, 16, 19)})
         # once: the second opening finds its mark and leaves everything alone
         self.assertIsNone(repair.run(self.service))

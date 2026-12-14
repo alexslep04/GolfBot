@@ -13,6 +13,11 @@ import splits
 from patches import PATCH_VERSION as PATCH  # one release label for the whole server
 
 GUESTS_ID = 'guests'  # the single row every guest shares on a leaderboard
+# The recap of a finished split (split_recap) is shown to each player once, as of this
+# revision of its numbers: raise it when they are corrected, and everyone gets their look
+# at it again. (2: a place was among everyone's own ratings, where a guest's lucky few
+# series could stand above an account the board, with its one Guest row, had first.)
+RECAP_REVISION = 2
 # Everyone has two Glicko-2 ratings: one moved by each Ranked series (their MMR,
 # which the PVP leaderboard ranks) and one moved by each Ranked game. Both start
 # over with each Ranked split (splits.py): the ratings table holds the split under
@@ -62,7 +67,11 @@ class Progression:
             # who has had their look at which finished split's recap (split_recap), so it is
             # shown once: on any device of an account, on this browser for a guest
             self.db.execute("""CREATE TABLE IF NOT EXISTS split_recaps_seen (
-                id TEXT NOT NULL, split INTEGER NOT NULL, seen_at REAL NOT NULL, PRIMARY KEY(id, split))""")
+                id TEXT NOT NULL, split INTEGER NOT NULL, seen_at REAL NOT NULL,
+                revision INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(id, split))""")
+            # (which revision of the recap they saw: a corrected one, RECAP_REVISION on, is shown again)
+            if 'revision' not in {row[1] for row in self.db.execute('PRAGMA table_info(split_recaps_seen)')}:
+                self.db.execute("ALTER TABLE split_recaps_seen ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
             columns = {row[1] for row in self.db.execute('PRAGMA table_info(progression_players)')}
             if 'solo_wins' not in columns:
                 for column in ('solo_wins', 'solo_draws', 'solo_losses'):
@@ -261,37 +270,25 @@ class Progression:
 
     def last_split(self, player_id):
         """How someone finished the last split they played a Ranked series in: {'number', 'mmr',
-        'rank' (among that split's rated players), 'provisional'}, or None for one who has not."""
+        'rank' (their place on that split's board, as it showed: see _place), 'provisional'}, or
+        None for one who has not."""
         now = time.time()
         with self.lock, self.db:
             self._turn_split(now)
-            row = self.db.execute("""SELECT split, rating, rd FROM ratings_history WHERE id=? AND kind='series'
+            row = self.db.execute("""SELECT split FROM ratings_history WHERE id=? AND kind='series'
                 AND wins+draws+losses > 0 ORDER BY split DESC LIMIT 1""", (player_id,)).fetchone()
             if row is None:
                 return None
-            split, rating, rd = row
-            ahead = self.db.execute("""SELECT COUNT(*) FROM ratings_history WHERE kind='series' AND split=?
-                AND wins+draws+losses > 0 AND (rating > ? OR (rating = ? AND id < ?))""", (split, rating, rating, player_id)).fetchone()[0]
-        return {'number': split, 'mmr': round(rating), 'rank': ahead + 1, 'provisional': rd > glicko.PROVISIONAL_RD}
+            board = self._split_board('ratings_history', row[0])
+        mine = next(entry for entry in board if entry['id'] == player_id)
+        return {'number': row[0], 'mmr': mine['mmr'], 'rank': self._place(board, mine), 'provisional': mine['provisional']}
 
-    def split_recap(self, player_id, now=None, preview=False):
-        """How the last finished Ranked split went, for the look back the first visit after it
-        gets: the split's number and when it ended, how many were on its board, its top three
-        as the board showed them (the guests as one row), how `player_id` finished (their
-        place among everyone rated, MMR and records; None for one who sat it out), the split
-        now under way, and whether they have seen this recap. None before a split has
-        finished, and for a split nobody played in. `preview` (a debug server) recaps the
-        split under way as if it had ended this moment, from the ratings as they stand."""
-        now = time.time() if now is None else now
-        with self.lock, self.db:
-            under_way = self._turn_split(now)
-            split = under_way if preview else under_way - 1
-            if split < 1:
-                return None
-            table = 'ratings' if preview else 'ratings_history'
-            rows = self.db.execute(f"""SELECT id, kind, label, rating, rd, wins, draws, losses FROM {table}
-                WHERE split=? AND wins+draws+losses > 0""", (split,)).fetchall()
-            seen = self.db.execute("SELECT 1 FROM split_recaps_seen WHERE id=? AND split=?", (player_id, split)).fetchone() is not None
+    def _split_board(self, table, split):
+        """Everyone who finished a Ranked series in a split, by MMR (under the lock): each with
+        their final numbers and both records, from `ratings` (the split under way) or
+        `ratings_history` (a finished one)."""
+        rows = self.db.execute(f"""SELECT id, kind, label, rating, rd, wins, draws, losses FROM {table}
+            WHERE split=? AND wins+draws+losses > 0""", (split,)).fetchall()
         players = {}
         for player, kind, label, rating, rd, wins, draws, losses in rows:
             players.setdefault(player, {'label': label})[kind] = (rating, rd, wins, draws, losses)
@@ -304,20 +301,53 @@ class Progression:
             board.append({'id': player, 'label': entry['label'], 'mmr': round(rating), 'provisional': rd > glicko.PROVISIONAL_RD,
                           'wins': wins, 'draws': draws, 'losses': losses, 'game_rating': round(game[0]),
                           'games': {'wins': game[2], 'draws': game[3], 'losses': game[4]}})
+        board.sort(key=lambda row: (-row['mmr'], row['id']))
+        return board
+
+    def _place(self, board, mine):
+        """Someone's place on a board as the page shows it (_combine_guests): an account's is
+        its row's, with the one Guest row where the guests' average puts it; a guest's own
+        numbers are folded into that row, so theirs is where they stand among the accounts.
+        (Among everyone's own numbers instead, a guest's lucky few series could put an account
+        a place below where the board had shown it all split.)"""
+        shown = self._combine_guests(board, False)
+        field = [row for row in shown if row['id'] != GUESTS_ID or mine['id'].startswith('account:')]
+        return 1 + sum(1 for row in field if (-row['mmr'], row['id']) < (-mine['mmr'], mine['id']))
+
+    def split_recap(self, player_id, now=None, preview=False):
+        """How the last finished Ranked split went, for the look back the first visit after it
+        gets: the split's number and when it ended, how many rows its board had, its top three
+        as the board showed them (the guests as one row), how `player_id` finished (their
+        place as that board gave it, see _place, MMR and records; None for one who sat it
+        out), the split now under way, and whether they have seen this recap (as its numbers
+        stand: RECAP_REVISION). None before a split has finished, and for a split nobody
+        played in. `preview` (a debug server) recaps the split under way as if it had ended
+        this moment, from the ratings as they stand."""
+        now = time.time() if now is None else now
+        with self.lock, self.db:
+            under_way = self._turn_split(now)
+            split = under_way if preview else under_way - 1
+            if split < 1:
+                return None
+            board = self._split_board('ratings' if preview else 'ratings_history', split)
+            seen = self.db.execute("SELECT 1 FROM split_recaps_seen WHERE id=? AND split=? AND revision>=?",
+                                   (player_id, split, RECAP_REVISION)).fetchone() is not None
         if not board:
             return None
-        board.sort(key=lambda row: (-row['mmr'], row['id']))
+        # the board as the page showed it: every guest in one "Guest" row (see _combine_guests)
+        shown = self._combine_guests(board, False)
         mine = next((row for row in board if row['id'] == player_id), None)
-        return {'number': split, 'ended_at': splits.ends_at(split), 'players': len(board),
-                'top': self._combine_guests(board, False)[:3],
-                'me': {**mine, 'rank': board.index(mine) + 1} if mine else None,
+        return {'number': split, 'ended_at': splits.ends_at(split), 'players': len(shown), 'top': shown[:3],
+                'me': {**mine, 'rank': self._place(board, mine)} if mine else None,
                 # the split that follows it (in a preview, the one after the split under way)
                 'next': splits.current(splits.ends_at(split)), 'seen': seen, 'preview': preview}
 
     def mark_split_recap_seen(self, player_id, split):
-        """The player has had their look at this split's recap: it is not shown to them again."""
+        """The player has had their look at this split's recap, as its numbers stand: it is not
+        shown to them again (until they are corrected: RECAP_REVISION)."""
         with self.lock, self.db:
-            self.db.execute("INSERT OR IGNORE INTO split_recaps_seen VALUES (?,?,?)", (player_id, int(split), time.time()))
+            self.db.execute("INSERT OR REPLACE INTO split_recaps_seen (id, split, seen_at, revision) VALUES (?,?,?,?)",
+                            (player_id, int(split), time.time(), RECAP_REVISION))
 
     def practice_result(self, event_id, identity, winner, patch=PATCH):
         """Record a human/bot game; consecutive draw two and later reset current."""

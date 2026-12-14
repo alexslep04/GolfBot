@@ -8,7 +8,7 @@ from unittest.mock import patch
 from accounts import Accounts
 from match_history import MatchHistory
 import splits
-from progression import PATCH, Progression
+from progression import PATCH, RECAP_REVISION, Progression
 
 
 A = {'id': 'account:one', 'kind': 'account', 'unique_name': 'one', 'display_name': 'One'}
@@ -472,13 +472,44 @@ class SplitTests(unittest.TestCase):
             # someone who sat the split out still sees how it finished
             nobody = self.service.split_recap('account:nobody')
             self.assertEqual((nobody['me'], nobody['players'], len(nobody['top'])), (None, 2, 2))
-            # seen once, by that player, for that split
+            # seen once, by that player, for that split...
             self.service.mark_split_recap_seen(A['id'], 1)
             self.assertTrue(self.service.split_recap(A['id'])['seen'])
             self.assertFalse(self.service.split_recap(B['id'])['seen'])
+            # ...until its numbers are corrected (RECAP_REVISION raised): then they get their look again
+            with patch('progression.RECAP_REVISION', RECAP_REVISION + 1):
+                self.assertFalse(self.service.split_recap(A['id'])['seen'])
+                self.service.mark_split_recap_seen(A['id'], 1)
+                self.assertTrue(self.service.split_recap(A['id'])['seen'])
+            self.assertTrue(self.service.split_recap(A['id'])['seen'])  # (a later look counts for the earlier numbers)
         # a split nobody played in has no recap
         with patch('progression.time.time', return_value=self.turn + 14 * 86400 + 60):
             self.assertIsNone(self.service.split_recap(A['id']))
+
+    def test_a_place_is_the_boards_not_one_among_everyones_own_ratings(self):
+        # On the board every guest is one "Guest" row, ranked by the guests' average: a place (in a
+        # recap, and the last split's on a profile) is where that board put you, so a guest's lucky
+        # few series never push an account below the place the board showed it all split.
+        D = {'id': 'account:four', 'kind': 'account', 'unique_name': 'four', 'display_name': 'Four'}
+        G = {'id': 'browser:' + 'g' * 32, 'kind': 'guest', 'display_name': 'Guest'}
+        H = {'id': 'browser:' + 'h' * 32, 'kind': 'guest', 'display_name': 'Guest'}
+        with patch('progression.time.time', return_value=self.turn - 3600):
+            self.service.rate_series('s1', [A, D], 0)  # A 1162, D 838
+            self.service.rate_series('s2', [G, H], 0)  # G 1162, H 838...
+            self.service.rate_series('s3', [G, H], 0)  # ...and G above A, on their own numbers
+            raw = self.service.leaderboard(PATCH, combine_guests=False)['pvp']
+            self.assertEqual([row['id'] for row in raw], [G['id'], A['id'], D['id'], H['id']])
+            self.assertGreater(raw[0]['mmr'], raw[1]['mmr'])
+        with patch('progression.time.time', return_value=self.turn + 60):
+            recap = self.service.split_recap(A['id'])
+            # the board: A first, the guests as one row on their average, then D
+            self.assertEqual([row['id'] for row in recap['top']], [A['id'], 'guests', D['id']])
+            self.assertEqual((recap['players'], recap['me']['rank']), (3, 1))
+            self.assertEqual(self.service.last_split(A['id'])['rank'], 1)
+            self.assertEqual((self.service.split_recap(D['id'])['me']['rank'], self.service.last_split(D['id'])['rank']), (3, 3))
+            # a guest's place is where their own numbers stand among the accounts
+            self.assertEqual((self.service.split_recap(G['id'])['me']['rank'], self.service.last_split(G['id'])['rank']), (1, 1))
+            self.assertEqual((self.service.split_recap(H['id'])['me']['rank'], self.service.last_split(H['id'])['rank']), (3, 3))
 
     def test_ratings_from_before_splits_belong_to_the_first(self):
         # a live database from before: a ratings table with no split column, with ratings in it
