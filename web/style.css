@@ -7968,35 +7968,21 @@ button:disabled > .haptic-switch {
 }
 /* the end of a Ranked split (splitRecapSheet): the headline, the top three as rows of the
    board (the winner's in yellow, then silver and bronze), your own split in a blue card with
-   its three tiles, and On to the next split at the foot. It takes the whole screen: the
-   sheet fills it edge to edge, with no rounded top or border, its content down the middle
-   (no wider than a sheet, on a wide screen), the headline and the next-split line sharing
-   whatever room is over and under it, and the button at the foot; too tall for the screen,
-   it scrolls like any sheet */
+   its three tiles, and On to the next split at the foot */
+/* It comes up higher than other sheets: to just under the Golf logo (the top bar's height
+   under the status bar, and a little gap), so the page's head still shows over it. Its cap is
+   a share of the screen the sheet is fixed to, the same measure its bottom is set from, so its
+   top lands there whatever the screen's height; shorter content (a split sat out) stays shorter. */
 .split-sheet {
-  position: fixed;
-  inset: 0 0 calc(-1 * var(--sheet-tail));
-  max-width: none;
-  max-height: none;
-  border: 0;
-  border-radius: 0;
-  padding-top: max(2.4rem, env(safe-area-inset-top) + 1.2rem);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.split-sheet > * {
-  flex: none;
-  width: 100%;
-  max-width: 44.8rem;
+  max-height: calc(100% - max(1.6rem, env(safe-area-inset-top)) - 7.4rem + var(--sheet-tail));
 }
 /* (the headline on one line, centered: "You made the podium!" at most; a sheet's heading
    otherwise floats left of where its Close button would be, and this sheet has none) */
 .split-sheet .claim-head > h2 {
   float: none;
   width: 100%;
-  max-width: 44.8rem;
-  margin: auto 0 0.6rem;
+  max-width: none;
+  margin: 0 0 0.6rem;
   font-size: 2.6rem;
   white-space: nowrap;
   text-align: center;
@@ -8040,7 +8026,7 @@ button:disabled > .haptic-switch {
 /* (in the sheet's text color, not the pale green a sheet's hints take: it has to read
    against the sheet) */
 .split-sheet .split-next {
-  margin: 1.6rem 0 auto;
+  margin: 1.6rem 0 0;
   text-align: center;
   color: var(--ct);
   font-weight: 600;
