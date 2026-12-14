@@ -76,8 +76,9 @@ class ModifierCountTests(unittest.TestCase):
         parts = modifier_data(game, visible_only=False)["subrule_activations"]
         self.assertEqual(parts[0], ["all_in_color:red", "angel_numbers:777", "holdem:straight",
                                     "suited_rows:red", "tricky_straights:down", "tricky_straights:up"])
-        # K♠ over Q♦ differs in color; and the bonus swap is kept as it happened
-        self.assertEqual(parts[1], ["king_queen:mixed", "royal_pairs:queens"])
+        # K♠ over Q♦ differs in color; the bonus swap is kept as it happened; and the hand
+        # ended with a Queen in it (for the Silly Goose flag: see scoring.final_hand_keys)
+        self.assertEqual(parts[1], ["king_queen:mixed", "royal_pairs:queen_kept", "royal_pairs:queens"])
         # a face-up row of three earns its Angel number, part and all
         game.players[0] = layout([9, 9, 9, 2, 3, 4], "SHDCSH")
         game._update_combos()

@@ -26,6 +26,7 @@ class MatchHistory:
         self.connection = sqlite3.connect(str(path), check_same_thread=False)
         self.lock = threading.Lock()
         self.saves = 0  # matches saved (or cleared) since opening: a key for what is worked out from them
+        self.milestone_saves = 0
         with self.connection:
             self.connection.execute("CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, host TEXT NOT NULL, guest TEXT, updated REAL NOT NULL, payload TEXT NOT NULL)")
             self.connection.execute("CREATE INDEX IF NOT EXISTS matches_host ON matches(host)")
@@ -33,6 +34,8 @@ class MatchHistory:
             self.connection.execute('CREATE TABLE IF NOT EXISTS match_seats (match_id TEXT NOT NULL, seat INTEGER NOT NULL, browser TEXT NOT NULL, PRIMARY KEY(match_id, seat))')
             self.connection.execute('CREATE TABLE IF NOT EXISTS history_meta (key TEXT PRIMARY KEY, value REAL NOT NULL)')
             self.connection.execute('CREATE TABLE IF NOT EXISTS tournaments (id TEXT PRIMARY KEY, finished_at REAL, payload TEXT NOT NULL)')
+            self.connection.execute('''CREATE TABLE IF NOT EXISTS flag_milestones (
+                player TEXT NOT NULL, flag TEXT NOT NULL, earned_at REAL NOT NULL, PRIMARY KEY(player, flag))''')
             # Older hosts may still have a pre-reset series in memory. Prevent
             # those summaries from repopulating the database after a reset.
             for event in ('INSERT', 'UPDATE'):
@@ -52,7 +55,11 @@ class MatchHistory:
                     self.connection.execute("UPDATE matches SET payload=? WHERE id=?", (json.dumps(match), match_id))
 
     def save(self, room, abandoned=False):
-        if not room.history or getattr(room, "bot_seats", None):  # debug bot tables are never saved
+        if getattr(room, "bot_seats", None) or getattr(room, "tutorial", False):  # debug bot tables and the Tutorial are never saved
+            return
+        # (a series voided before a game was finished is still written down, as the void:
+        # see flags.voided_series)
+        if not room.history and not getattr(room, "voided", False):
             return
         payload = {
             "id": room.match_id, "lobby_name": room.name, "names": list(room.names),
@@ -63,6 +70,12 @@ class MatchHistory:
             # each seat's avatar (Match history draws them; older matches have none)
             "avatars": list(getattr(room, 'avatars', None) or []),
             "rated": bool(getattr(room, 'rated', False)),
+            # Quick Play: casual games from its queue (saved and shown, counted in stats,
+            # kept out of records, leaderboards and streaks)
+            "quick": bool(getattr(room, 'quick', False)),
+            # a Ranked series both players agreed to void, and when
+            "voided": bool(getattr(room, 'voided', False)),
+            "voided_at": getattr(room, 'voided_at', None),
             # a tournament match says which tournament and round it was
             "tournament": ({key: tournament.get(key) for key in ('id', 'name', 'label', 'match')}
                            if (tournament := getattr(room, 'tournament', None)) else None),
@@ -72,7 +85,7 @@ class MatchHistory:
             "series_leaders": room.series_leaders,
             "rounds": room.history,
             "points": room.points,
-            "last_game_ended_at": max(result.get('ended_at', room.started_at) for result in room.history),
+            "last_game_ended_at": max((result.get('ended_at', room.started_at) for result in room.history), default=room.started_at),
         }
         self.saves += 1  # (what has been worked out from the saved matches is out of date)
         with self.lock, self.connection:
@@ -111,9 +124,10 @@ class MatchHistory:
     def for_browser(self, token, limit=100, offset=0, kind=None, mine=False):
         """List everyone's matches (or with `mine`, only this browser's); identify the viewer's seat only if they played."""
         key = browser_key(token)
-        where, params = self.KINDS.get(kind, ''), []
+        # (a series voided before a game was finished is saved as the void alone: nothing to list)
+        where, params = (self.KINDS.get(kind, '') or "WHERE 1") + " AND json_array_length(json_extract(payload, '$.rounds')) > 0", []
         if mine:
-            where = (where + " AND " if where else "WHERE ") + "(host=? OR guest=? OR id IN (SELECT match_id FROM match_seats WHERE browser=?))"
+            where += " AND (host=? OR guest=? OR id IN (SELECT match_id FROM match_seats WHERE browser=?))"
             params = [key, key, key]
         with self.lock:
             rows = self.connection.execute("SELECT id, host, guest, payload FROM matches " + where + " ORDER BY COALESCE(json_extract(payload, '$.last_game_ended_at'), (SELECT MAX(json_extract(value, '$.ended_at')) FROM json_each(json_extract(payload, '$.rounds'))), updated) DESC, updated DESC, id LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
@@ -171,6 +185,25 @@ class MatchHistory:
 
     def stats_results(self):
         return self.results()
+
+    def save_flag_milestones(self, player, flags, earned_at):
+        with self.lock, self.connection:
+            before = self.connection.total_changes
+            self.connection.executemany('INSERT OR IGNORE INTO flag_milestones VALUES (?, ?, ?)',
+                                        ((player, flag, earned_at) for flag in flags))
+            if self.connection.total_changes != before:
+                self.milestone_saves += 1
+
+    def flag_milestones(self, player=None):
+        with self.lock:
+            if player is not None:
+                rows = self.connection.execute('SELECT flag, earned_at FROM flag_milestones WHERE player=?', (player,))
+                return dict(rows)
+            rows = self.connection.execute('SELECT player, flag, earned_at FROM flag_milestones')
+            earned = {}
+            for owner, flag, at in rows:
+                earned.setdefault(owner, {})[flag] = at
+            return earned
 
     def clear_history(self):
         """Explicit local maintenance only; never exposed as a public endpoint."""

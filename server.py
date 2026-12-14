@@ -32,7 +32,7 @@ from copy import copy
 from game import Card, GolfGame, Rules, RULE_OPTIONS, Slot, upgrade_rule_values, rules_from
 from rule_help import load_rule_help
 from match_history import MatchHistory
-from progression import Progression
+from progression import Progression, GUESTS_ID
 import practice_save
 from player_stats import build_stats
 from records import build_records, held_records, personal_records, player_card
@@ -48,6 +48,7 @@ from avatars import AVATARS, BOT_AVATAR, PUZZLE_BOT_AVATAR, DEFAULT_AVATAR, cata
 from tournament import FORMAT_NAMES, MAX_ENTRANTS, Tournament
 import puzzle as daily_puzzle
 import rule_puzzles
+import puzzle_race
 import flags as achievements
 from claims import FlagClaims
 from friends import Friends
@@ -90,6 +91,23 @@ class VersionedStatic(StaticFiles):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 
+
+EMOTE_HASHES = {}  # file name -> ((modified, size), content hash): hashed again only when the file changes
+
+
+def emote_versions():
+    """Each emote picture's content hash, by emote id: the page hands these to the
+    app (boot-data), which asks for the pictures by versioned URL, so changed
+    artwork is fetched at once rather than when a browser's cached copy runs out."""
+    versions = {}
+    for picture in sorted((ROOT / "web" / "emotes").glob("*.png")):
+        stat = picture.stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        if EMOTE_HASHES.get(picture.name, (None, None))[0] != stamp:
+            EMOTE_HASHES[picture.name] = (stamp, sha256(picture.read_bytes()).hexdigest()[:16])
+        versions[picture.stem] = EMOTE_HASHES[picture.name][1]
+    return versions
+
 # Your Deck: the custom design each player has on each card ({"AS": "hole-in-one"}), by
 # player, kept while the server runs (each browser sends its own again when it opens).
 # A card in someone's hand wears their design; the top discard, the design of whoever
@@ -116,7 +134,7 @@ DECK_CARD = re.compile(r"^(A|[2-9]|10|J|Q|K)[SHDC]$")
 DECK_SKIN = re.compile(r"^[a-z0-9-]{1,32}$")
 # the card designs every server offers (Your Deck); the colored ones in web/board.js
 # CARD_SKINS are a debug server's only, and any other server turns them away
-PUBLIC_DECK_SKINS = {"ripped-5d"}
+PUBLIC_DECK_SKINS = {"ripped-5d", "goose-qs", "goose-qc", "goose-qh", "goose-qd"}
 
 
 class Deck(BaseModel):
@@ -139,7 +157,8 @@ class Emote(BaseModel):
     emote: Literal["unamused", "shocked", "laughing", "cackling", "nervous",
                    "pogcat", "woah", "what", "giveheart", "crocscreech", "poop",
                    "thanks", "oops", "wow", "save", "ofc", "luck", "tempo", "ranked", "rushing", "dragging",
-                   "isit", "gg", "brb", "wellplayed", "goodswap", "locked", "doyouknow", "freemmr"]
+                   "isit", "gg", "brb", "wellplayed", "goodswap", "locked", "doyouknow", "gtg", "goat", "freemmr",
+                   "shouldveknown", "study"]
 
 
 DEBUG_EMOTES = {"freemmr"}  # ("Free MMR!") a debug server's only: any other turns them away
@@ -212,6 +231,12 @@ class Join(BaseModel):
 
 class Presence(Join):
     visible: bool = False  # the page is in front of the player, not in a background tab
+
+
+class QueueJoin(Join):
+    # which queue: Ranked (a rated series of five) or Quick Play (casual games, one after
+    # another, nothing at stake). A player waits in one of the two at a time.
+    mode: Literal["ranked", "quick"] = "ranked"
 
 
 class FriendRequest(BaseModel):
@@ -396,6 +421,17 @@ class Room:
 
     practice: bool = False
     rated: bool = False
+    # Quick Play: two people from its queue, playing casual games one after another for as
+    # long as they like (a running total, no series, nothing rated; leaving costs nothing)
+    quick: bool = False
+    # a Ranked series both players agreed to void, and when (saved with it, even one voided
+    # before a game was finished: that is what the Rain check flag is earned by)
+    voided: bool = False
+    voided_at: float | None = None
+    # the Tutorial: one plain game against Golfbot that teaches the basics, with a coach over the
+    # table (see tutorial_start and tutorial_deal); only achievement milestones are saved.
+    tutorial: bool = False
+    tutorial_flag_store: MatchHistory | None = None
     progression: object = None
     progression_players: list = field(default_factory=list)
     practice_account: str | None = None
@@ -640,7 +676,7 @@ class Room:
                 self.rules, self.house_version = current, HOUSE_VERSION
         self.void_offer = None
         self.void_offered = [False, False]
-        if self.rated or self.tournament:
+        if self.rated or self.tournament or self.quick:
             self.disconnected = [None if self.clients.get(token) else time.time() for token in self.seats]
         round_index = len(self.history)
         first = (0 if self.first == "host" else 1 if self.first == "guest" else
@@ -654,6 +690,8 @@ class Room:
             first = order[0]
         self.game = GolfGame(rules=self.rules, multiplayer=not self.solo, first_player=first,
                              player_count=len(self.seats), turn_order=order)
+        if self.tutorial:
+            tutorial_deal(self.game)
         self.status = "playing"
         self.ready = [False] * len(self.seats)
         if self.solo:
@@ -724,9 +762,16 @@ class Room:
         last["played_parts"] = told.get("parts")
         last["better"] = slip["best"] if slip else None
         last.update({key: told.get(key) for key in ("top", "place", "moves", "value")})
+        race = self.puzzle.get("race")
+        if race:
+            # (a Puzzle Race's puzzle scores in the race, and is not kept with the player's own)
+            last["race_points"] = race.score(self.seats[0], last["best"], last["top3"], time.time())
+            self.puzzle["last"] = last
+            return
         try:
             self.puzzle_store.record(self.puzzle["player"], spec["rule"], last["best"], last["top3"], last["loss"])
             last["stats"] = self.puzzle_store.stats(self.puzzle["player"])
+            last["progress"] = rule_puzzles.level_progress(last["stats"]["all"], last)
         except Exception:
             log.exception("Could not record the rule puzzle at table %s", self.id)
         self.puzzle["last"] = last
@@ -756,7 +801,8 @@ class Room:
         self.game._record_scoring_effects()
         leaders = [p for p, score in enumerate(scores) if score == min(scores)]
         winner = leaders[0] if len(leaders) == 1 else None
-        kind = "tournament" if self.tournament else "ranked" if self.rated else "solo" if self.solo else self.game_type
+        kind = ("tournament" if self.tournament else "ranked" if self.rated else "quick" if self.quick
+                else "solo" if self.solo else self.game_type)
         log.info("Table %s (%s) game %d over after %d turns: %s; winner: %s", self.id, kind, len(self.history) + 1,
                  self.game.turns, ", ".join(f"{name} {score}" for name, score in zip(self.names, scores)),
                  self.names[winner] if winner is not None else "tied")
@@ -818,6 +864,11 @@ class Room:
         try:
             if self.debug_edited:
                 pass  # cards were changed by hand: no stats, streak or history
+            elif self.tutorial_flag_store and (player := (self.participants[0] or {}).get("id")):
+                flags = [achievements.TUTORIAL_COMPLETE]
+                if winner == 1:
+                    flags.append(achievements.TUTORIAL_LOSS)
+                self.tutorial_flag_store.save_flag_milestones(player, flags, ended_at)
             elif self.progression:
                 event_id = self.match_id + ':' + str(len(self.history))
                 if self.rated:
@@ -840,8 +891,10 @@ class RulePuzzleMaker:
     """Rule puzzles, made and checked a few ahead (see rule_puzzles.generate), so the next
     one is there when it is asked for. They are made in a process of their own, one at a
     time; the rules come round in a shuffled order, each once before any comes again.
-    (With none kept ahead, a store in memory as the tests use, each is made as it is asked for.)"""
-    AHEAD = 8
+    (With none kept ahead, a store in memory as the tests use, each is made as it is asked for.)
+    The bank is deep enough to deal a Puzzle Race from (see puzzle_race.py): its players go
+    through puzzles far faster than they can be made, so a race draws on what is ready."""
+    AHEAD = 32
 
     def __init__(self, ahead=AHEAD):
         self.ahead, self.ready, self.pool, self.filling, self.bag = ahead, deque(), None, None, []
@@ -952,6 +1005,8 @@ class Store:
         self.puzzle_maker = PuzzleMaker(self.puzzles, 1 if str(history_path) == ":memory:" else daily_puzzle.CANDIDATES)
         self.rule_puzzles = rule_puzzles.PuzzleResults(self.history)
         self.rule_puzzle_maker = RulePuzzleMaker(ahead=0 if str(history_path) == ":memory:" else RulePuzzleMaker.AHEAD)
+        # Puzzle Races, gathering, under way or just over: {id: puzzle_race.Race}
+        self.races = {}
         self.friends = Friends(self.history)
         self.friends_changed = 0  # friends made or lost since the server started (see watch_records)
         # which flags each player has pressed Claim on (the first server with claims
@@ -965,6 +1020,8 @@ class Store:
         self.invitations = {}
         self.tournaments = {}
         self.queue = {}
+        # which queue each waiting player is in: "ranked" or "quick" (see QueueJoin)
+        self.queue_modes = {}
         self.queue_offers = {}
         self.queue_results = {}
         self.queue_notices = {}
@@ -1154,8 +1211,8 @@ def bot_reaction(room, game, before):
     (lower scores win). A big swing toward Golfbot gets a laugh; one against it
     gets shock when the lead changes hands, nerves when it is only closing in.
     """
-    if not room.solo or before is None or room.game is not game or game.phase == "setup":
-        return None
+    if not room.solo or room.tutorial or before is None or room.game is not game or game.phase == "setup":
+        return None  # (the Tutorial's Golfbot keeps quiet)
     if time.time() - room.reaction_at < REACTION_COOLDOWN:
         return None
     after = showing_scores(game)
@@ -1180,6 +1237,7 @@ def public_room(room):
             "series_mode": room.series_mode, "game_type": room.game_type, "capacity": room.capacity,
             "score_preview": room.shows_previews, "show_odds": room.shows_odds,
             "patch": room.patch, "avatars": room.avatars, "practice": room.practice, "rated": room.rated,
+            "quick": room.quick, "tutorial": room.tutorial,
             "rematch_votes": sorted(room.rematch_votes),
             "tournament": room.tournament, "ai_match": room.ai_match}
 
@@ -1191,6 +1249,11 @@ def message(room, viewer):
     if room.status == "closed":
         if room.tournament:
             return "This match is over. The bracket has the result, and your next match if there is one."
+        if room.quick:
+            # (to the one who was away too long, the table closed under them; to the other, their opponent left)
+            if isinstance(viewer, int) and viewer < len(room.departed) and room.departed[viewer]:
+                return "You were away a while, so this table closed. Nothing is lost by it."
+            return "Your opponent left. Play again against someone else, or exit to the menu."
         return "The other player left. Return to the menu to find a new table."
     if game is None:
         return "The host starts with at least three players." if room.game_type == 'many' else "Waiting for a second player. The game starts when they join."
@@ -1307,7 +1370,7 @@ def snapshot(room, token, watch=False):
              "player_ids": [(profile or {}).get("id") for profile in room.participants],
              # each seat's custom card designs (Your Deck), to draw their cards in
              "skins": [DECK_SKINS.get((profile or {}).get("id")) or {} for profile in room.participants],
-             "streak": room.streak if room.solo and not room.practice and not room.tournament and not room.puzzle else None,
+             "streak": room.streak if room.solo and not room.practice and not room.tournament and not room.puzzle and not room.tutorial else None,
              "round": len(room.history) + (0 if room.round_recorded else 1),
              "connected": [p in room.bot_seats or room.local or room.ai_match or (bool(room.clients.get(seat)) if seat else room.solo and p == 1) for p, seat in enumerate(room.seats)],
              "local": room.local,
@@ -1328,6 +1391,11 @@ def snapshot(room, token, watch=False):
         state["puzzle"] = {"kind": "move", **rule_puzzles.public(spec), "count": room.puzzle.get("count", 1),
                            "last": room.puzzle.get("last")}
         state["round"] = room.puzzle.get("count", 1)
+        if room.puzzle.get("race"):
+            # (a Puzzle Race: everyone's points, and how long is left; and what its players are
+            # saying, each from a table of their own)
+            state["puzzle"]["race"] = room.puzzle["race"].view(room.seats[0], time.time())
+            state["emotes"] = room.puzzle["race"].emotes_for(room.seats[0], time.time())
     elif room.puzzle:
         store = room.puzzle_store
         day = room.puzzle["day"]
@@ -1382,6 +1450,7 @@ def snapshot(room, token, watch=False):
         last_move = room.names[0] + last_move[3:]
     elif last_move.startswith("Opponent "):
         last_move = room.names[1] + last_move[8:]
+    undealt = room.tutorial and game.phase == "setup"
     state["game"] = {
         "phase": game.phase, "current": game.current, "decision_player": game.decision_player,
         "first_player": game.first_player, "final_turn": game.is_final_turn, "ending": game.finisher is not None,
@@ -1393,7 +1462,10 @@ def snapshot(room, token, watch=False):
         "up_in": game.up_in,
         "players": [[{"visible": slot.visible,
                       "card": card_view(slot.card) if slot.visible else None} for slot in layout] for layout in game.players],
-        "draw_count": len(game.draw_pile), "discard": card_view(game.discard_pile[-1]),
+        # (the Tutorial's first discard is not chosen until the opening flips are in, see
+        # tutorial_match_discard: until then the pile is empty and the card still on the go-fish
+        # pile, so the table sees it turned over to start play, not one card become another)
+        "draw_count": len(game.draw_pile) + undealt, "discard": None if undealt else card_view(game.discard_pile[-1]),
         "held": card_view(game.held_card) if game.held_card else None,
         # (whose design the top discard wears: who put it there)
         "discard_owner": getattr(game, "discard_owner", None),
@@ -1480,12 +1552,66 @@ def enforce_clock(room, tick=1.0, now=None):
     return True
 
 
+# The Tutorial's deal, the same every time (see tutorial_deal). Your hand is low, and every
+# rank in it has spares in the pile, so whichever two cards you flip the top discard can be
+# made to pair one of them (tutorial_match_discard). Golfbot's hand is high, and it keeps it:
+# at the Tutorial's table it draws a card and throws it away each turn (see bot_loop), so you
+# win once the cards are turned over. The pile's top runs Golfbot's draw, then yours, and so
+# on, with Kings for you.
+TUTORIAL_HAND = ["6S", "3H", "AC", "4D", "5S", "2H"]
+TUTORIAL_BOT_HAND = ["QS", "JD", "10C", "9S", "8D", "7C"]
+TUTORIAL_DISCARD = "6D"
+TUTORIAL_DRAWS = ["JH", "KS", "QD", "KH", "10H", "KC", "9C", "KD", "8H", "AD", "7D", "2C"]  # the top first
+
+
+def tutorial_card(text):
+    """A card from "6S", "10C" or "KH"."""
+    return Card({"A": 1, "J": 11, "Q": 12, "K": 13}.get(text[:-1]) or int(text[:-1]), text[-1])
+
+
+def tutorial_deal(game):
+    """Deal the Tutorial's table: the hands, discard and top of the pile above, the rest of
+    the deck under them in one fixed order, and Golfbot's opening flips the same each time."""
+    scripted = TUTORIAL_HAND + TUTORIAL_BOT_HAND + [TUTORIAL_DISCARD] + TUTORIAL_DRAWS
+    held = {(card.rank, card.suit) for card in map(tutorial_card, scripted)}
+    rest = sorted((card for card in game.draw_pile + game.discard_pile + [slot.card for layout in game.players for slot in layout]
+                   if (card.rank, card.suit) not in held), key=lambda card: (card.rank, card.suit))
+    random.Random(7).shuffle(rest)
+    game.players = [[Slot(tutorial_card(text)) for text in TUTORIAL_HAND], [Slot(tutorial_card(text)) for text in TUTORIAL_BOT_HAND]]
+    game.discard_pile = [tutorial_card(TUTORIAL_DISCARD)]
+    game.draw_pile = rest + [tutorial_card(text) for text in reversed(TUTORIAL_DRAWS)]  # (the top is the end)
+    game.rng = random.Random(7)
+
+
+def tutorial_match_discard(game):
+    """The Tutorial's table once the opening cards are up: the top discard is made to match one
+    of the player's face-up cards (one whose column partner is still face down, where there is
+    one), so the first lesson, a pair that cancels to nothing, is there to take. The match comes
+    from the bottom of the pile, so the draws scripted at its top stay where they are."""
+    hand = game.players[0]
+    up = [i for i, slot in enumerate(hand) if slot.visible]
+    partner = lambda i: i + 3 if i < 3 else i - 3
+    for i in [i for i in up if not hand[partner(i)].visible] + up:
+        rank = hand[i].card.rank
+        if game.discard_pile[-1].rank == rank:
+            break
+        match = next((card for card in game.draw_pile if card.rank == rank), None)
+        if match is not None:
+            game.draw_pile.remove(match)
+            game.draw_pile.insert(0, game.discard_pile.pop())  # (the discard dealt goes to the bottom)
+            game.discard_pile.append(match)
+            break
+
+
 def apply_move(room, token, move):
     room.expire_offer()
     if room.void_offer:
         raise HTTPException(409, "Respond to the pending offer before continuing play.")
     if room.tournament and move.action == "rematch":
         raise HTTPException(409, "A tournament match is played once.")
+    if room.quick and move.action == "rematch":
+        # (Quick Play has no series to start over: the next game deals once both are ready)
+        raise HTTPException(409, "Quick Play goes on game by game: the next deals when both players are ready.")
     if move.version != room.version:
         raise HTTPException(409, "The table changed. Please try your action again.")
     if token not in room.seats:
@@ -1551,6 +1677,8 @@ def apply_move(room, token, move):
         waited = time.time() - since if since else 0
         if move.action == "flip" and game.phase == "setup":
             game.opening_reveal(seat, move.index)
+            if room.tutorial and game.phase == "choose":
+                tutorial_match_discard(game)
         elif move.action in ("set_rule", "set_rules"):
             if not room.solo or room.tournament or seat != 0 or game.phase != "setup":
                 raise HTTPException(403, "Lobby rules stay fixed during a match.")
@@ -1801,6 +1929,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         return {"username": session.username, "room_id": session.room_id if session.room_id in store.rooms else None,
                 "avatar": session.avatar, "account": session.account, "google_client_id": google_client_id,
                 "csrf_token": session.csrf_token, "google_nonce": session.google_nonce, "patch": PATCH_VERSION,
+                # the Puzzle Race, a limited-time mode: when it is released, and when it goes
+                "race_window": puzzle_race.window(time.time(), debug_mode()),
                 # this player's own stats profile: their account, or this browser as a guest
                 "player_id": 'account:' + session.account['id'] if session.account else 'browser:' + browser_id(session),
                 # a signed-in player's settings follow them (None until they save any)
@@ -2068,12 +2198,26 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         try:
             while True:
                 # a Beggars guess holds up the player's own flip, so it comes quickly
-                await asyncio.sleep(0.1 if room.game and room.game.phase == "guess" else 0.45)
+                # (the Tutorial's Golfbot takes its time, so its turn can be watched)
+                await asyncio.sleep(0.1 if room.game and room.game.phase == "guess" else 1.1 if room.tutorial else 0.45)
                 async with room.lock:
                     game = room.game
                     if room.id not in store.rooms or room.status != "playing" or (room.practice and not room.clients.get(room.seats[0])) or game.phase == "setup" or game.decision_player != 1:
                         return
                     version = room.version
+                    if room.tutorial:
+                        # the Tutorial's Golfbot keeps the hand it was dealt: it draws a card and throws
+                        # it away, every turn (so the lessons, and the result, are the same each time),
+                        # one step a tick so that the player sees it take a turn at all
+                        if game.phase == "choose":
+                            game.draw()
+                        else:
+                            game.discard()
+                        room.track_scores()
+                        room.record_result()
+                        room.version += 1
+                        await broadcast(room)
+                        continue
                     position = public_position(game)
                     position._root_actions = set(legal_actions(game))
                     before = showing_scores(game)
@@ -2732,8 +2876,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         for record in boards['records'].values():
             if isinstance(record, dict) and record.get('id') in avatars:
                 record['avatar'] = avatars[record['id']]
+        # Puzzles: everyone's Rule Puzzle level, the guests as one row (the highest among them)
+        boards['puzzles'] = await asyncio.to_thread(puzzle_board)
         # (signed-in players as they are now: their display name and avatar)
-        holders = [row for row in boards['pvp'] + boards['solo']] + [record for record in boards['records'].values() if isinstance(record, dict)]
+        holders = [row for row in boards['pvp'] + boards['solo'] + boards['puzzles']] + [record for record in boards['records'].values() if isinstance(record, dict)]
         now = current_looks([row.get('id') for row in holders])
         for row in holders:
             if row.get('id') in now:
@@ -2741,12 +2887,23 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 row['label'] = name or row.get('label')
                 row['avatar'] = avatar or row.get('avatar')
         # and each ranked player's, beside their name on the boards
-        for row in boards['pvp'] + boards['solo']:
+        for row in boards['pvp'] + boards['solo'] + boards['puzzles']:
             row.setdefault('avatar', avatars.get(row.get('id')) or (DEMO_AVATARS.get(row.get('label')) if str(row.get('id')).startswith('demo:') else None))
         # the viewer's own best at each, shown under its card
         me = 'account:' + session.account['id'] if session.account else 'browser:' + browser_id(session)
         boards['personal'] = await asyncio.to_thread(personal_records, results, ratings, me, record_extras(me))
         return boards
+
+    def puzzle_board():
+        """The Puzzles board: each signed-in player with Rule Puzzle points, by level (see
+        rule_puzzles.PuzzleResults.board), and one "Guest" row for the guests: the one of them
+        furthest along, as the Solo board shows the best streak any guest holds."""
+        rows = store.rule_puzzles.board()
+        board = [{**row, 'label': 'Player'} for row in rows if row['id'].startswith('account:')]
+        guests = [row for row in rows if not row['id'].startswith('account:')]
+        if guests:
+            board.append({**guests[0], 'id': GUESTS_ID, 'label': 'Guest', 'guests': len(guests)})
+        return sorted(board, key=lambda row: (-row['points'], row['at'] or 0, row['id']))
 
     def record_extras(player=None):
         """What the records need that saved games cannot say (with `player`, for their own bests too)."""
@@ -2799,6 +2956,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         profile['solo_streak'] = profile['best_solo_streak'] = max((best[0] if best else 0) or 0, profile['current_solo_streak'])
         # how they finished the last Ranked split they played in (None before a split has ended)
         profile['last_split'] = await asyncio.to_thread(store.progression.last_split, player)
+        # their Rule Puzzle level (level 1 with no points yet)
+        profile['puzzle_level'] = await asyncio.to_thread(store.rule_puzzles.level, player)
         profile.update(label=None, unique_name=None, avatar=None, status=None, last_seen=None, friend=None)
         if player == 'bot:golfbot':
             profile['label'], profile['avatar'] = 'Golfbot', BOT_AVATAR
@@ -2851,8 +3010,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         return bool(room and session.token in room.seats and not room.departed[room.seats.index(session.token)])
 
     def queue_allowed(session):
+        # (at a table against Golfbot, or at one that has closed under you, you may queue: a
+        # match found puts that table away)
         room = store.rooms.get(session.room_id)
-        return not at_table(session) or bool(room and room.solo)
+        return not at_table(session) or bool(room and (room.solo or room.status == 'closed'))
 
     DECLINE_COOLDOWN = 10  # seconds before a declined pair may meet again
 
@@ -2868,10 +3029,25 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         until, joined = entry
         return now < until or all(store.queue.get(token) == joined[token] for token in (first, second))
 
+    def queue_mode(token):
+        """Which queue a waiting player is in: "ranked" (the default) or "quick"."""
+        return store.queue_modes.get(token, 'ranked')
+
+    def queue_sizes():
+        """How many are waiting in each queue: {"ranked": n, "quick": n}."""
+        sizes = {'ranked': 0, 'quick': 0}
+        for token in store.queue:
+            sizes[queue_mode(token)] += 1
+        return sizes
+
+    def drop_from_queue(token):
+        store.queue.pop(token, None)
+        store.queue_modes.pop(token, None)
+
     def cancel_queue(token, notice=None):
         """Take a player out of the queue. Their opponent in an open offer keeps
         waiting for someone else (the pair is not offered to each other again)."""
-        store.queue.pop(token, None)
+        drop_from_queue(token)
         for key, offer in list(store.queue_offers.items()):
             if token in offer['seats']:
                 del store.queue_offers[key]
@@ -2891,7 +3067,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 # nobody answered in time: both leave the queue
                 for token in offer['seats']:
                     store.queue_notices[token] = 'The queue offer expired. Join again when you are ready.'
-                    store.queue.pop(token, None)
+                    drop_from_queue(token)
                 cancel_queue(offer['seats'][0])
         for pair, (until, joined) in list(store.queue_declined.items()):
             # forgotten once the cooldown is over and either player has joined anew
@@ -2902,15 +3078,22 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         while len(waiting) >= 2:
             first = waiting.pop(0)
             one = store.sessions[first]
-            second = next((token for token in waiting if not (
+            # (the first two waiting in the same queue: Ranked players meet Ranked players,
+            # Quick Play players each other)
+            second = next((token for token in waiting if queue_mode(token) == queue_mode(first) and not (
                 one.account and store.sessions[token].account and one.account['id'] == store.sessions[token].account['id'])
                 and not declined_pair(first, token, now)), None)
             if second is None:
                 continue
             waiting.remove(second)
             store.queue_offers[secrets.token_urlsafe(12)] = {
-                'seats': [first, second], 'accepted': set(), 'expires': now + 60,
+                'seats': [first, second], 'accepted': set(), 'expires': now + 60, 'mode': queue_mode(first),
             }
+
+    QUEUE_LOBBIES = {
+        'ranked': {'name': 'Classic golf match', 'best_of': 5, 'series_mode': 'points', 'first': 'random', 'house_rules': True},
+        'quick': {'name': 'Quick Play', 'best_of': None, 'series_mode': 'points', 'first': 'random', 'house_rules': True},
+    }
 
     def queue_view(session):
         if session.token in store.queue_results:
@@ -2918,12 +3101,14 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         for key, offer in store.queue_offers.items():
             if session.token in offer['seats']:
                 other = next(token for token in offer['seats'] if token != session.token)
-                return {'status': 'offer', 'id': key, 'opponent': store.sessions[other].username,
+                mode = offer.get('mode', 'ranked')
+                return {'status': 'offer', 'id': key, 'opponent': store.sessions[other].username, 'mode': mode,
                         'accepted': session.token in offer['accepted'], 'expires_at': offer['expires'],
-                        'lobby': {'name': 'Classic golf match', 'best_of': 5, 'series_mode': 'points',
-                                  'first': 'random', 'house_rules': True, 'rules': house_rules()}}
-        return {'status': 'waiting' if session.token in store.queue else 'off',
-                'notice': store.queue_notices.pop(session.token, None)}
+                        'lobby': {**QUEUE_LOBBIES[mode], 'rules': house_rules()}}
+        view = {'status': 'off', 'notice': store.queue_notices.pop(session.token, None)}
+        if session.token in store.queue:
+            view.update(status='waiting', mode=queue_mode(session.token))
+        return view
 
     def boot_queue(session):
         """Where this session stands in the queue, for the first page (leaves any notice for the poll)."""
@@ -2931,10 +3116,12 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         if session.token in store.queue_results or any(session.token in offer['seats']
                                                        for offer in store.queue_offers.values()):
             return queue_view(session)
-        return {'status': 'waiting' if session.token in store.queue else 'off'}
+        if session.token in store.queue:
+            return {'status': 'waiting', 'mode': queue_mode(session.token)}
+        return {'status': 'off'}
 
     @app.post('/api/queue/join')
-    async def join_queue(body: Join, request: Request):
+    async def join_queue(body: QueueJoin, request: Request):
         session = session_for(request)
         async with store.queue_lock:
             if not queue_allowed(session):
@@ -2945,11 +3132,19 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             session.online_until = time.time() + 30
             if len(store.queue) >= 500 and session.token not in store.queue:
                 raise HTTPException(503, 'The queue is full. Try again shortly.')
+            if store.queue_results.get(session.token) in (session.room_id, None) or store.queue_results[session.token] not in store.rooms:
+                # (the last match found is one they have been seated at already, or one that is
+                # gone: not news any more, now that they are looking again)
+                store.queue_results.pop(session.token, None)
+            if session.token in store.queue and queue_mode(session.token) != body.mode:
+                # one queue at a time: joining the other leaves this one (and any offer in it)
+                cancel_queue(session.token)
             joined = session.token not in store.queue
             store.queue.setdefault(session.token, time.time())
+            store.queue_modes[session.token] = body.mode
             store.queue_notices.pop(session.token, None)
             prune_queue()
-            if joined:
+            if joined and body.mode == 'ranked':
                 notify_queue(session)
             return queue_view(session)
 
@@ -2992,19 +3187,29 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                             # Only completed games are saved. The interrupted
                             # deal never enters history or activation stats.
                             await leave_table(old, player)
-                    room = Room(secrets.token_urlsafe(9), 'Classic golf match', parse_rules(house_rules()),
-                                5, 'random', False, list(offer['seats']), [player.username for player in players],
-                                history_store=store.history, participants=profiles, house_rules=True,
-                                house_version=HOUSE_VERSION, series_mode='points',
-                                avatars=[player.avatar for player in players], rated=True,
-                                progression=store.progression,
-                                progression_players=[progression_profile(player) for player in players])
+                    lobby = QUEUE_LOBBIES[offer.get('mode', 'ranked')]
+                    if offer.get('mode') == 'quick':
+                        # Quick Play: casual games one after another, a running total and no
+                        # series; nothing is rated, and leaving costs nothing
+                        room = Room(secrets.token_urlsafe(9), lobby['name'], parse_rules(house_rules()),
+                                    None, 'random', False, list(offer['seats']), [player.username for player in players],
+                                    history_store=store.history, participants=profiles, house_rules=True,
+                                    house_version=HOUSE_VERSION, series_mode='points',
+                                    avatars=[player.avatar for player in players], quick=True)
+                    else:
+                        room = Room(secrets.token_urlsafe(9), lobby['name'], parse_rules(house_rules()),
+                                    5, 'random', False, list(offer['seats']), [player.username for player in players],
+                                    history_store=store.history, participants=profiles, house_rules=True,
+                                    house_version=HOUSE_VERSION, series_mode='points',
+                                    avatars=[player.avatar for player in players], rated=True,
+                                    progression=store.progression,
+                                    progression_players=[progression_profile(player) for player in players])
                     store.rooms[room.id] = room
                     room.start_round()
                     for player in players:
                         player.room_id = room.id
                         store.queue_results[player.token] = room.id
-                        store.queue.pop(player.token, None)
+                        drop_from_queue(player.token)
                     del store.queue_offers[offer_id]
                 finally:
                     store.queue_switching.difference_update(offer['seats'])
@@ -3272,9 +3477,15 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             'invited': [store.sessions[item['target']].public_id for item in store.invitations.values()
                         if item['host'] == session.token and item['target'] in store.sessions],
             'queue': queue_view(session),
+            # the Puzzle Race this player is waiting for or in, and how many are waiting for one
+            'race': await race_seen(session),
+            'race_waiting': sum(len(race.players) for race in store.races.values() if race.open),
+            'race_window': puzzle_race.window(time.time(), debug_mode()),
             # the tournament this player is in, and their match when it is time to play
             'tournament': tournament_presence(session),
-            'queue_size': len(store.queue),
+            # how many are waiting for a Ranked match, and for Quick Play
+            'queue_size': (sizes := queue_sizes())['ranked'],
+            'quick_queue_size': sizes['quick'],
             'username': session.username,
         }
 
@@ -3394,13 +3605,22 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     flag_cache = {}
 
-    def flag_standing(player):
-        """How a player stands on every flag (see flags.standing), kept until another match is saved."""
-        debug = debug_mode()
-        key = (player, store.history.saves, debug)
+    def flag_result_version():
+        return (store.history.saves, store.history.milestone_saves, store.rule_puzzles.progress_saves)
+
+    def flag_standing(player, allow_debug=True):
+        """How a player stands on every flag, cached until a qualifying result is saved."""
+        if not player:
+            return achievements.standing([], player)
+        debug = allow_debug and debug_mode()
+        key = (player, flag_result_version(), debug)
         if key not in flag_cache:
             flag_cache.clear() if len(flag_cache) > 500 else None
-            standing = achievements.standing(store.history.stats_results(), player)
+            milestones = {name: (at, 1) for name, at in store.history.flag_milestones(player).items()}
+            study = store.rule_puzzles.level_standing(achievements.RULE_PUZZLE_STUDY_LEVEL, player).get(player)
+            if study:
+                milestones[achievements.RULE_PUZZLE_STUDY] = study
+            standing = achievements.standing(store.history.stats_results(), player, milestones)
             # a debug server hands its people every flag, and with them every emote, theme and
             # card design a flag unlocks (its demo players keep only what they have earned)
             if debug and player and not str(player).startswith(('demo:', 'bot:')):
@@ -3415,11 +3635,15 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     flag_shares = {}
 
     def flag_share():
-        """What percent of the players have earned each flag (to a tenth; see flags.completion),
-        kept until another match is saved."""
-        if flag_shares.get("saves") != store.history.saves:
-            shares, _ = achievements.completion(store.history.stats_results())
-            flag_shares.update(saves=store.history.saves, share={name: round(share * 100, 1) for name, share in shares.items()})
+        """What percent of the players have earned each flag (to a tenth; see flags.completion)."""
+        saves = flag_result_version()
+        if flag_shares.get("saves") != saves:
+            milestones = {player: {name: (at, 1) for name, at in earned.items()}
+                          for player, earned in store.history.flag_milestones().items()}
+            for player, study in store.rule_puzzles.level_standing(achievements.RULE_PUZZLE_STUDY_LEVEL).items():
+                milestones.setdefault(player, {})[achievements.RULE_PUZZLE_STUDY] = study
+            shares, _ = achievements.completion(store.history.stats_results(), milestones)
+            flag_shares.update(saves=saves, share={name: round(share * 100, 1) for name, share in shares.items()})
         return flag_shares["share"]
 
     @app.get("/api/flags")
@@ -3439,9 +3663,12 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 # had their "Flag Complete!" popup claimed yet, oldest first
                 "unclaimed": await asyncio.to_thread(unclaimed_flags, player)}
 
+    def earned_flags_in_play(player):
+        return {name: at for name, (at, _) in flag_standing(player, allow_debug=False).items() if at is not None}
+
     def unclaimed_flags(player):
         """The flags a player has earned but not yet claimed (see claims.py), oldest first."""
-        earned = achievements.earned(store.history.stats_results(), player)
+        earned = earned_flags_in_play(player)
         claimed = store.flag_claims.claimed(player)
         return [name for name, _ in sorted(earned.items(), key=lambda item: (item[1], item[0])) if name not in claimed]
 
@@ -3451,7 +3678,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         reward was yours the moment the flag was earned; this adds nothing.)"""
         session = session_for(request)
         player = puzzle_player(session)
-        earned = await asyncio.to_thread(achievements.earned, store.history.stats_results(), player)
+        earned = await asyncio.to_thread(earned_flags_in_play, player)
         names = [name for name in body.flags if name in earned]
         if names:
             await asyncio.to_thread(store.flag_claims.claim, player, names)
@@ -3530,8 +3757,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     async def rule_puzzle_start(request: Request):
         """Start a rule puzzle at a table of your own (still at one: the next is dealt there)."""
         session = session_for(request)
-        spec = await store.rule_puzzle_maker.take()
         old = store.rooms.get(session.room_id)
+        if old and old.rule_puzzle and old.puzzle.get("race") and session.token in old.seats and old.status != "closed":
+            return await race_next(old, session)
+        spec = await store.rule_puzzle_maker.take()
         if old and old.rule_puzzle and session.token in old.seats and old.status != "closed":
             async with old.lock:
                 old.start_puzzle(spec)
@@ -3557,6 +3786,206 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         store.rooms[room.id] = room
         session.room_id = room.id
         return snapshot(room, session.token)
+
+    # ---------- Puzzle Race (puzzle_race.py): a limited-time mode ----------
+    def race_of(token):
+        """The race a player is waiting for or in (the newest, if they have been in several)."""
+        found = [race for race in store.races.values() if token in race.players]
+        live = [race for race in found if race.status != "over"]
+        return (live or found or [None])[-1]
+
+    async def race_spec(race, index):
+        """The race's puzzle number `index` (from 0), the same for everyone in it: made the
+        first time anyone reaches it."""
+        # (two asking at once may each add one: more than was asked for, in an order that is
+        # the same for everyone all the same)
+        while len(race.specs) <= index:
+            race.specs.append(await store.rule_puzzle_maker.take())
+        return race.specs[index]
+
+    def race_ahead(race, index):
+        """Have the race's puzzles made up to number `index` before anyone asks for them (where
+        puzzles are kept ahead at all: a store in memory makes each as it is asked for)."""
+        if store.rule_puzzle_maker.ahead and len(race.specs) <= index:
+            asyncio.create_task(race_spec(race, index))
+
+    async def deal_race(race):
+        """Every player of a race that is counting down who has no table yet is sat at one."""
+        if race.status != "countdown" or all(player["room"] for player in race.players.values()):
+            return
+        spec = await race_spec(race, 0)
+        for token, player in list(race.players.items()):
+            if race.status == "countdown" and not player["room"] and token in store.sessions:
+                async with store.queue_lock:
+                    cancel_queue(token)
+                race_room(race, token, spec)
+        race_ahead(race, 3)
+
+    def race_room(race, token, spec):
+        """A table of their own for one of a race's players, dealt the race's first puzzle."""
+        session = store.sessions[token]
+        room = Room(secrets.token_urlsafe(9), "Puzzle Race", rule_puzzles.new_game(spec).rules, None, "host",
+                    True, [token, None], [session.username, "PuzzleBot"], ready=[False, True], wins=[0, 0],
+                    participants=[None, {'id': 'bot:puzzlebot', 'kind': 'bot', 'display_name': 'PuzzleBot'}],
+                    departed=[False, False], avatars=[session.avatar, PUZZLE_BOT_AVATAR],
+                    void_offered=[False, False], disconnected=[None, None], house_rules=False, house_version=None,
+                    score_preview=False, show_odds=False,
+                    puzzle={"kind": "move", "player": puzzle_player(session), "spec": spec, "count": 0, "race": race},
+                    puzzle_store=store.rule_puzzles)
+        room.start_puzzle(spec)
+        store.rooms[room.id] = room
+        session.room_id = room.id
+        race.players[token]["room"] = room.id
+        return room
+
+    async def tell_race(race, but=None):
+        """Everyone at a table of this race is shown it as it stands (but the table that has
+        just been told). Their tables have not changed, so their versions stay as they are:
+        a move one of them is making meanwhile is still good."""
+        for player in list(race.players.values()):
+            room = store.rooms.get(player["room"])
+            if room and room is not but:
+                await broadcast(room)
+
+    async def advance_races():
+        """Time passing for every race: one with enough players sits them at their tables to
+        count down, one whose countdown has run out starts, one whose time is up ends, and
+        one long over, or that everyone has left, is forgotten."""
+        now = time.time()
+        for key, race in list(store.races.items()):
+            if race.status in ("gathering", "countdown"):
+                # (a player who has gone away, or sat down elsewhere, or left the table they
+                # were given, is not kept waiting for)
+                was = (race.status, len(race.players))
+                for token, player in list(race.players.items()):
+                    if player.get("bot"):
+                        continue
+                    session = store.sessions.get(token)
+                    gone = (player["room"] not in store.rooms) if player["room"] else (not session or at_table(session) or token in race.away(now))
+                    if gone:
+                        race.leave(token)
+                # (nobody left in it, or only a debug server's bot: it is forgotten)
+                if not race.people:
+                    del store.races[key]
+                    continue
+                await deal_race(race)
+                if was != (race.status, len(race.players)):
+                    await tell_race(race)
+            if race.due(now):
+                race.begin(now)
+                # (a debug server's bot starts scoring)
+                for token, player in race.players.items():
+                    if player.get("bot"):
+                        asyncio.create_task(race_bot(race, token))
+                await tell_race(race)
+            if race.tick(now):
+                await tell_race(race)
+            if race.status in ("running", "over"):
+                # (everyone has left their table, a race still running included; or it is long over)
+                gone = all(player["left"] or player["room"] not in store.rooms for player in race.players.values())
+                if gone or (race.status == "over" and now > race.ends_at + puzzle_race.KEEP):
+                    del store.races[key]
+
+    async def race_bot(race, token):
+        """A debug server's bot in a race: every few seconds it has "played" a puzzle, with
+        the best move more often than not, and everyone in the race sees its points."""
+        try:
+            while race.status == "running" and store.races.get(race.id) is race:
+                await asyncio.sleep(random.uniform(5, 11))
+                if race.status != "running" or store.races.get(race.id) is not race:
+                    break
+                roll = random.random()
+                race.score(token, roll < 0.45, roll < 0.75, time.time())
+                await tell_race(race)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("A race's bot stopped")
+
+    async def race_seen(session):
+        """Where this player stands in a race: {"status": "off"} with none."""
+        for waiting in store.races.values():
+            waiting.here(session.token, time.time())
+        await advance_races()
+        race = race_of(session.token)
+        if not race:
+            return {"status": "off"}
+        mine = race.players.get(session.token)
+        if not mine:
+            return {"status": "off"}
+        if race.status in ("running", "over") and mine["room"] not in store.rooms:
+            # (they have left its table: the race is behind them)
+            mine["left"] = True
+            return {"status": "off"}
+        return race.view(session.token, time.time())
+
+    async def race_next(room, session):
+        """The next puzzle of a race, at a player's table of it (once they have played the one before)."""
+        race = room.puzzle["race"]
+        await advance_races()
+        if race.status == "running" and room.status == "finished":
+            spec = await race_spec(race, room.puzzle.get("count", 1))
+            async with room.lock:
+                if race.status == "running" and room.status == "finished":
+                    room.start_puzzle(spec)
+                    room.version += 1
+                    room.touched = time.time()
+                    await broadcast(room)
+            # (the race's puzzles are kept a few ahead of whoever is furthest along)
+            race_ahead(race, room.puzzle.get("count", 1) + 2)
+        return snapshot(room, session.token)
+
+    @app.get("/api/race")
+    async def race_state(request: Request):
+        """The Puzzle Race you are waiting for or in. (Asking is being here: a player
+        waiting for one to start is kept in it for as long as they go on asking.)"""
+        return await race_seen(session_for(request))
+
+    @app.post("/api/race/join")
+    async def race_join(body: Join, request: Request):
+        """Join the Puzzle Race that is gathering (the first to join starts one gathering)."""
+        session = session_for(request)
+        out = puzzle_race.window(time.time(), debug_mode())
+        if not out["open"]:
+            # (a limited-time mode: not before it is released, nor once it has gone)
+            raise HTTPException(403, "Puzzle Race is not out yet." if out["opens_in"] else "Puzzle Race has ended.")
+        await advance_races()
+        leave_old(session, 'joining a race')
+        set_name(session, body.username)
+        choose_avatar(session, body.avatar)
+        session.online_until = time.time() + 30
+        # (out of any race still waiting to start, and out of the queues: one thing at a time)
+        for race in store.races.values():
+            if race.status in ("gathering", "countdown"):
+                race.leave(session.token)
+        async with store.queue_lock:
+            cancel_queue(session.token)
+        race = next((race for race in store.races.values() if race.open), None)
+        if race is None:
+            if len(store.races) >= 50:
+                raise HTTPException(503, "Too many races are under way. Try again shortly.")
+            race = puzzle_race.Race()
+            store.races[race.id] = race
+        race.join(session.token, puzzle_player(session), session.username, session.avatar, time.time())
+        if debug_mode() and len(race.players) < puzzle_race.MIN_PLAYERS:
+            # (a debug server: nobody else need be there to try it, a bot races too)
+            race.add_bot("PuzzleBot", PUZZLE_BOT_AVATAR, time.time())
+        # (its first puzzles are made ready while it gathers; with enough players now, they are
+        # sat at their tables, where the countdown is, and those already there are told)
+        race_ahead(race, 2)
+        await deal_race(race)
+        await tell_race(race)
+        return race.view(session.token, time.time())
+
+    @app.post("/api/race/leave")
+    async def race_leave(request: Request):
+        """Leave the queue for a race (a race you have a table at is left by leaving the table)."""
+        session = session_for(request)
+        for race in list(store.races.values()):
+            if race.status in ("gathering", "countdown") and session.token in race.players and not race.players[session.token]["room"]:
+                race.leave(session.token)
+        await advance_races()
+        return {"status": "off"}
 
     @app.post("/api/solo")
     async def solo(settings: SoloSettings, request: Request):
@@ -3595,6 +4024,37 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         room.progression_players = [progression_profile(session)]
         room.avatars = [session.avatar, BOT_AVATAR]
         room.streak = store.history.solo_streak(session.token)
+        room.start_round()
+        room.disconnected[0] = time.time()
+        store.rooms[room.id] = room
+        session.room_id = room.id
+        return snapshot(room, session.token)
+
+    @app.post("/api/tutorial")
+    async def tutorial_start(body: Join, request: Request):
+        """The Tutorial: one game against Golfbot on the base rules, you first, with a coach over
+        the table (the steps are the page's: see board.js). Only its achievement milestones are saved.
+        Started again from the tutorial's own table, it deals a fresh game there."""
+        session = session_for(request)
+        old = store.rooms.get(session.room_id)
+        if old and old.tutorial and session.token in old.seats:
+            async with old.lock:
+                old.wins, old.history, old.champion, old.last_winner = [0, 0], [], None, None
+                old.series_complete, old.round_recorded, old.forfeited = False, False, None
+                old.match_id, old.started_at = secrets.token_urlsafe(12), time.time()
+                old.start_round()
+                old.version += 1
+            await broadcast(old)
+            return snapshot(old, session.token)
+        leave_old(session, 'starting the tutorial')
+        store.cleanup()
+        if store.table_count() >= 200:
+            raise HTTPException(503, "The server has too many tables.")
+        set_name(session, body.username)
+        choose_avatar(session, body.avatar)
+        room = Room(secrets.token_urlsafe(9), "Tutorial", Rules(), 1, 'host', True, [session.token, None], [session.username, "Golfbot"],
+                    participants=[profile_for(session), {'id': 'bot:golfbot', 'kind': 'bot', 'display_name': 'Golfbot'}],
+                    avatars=[session.avatar, BOT_AVATAR], tutorial=True, tutorial_flag_store=store.history)
         room.start_round()
         room.disconnected[0] = time.time()
         store.rooms[room.id] = room
@@ -3722,7 +4182,12 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     async def action(room_id: str, move: Move, request: Request):
         session = session_for(request)
         room = find_room(room_id)
+        race = room.puzzle.get("race") if room.puzzle else None
+        if race and race.status != "running":
+            # (a Puzzle Race is played only while its time is running: not before it starts, nor after)
+            raise HTTPException(409, "The race is over." if race.status == "over" else "The race has not started yet.")
         async with room.lock:
+            scored = race and room.status == "playing"
             try:
                 apply_move(room, session.token, move)
             except (ValueError, TypeError, IndexError) as error:
@@ -3730,7 +4195,11 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             await broadcast(room)
             schedule_reaction(room)
             kick_bot(room)
-            return snapshot(room, session.token)
+            seen = snapshot(room, session.token)
+        if scored and room.status == "finished":
+            # (a puzzle of a race played: everyone else in the race sees the points change)
+            await tell_race(race, but=room)
+        return seen
 
     zones = available_timezones()
 
@@ -3799,9 +4268,16 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             room.emotes[player] = {"id": body.emote, "player": player, "sequence": room.emote_sequence,
                                    "expires_at": time.time() + EMOTE_SECONDS,
                                    **({"seat": seat, "slot": slot, "name": session.username} if watching else {})}
+            race = room.puzzle.get("race") if room.puzzle and not watching else None
+            if race:
+                # (a Puzzle Race: it is said to everyone in the race, each at a table of their own)
+                race.emote(session.token, body.emote, time.time() + EMOTE_SECONDS)
             # Cosmetic events must not invalidate a simultaneous card action.
             await broadcast(room)
-            return snapshot(room, session.token, watch=watching)
+            seen = snapshot(room, session.token, watch=watching)
+        if race:
+            await tell_race(race, but=room)
+        return seen
 
     def note_emote_spam(room, seat, emote):
         """The same emote sent three times in a row inside two seconds, while the game is
@@ -3820,7 +4296,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     # ---------- spectating ----------
     def watchable(room):
-        return not room.puzzle and room.game is not None and room.status in ("playing", "round_over") and not all(room.departed)
+        return not room.puzzle and not room.tutorial and room.game is not None and room.status in ("playing", "round_over") and not all(room.departed)
 
     def in_play(room):
         # what the Spectate menu offers: a game still being played. One that has
@@ -3996,6 +4472,11 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 # a puzzle is nobody else's: leaving just puts it away
                 room.status, room.departed = "closed", [True, True]
                 store.rooms.pop(room.id, None)
+                race = room.puzzle.get("race")
+                if race:
+                    # (a Puzzle Race's table: the race is left with it, and the others in it are told)
+                    race.leave(session.token)
+                    await tell_race(race)
                 return {"left": True}
             if store.queue_results.get(session.token) == room.id:
                 store.queue_results.pop(session.token, None)
@@ -4075,6 +4556,20 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         if room.history_store:
             room.history_store.save(room, abandoned=True)
 
+    def close_quick_table(room, seat):
+        """Quick Play: `seat` has gone (away for RATED_GRACE), which ends the table as leaving
+        would: no forfeit, nothing lost, the games played kept."""
+        log.info("Table %s (quick): %s has gone; the table closes", room.id, room.names[seat])
+        room.drop_turn_time(seat)
+        room.status = 'closed'
+        room.departed[seat] = True
+        try:
+            room.finish_continuous()
+            room.flush_emotes()
+            store.history.save(room, abandoned=True)
+        except Exception:
+            log.exception("Could not save the history of table %s", room.id)
+
     async def monitor_tables():
         swept = time.time()
         ticked = {}  # when each table's move clock was last looked at
@@ -4106,6 +4601,15 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                                 forfeit(room, seat)
                                 if room.tournament:
                                     absent_from_tournament(room, seat)
+                                room.version += 1
+                                changed = True
+                                break
+                    elif room.quick and room.status in ('playing', 'round_over'):
+                        # Quick Play: a player gone as long has left, so their opponent is not
+                        # kept waiting (nothing is lost by it; the games played are kept)
+                        for seat, since in enumerate(room.disconnected):
+                            if since is not None and time.time() - since >= RATED_GRACE and not room.clients.get(room.seats[seat]):
+                                close_quick_table(room, seat)
                                 room.version += 1
                                 changed = True
                                 break
@@ -4158,6 +4662,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 room.status = 'closed'
                 room.champion = None
                 room.series_complete = False
+                # (the void is written down with the series, finished games or none: see Rain check)
+                room.voided, room.voided_at = True, time.time()
                 store.history.save(room, abandoned=True)
             room.version += 1
             await broadcast(room)
@@ -4751,7 +5257,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             # What the app needs for its first page, in the page itself: no round
             # trips before anything can be drawn (a blank screen on a refresh).
             data = {"session": open_session(request, cookies), "rules": rules_data(),
-                    "matchOptions": match_options_data(), "avatars": avatars_data()}
+                    "matchOptions": match_options_data(), "avatars": avatars_data(),
+                    "emoteVersions": emote_versions()}
             # the Ranked pill is drawn with the first page instead of popping
             # in once the first presence poll answers
             data["queue"] = boot_queue(request.state.golf_session)

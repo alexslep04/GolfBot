@@ -5,8 +5,8 @@ move (see MOVE_CODES; the opening reveal is not counted), beside the rules each
 seat set off. A flag is earned by one game that passes its test (some count
 only games against other people: not Golfbot, not pass & play), by a number of
 games that do (a counted flag), or, for a career flag, by every game a player has
-finished, in order. Each unlocks something once earned: an emote, a theme, or a
-custom card for Your Deck.
+finished, in order. Milestone flags also use Tutorial and Rule Puzzle results.
+Some flags unlock an emote, a theme, or a custom card for Your Deck.
 How near a player is to each flag is worked out the same way, as a fraction.
 """
 import re
@@ -105,6 +105,17 @@ def royal_pairs(game, seat):
     return len({"royal_pairs:jacks", "royal_pairs:queens"} & seat_rules(game, seat))
 
 
+SILLY_GEESE = 20  # Silly Goose: PvP games ended holding a Queen, with no pair of Queens made
+
+
+def silly_goose(game, seat):
+    """A game this seat ended with a Queen in its hand, J-J / Q-Q in play, and never set
+    the Q-Q part off: a Queen sat there and no pair of them was made. (The Queen is noted
+    with the final hand: see scoring.final_hand_keys. Games from before it was have none.)"""
+    parts = seat_rules(game, seat)
+    return "royal_pairs:queen_kept" in parts and "royal_pairs:queens" not in parts
+
+
 def _version(text):
     """A patch label ("1.4.0") as a tuple, for comparing; () for one not known."""
     try:
@@ -138,14 +149,59 @@ def quiet_series(match, seat):
     return not any((game.get("emotes") or [])[seat:seat + 1] and game["emotes"][seat] for game in rounds)
 
 
+def voided_series(match, seat):
+    """Rain check: a Ranked series this seat agreed, with the other player, to void (whoever
+    offered it). One voided since voids were written down says so; before that, a Ranked series
+    saved abandoned with no forfeit was one (a forfeit is the one other way a Ranked series
+    ends without being decided). A series voided before a game was finished left no record
+    until they were written down."""
+    if not match.get("rated"):
+        return False
+    if match.get("voided"):
+        return True
+    rounds = match.get("rounds") or []
+    last = rounds[-1] if rounds else {}
+    return bool(rounds and match.get("status") == "abandoned" and isinstance(last, dict)
+                and last.get("series_forfeit") is None and not last.get("forfeit") and last.get("series_winner") is None)
+
+
+def under_par(match, seat):
+    """Under par: a Ranked series this seat played to its end (not given up by anyone) with
+    its total score, over the series' games, below zero."""
+    rounds = match.get("rounds") or []
+    last = rounds[-1] if rounds else {}
+    if not match.get("rated") or not rounds or match.get("status") != "finished" or not isinstance(last, dict):
+        return False
+    if last.get("series_forfeit") is not None or last.get("forfeit"):
+        return False
+    scores = [game.get("scores") or [] for game in rounds]
+    if any(seat >= len(points) for points in scores):
+        return False
+    return sum(points[seat] for points in scores) < 0
+
+
 COMEBACK_SERIES = 10  # Do you know?: series won from behind
+LOSSES_FROM_BEHIND = 10
+TUTORIAL_COMPLETE = "Tutorial complete"
+TUTORIAL_LOSS = "Golfbot knows best"
+RULE_PUZZLE_STUDY = "Study session"
+RULE_PUZZLE_STUDY_LEVEL = 10
 
 
 def series_comeback(match, seat):
     """A series against people won from behind: going into its last game this seat had
     more points (the worse of it) than an opponent, and still took the series."""
+    return series_winner(match) == seat and behind_before_last_game(match, seat)
+
+
+def series_lost_from_behind(match, seat):
+    winner = series_winner(match)
+    return winner is not None and winner != seat and behind_before_last_game(match, seat)
+
+
+def behind_before_last_game(match, seat):
     rounds = match.get("rounds") or []
-    if len(rounds) < 2 or not against_people(match) or series_winner(match) != seat:
+    if len(rounds) < 2 or not against_people(match):
         return False
     before = rounds[:-1]
     totals = [sum((game.get("scores") or [])[p] if p < len(game.get("scores") or []) else 0 for game in before)
@@ -240,11 +296,32 @@ FLAGS["I'm locked"] = (
 FLAGS["Do you know?"] = (
     f"Win {COMEBACK_SERIES} PvP series after being down in overall points going into the last game.",
     "match count", series_comeback, ("emote", "doyouknow"), COMEBACK_SERIES)
+FLAGS["Rain check"] = (
+    "Void a Ranked series.",
+    "match count", voided_series, ("emote", "gtg"), 1)
+FLAGS["Under par"] = (
+    "Finish a Ranked series with a negative total score.",
+    "match count", under_par, ("emote", "goat"), 1)
+FLAGS["I should've known"] = (
+    f"Lose {LOSSES_FROM_BEHIND} PvP series after being down in overall points going into the last game.",
+    "match count", series_lost_from_behind, ("emote", "shouldveknown"), LOSSES_FROM_BEHIND)
+FLAGS[TUTORIAL_COMPLETE] = ("Finish the Tutorial.", "milestone", None, ("flag", None))
+FLAGS[TUTORIAL_LOSS] = ("Lose a Tutorial game to Golfbot.", "milestone", None, ("flag", None))
+FLAGS[RULE_PUZZLE_STUDY] = (
+    f"Reach Level {RULE_PUZZLE_STUDY_LEVEL} in Rule Puzzles.", "milestone", None, ("emote", "study"))
+FLAGS["On the bracket"] = (
+    "Finish a game in a tournament.", "tournament", lambda game, seat: not game.get("forfeit"), ("flag", None))
+FLAGS["Silly Goose"] = (
+    f"Finish {SILLY_GEESE} PvP games with a Queen in your final hand without activating Q-Q.",
+    "pvp count", silly_goose, ("card", "goose"), SILLY_GEESE)
 COUNTED = ("count", "pvp count", "match count")  # the scopes counted up to a number of games
+# a flag's card may be several, unlocked together: its name here, the designs it stands for
+CARD_SETS = {"goose": ("goose-qs", "goose-qc", "goose-qh", "goose-qd")}
 # a flag's emote, or theme, is for those who have earned it
 FLAG_EMOTES = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "emote"}
 FLAG_THEMES = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "theme"}
-FLAG_CARDS = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "card"}
+FLAG_CARDS = {design: name for name, flag in FLAGS.items() if flag[3][0] == "card"
+              for design in CARD_SETS.get(flag[3][1], (flag[3][1],))}
 
 
 def against_people(match):
@@ -255,7 +332,7 @@ def against_people(match):
     return len(seats) >= 2 and all(isinstance(seat, dict) and seat.get("kind") != "bot" for seat in seats)
 
 
-def standing(results, player):
+def standing(results, player, milestones=None):
     """How this player stands on every flag: {name: (when it was earned (the end of
     the game that earned it), or None; how far along, 0 to 1)}."""
     found = {name: [None, 0] for name in FLAGS}
@@ -285,14 +362,17 @@ def standing(results, player):
                     # (a test may count more than once in a game: JJ and QQ both set off)
                     if scope == "count" or people:
                         counted[name].extend([at] * int(test(game, seat)))
-                elif scope == "any" or (scope == "pvp" and people):
+                elif scope == "any" or (scope == "pvp" and people) or (scope == "tournament" and match.get("tournament")):
                     passed = float(test(game, seat))
                     mark = found[name]
                     mark[1] = max(mark[1], min(passed, 1))
                     if passed >= 1:
                         mark[0] = at if mark[0] is None else min(mark[0], at)
-        # (a whole match counts once, when its last game ended)
+        # (a whole match counts once, when its last game ended; a series voided before a game
+        # was finished, when it was voided)
         ended = [game.get("ended_at") or 0 for game in match.get("rounds") or []]
+        if not ended and match.get("voided_at"):
+            ended = [match["voided_at"]]
         for name, (_, scope, test, *_) in FLAGS.items():
             if scope == "match count" and ended and test(match, seat):
                 counted[name].append(max(ended))
@@ -302,31 +382,36 @@ def standing(results, player):
         elif scope in COUNTED:
             need, times = rest[1], sorted(counted[name])
             found[name] = [times[need - 1] if len(times) >= need else None, min(len(times), need) / need]
+        elif scope == "milestone" and milestones and name in milestones:
+            found[name] = milestones[name]
     return {name: (at, 1 if at is not None else progress) for name, (at, progress) in found.items()}
 
 
-def completion(results):
+def completion(results, milestones=None):
     """How many of the players have earned each flag: ({name: share, 0 to 1}, how many
     players there are). A player is anyone (not Golfbot or a CPU) who has finished a game
     that was not pass & play."""
     played = {}  # each player's matches (their flags are worked out from those alone)
     for match in results:
-        if match.get("local") or not match.get("rounds"):
+        if match.get("local") or not (match.get("rounds") or match.get("voided")):
             continue
         for seat in match.get("participants") or []:
             who = seat.get("id") if isinstance(seat, dict) else None
             if who and seat.get("kind") != "bot" and not str(who).startswith("bot:"):
                 played.setdefault(who, []).append(match)
+    milestones = milestones or {}
+    for player in milestones:
+        played.setdefault(player, [])
     counts = dict.fromkeys(FLAGS, 0)
     for player, matches in played.items():
-        for name, (at, _) in standing(matches, player).items():
+        for name, (at, _) in standing(matches, player, milestones.get(player)).items():
             counts[name] += at is not None
     return {name: (count / len(played) if played else 0) for name, count in counts.items()}, len(played)
 
 
-def earned(results, player):
+def earned(results, player, milestones=None):
     """The flags this player has earned: {name: when (the end of the first game that earned it)}."""
-    return {name: at for name, (at, _) in standing(results, player).items() if at is not None}
+    return {name: at for name, (at, _) in standing(results, player, milestones).items() if at is not None}
 
 
 def everyone_earned(results):
@@ -334,7 +419,7 @@ def everyone_earned(results):
     counts them) who has earned any."""
     played = {}
     for match in results:
-        if match.get("local") or not match.get("rounds"):
+        if match.get("local") or not (match.get("rounds") or match.get("voided")):
             continue
         for seat in match.get("participants") or []:
             who = seat.get("id") if isinstance(seat, dict) else None
@@ -345,7 +430,10 @@ def everyone_earned(results):
 
 
 def unlocked(names, kind):
-    return sorted(FLAGS[name][3][1] for name in names if name in FLAGS and FLAGS[name][3][0] == kind)
+    which = [FLAGS[name][3][1] for name in names if name in FLAGS and FLAGS[name][3][0] == kind]
+    if kind == "card":  # (one flag's card may be a set of them)
+        which = [design for one in which for design in CARD_SETS.get(one, (one,))]
+    return sorted(which)
 
 
 def unlocked_emotes(names):

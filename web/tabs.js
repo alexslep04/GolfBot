@@ -13,8 +13,9 @@ const HOME_TABS = [
 ];
 const ACES_VIEWS = [
   { key: "records", label: "Records", symbol: "crown.fill" },
-  { key: "solo", label: "Solo", symbol: "dumbbell.fill" },
   { key: "pvp", label: "PvP", symbol: "figure.2" },
+  { key: "solo", label: "Solo", symbol: "dumbbell.fill" },
+  { key: "puzzles", label: "Puzzles", symbol: "puzzlepiece.fill" },
 ];
 // the tab bar's icons fan out from the middle one
 /** A tab icon's tilt: upright on the tab you are on, leaning out more the further away (left back, right forward). */
@@ -100,6 +101,7 @@ function homePage(tab = homeTab) {
     warmPanes();
     // (back from a table with a flag earned there: its Flag Complete! sheet, once the page has settled)
     setTimeout(offerFlagClaims, 500);
+    acesCheck();
     return;
   }
   if (from !== tab) {
@@ -109,6 +111,7 @@ function homePage(tab = homeTab) {
     shell.dataset.tab = tab;
     queueSlide();
   }
+  acesCheck();
   loadTab(tab, true);
 }
 /* ---------- keeping the bar's frames free ----------
@@ -453,7 +456,7 @@ function warmPanes() {
     warmPanes.decoded = true;
     for (const id of typeof FACE_EMOTES === "undefined" ? [] : FACE_EMOTES) {
       const picture = new Image();
-      picture.src = appPath(`/static/emotes/${id}.png`);
+      picture.src = emoteSrc(id);
       picture.decode?.().catch(() => {});
       (warmPanes.pictures ||= []).push(picture); // (kept, so the decoded pictures are not thrown away)
     }
@@ -540,7 +543,7 @@ function navBarHtml(items, at, { kind, label, noun = "tab", badges = () => "" })
   };
   return `<nav class="tab-bar c-fw" data-nav-bar="${kind}" aria-label="${e(label)}">${items.map((item, i) => {
     const on = i === at;
-    return `<button type="button" class="tab-btn ${item.color}${on ? " on" : ""}" data-${kind}-tab="${item.key}" aria-current="${on ? "page" : "false"}"><span class="tab-ico">${tilted(item.symbol, 34, { key: `${kind}:${item.key}`, tilt: tabTilt(i, at), sw: 3.6 })}</span><span class="tab-label">${item.label}</span>${badges(item)}</button>`;
+    return `<button type="button" class="tab-btn ${item.color}${on ? " on" : ""}" data-${kind}-tab="${item.key}" aria-current="${on ? "page" : "false"}"><span class="tab-ico">${tilted(item.symbol, 34, { key: `${kind}:${item.key}`, tilt: tabTilt(i, at), sw: 3.6 })}${badges(item)}</span><span class="tab-label">${item.label}</span></button>`;
   }).join("")}${arrow(-1)}${arrow(1)}</nav>`;
 }
 /** The home screen's tab bar. */
@@ -548,7 +551,7 @@ function tabBarHtml(tab) {
   return navBarHtml(HOME_TABS, tabIndex(tab), {
     kind: "home",
     label: "Golf",
-    badges: (item) => (item.key === "watch" ? `<span id="spectate-count" class="badge" hidden></span>` : item.key === "play" ? `<span id="friend-requests" class="badge left" hidden></span><span id="queue-count-tab" class="badge" hidden></span>` : ""),
+    badges: (item) => (item.key === "watch" ? `<span id="spectate-count" class="badge" hidden></span>` : item.key === "play" ? `<span id="friend-requests" class="badge left" hidden></span><span id="queue-count-tab" class="badge" hidden></span>` : item.key === "you" ? deckNewHtml() : item.key === "aces" ? `<span id="aces-new" class="badge" hidden></span>` : ""),
   });
 }
 /** Stand a bar's arrows either side of the icon of the item showing (where its layout has it). */
@@ -793,6 +796,8 @@ async function fetchTab(tab, lazy = false) {
     const friendsBefore = friendKeys();
     Object.assign(homeData, got);
     if (tab === "play") renderFriendBadge();
+    // (the boards as they are now: what is new on Aces is counted, or seen, if it is in front)
+    if (key === "aces") acesCheck();
     // (who your friends are marks names on the boards too: they are drawn again when it changes)
     if (tab === "play" && friendKeys() !== friendsBefore) {
       refreshParked(["aces", "you"]);
@@ -1040,6 +1045,7 @@ function adoptHomePage(p) {
     if (root.querySelector(".tab-btn.on")?.dataset.homeTab !== homeTab) updateDock(homeTab);
     if (homeTab === "aces") markAcesView(acesView);
     if (homeTab === "watch") root.querySelectorAll('[data-pane="watch"]').forEach(settleWatch);
+    acesCheck();
   };
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(follow);
   else follow();
@@ -1305,6 +1311,24 @@ async function homeClick(button, data, event) {
     await startPuzzle();
     return true;
   }
+  if ("tutorialStart" in data) {
+    closeSheet(); // (it is also in Settings, to play it again)
+    await startTutorial();
+    return true;
+  }
+  if ("raceJoin" in data || "raceAgain" in data) {
+    // (its button, pressed while in its queue, leaves the queue: as the other queues' do;
+    // pressed before the mode is out, it says how long there is to go)
+    const out = raceWindowNow();
+    if ("raceJoin" in data && raceWaiting()) await leaveRace();
+    else if (!out.open) toast(out.over ? "Puzzle Race has ended." : `Puzzle Race unlocks in ${raceUnlockWords(out.opensIn)}.`);
+    else await joinRace();
+    return true;
+  }
+  if ("raceLeave" in data) {
+    await leaveRace();
+    return true;
+  }
   if ("rulePuzzles" in data || "rulePuzzleNext" in data) {
     closeSheet(); // (the next one is also in the table's menu)
     await startRulePuzzle();
@@ -1461,9 +1485,21 @@ document.addEventListener(
   true,
 );
 /** Today's puzzle: the starting hand, the best margins so far, and the button to play it. */
+/**
+ * The Tutorial's button, under Solve Daily: a few scripted turns against Golfbot that teach
+ * the basics. Once started it says how far through you are (see tutorReached), and once
+ * the Tutorial is done it is gone.
+ */
+const tutorialDone = () => (prefs.tutorial || 0) >= 100;
+/** Under its name: what it is, until it has been started; then how far through you are. */
+const tutorialSub = () => (Math.round(prefs.tutorial || 0) > 0 ? `${Math.round(prefs.tutorial)}% Completed` : "Learn the basics in a few turns");
+const tutorialButtonHtml = () =>
+  tutorialDone()
+    ? ""
+    : `<button type="button" class="btn c-p4 solve-btn tutorial-btn" data-tutorial-start>${tilted("hand.tap.fill", 30, { mirror: true })}<span>Tutorial<span class="sub">${tutorialSub()}</span></span>${tilted("hand.tap.fill", 30)}</button>`;
 function puzzleHtml() {
   const info = homeData.puzzle;
-  if (!info) return `<section class="home-section puzzle-section">${tabTitle("Daily Puzzle", "", "puzzle")}<div class="loading">Dealing today's puzzle…</div></section>`;
+  if (!info) return `<section class="home-section puzzle-section">${tabTitle("Daily Puzzle", "", "puzzle")}<div class="loading">Dealing today's puzzle…</div>${tutorialButtonHtml()}</section>`;
   const hand = exampleHand(info.hand.map((slot) => (slot.card ? slot.card.label + slot.card.suit : null)));
   // every score fetched so far, a set gap apart, in a list that scrolls inside the card
   // (more are fetched as its end comes into view: see morePuzzleScores)
@@ -1475,7 +1511,7 @@ function puzzleHtml() {
   // (and the button says so until then)
   const untried = info.best == null ? `<span class="sub">No score yet!</span>` : "";
   return `<section class="home-section puzzle-section">${tabTitle(`Daily Puzzle #${info.number}`, e(mine || tagline), "puzzle")}<div class="puzzle-row"><div class="puzzle-hand">${hand}</div>${board}</div>
-    <button type="button" class="btn c-p1 solve-btn" data-puzzle-start>${tilted("puzzlepiece.fill", 30)}<span>Solve Daily${untried}</span>${tilted("puzzlepiece.fill", 30, { mirror: true })}</button></section>`;
+    <button type="button" class="btn c-p1 solve-btn" data-puzzle-start>${tilted("puzzlepiece.fill", 30)}<span>Solve Daily${untried}</span>${tilted("puzzlepiece.fill", 30, { mirror: true })}</button>${tutorialButtonHtml()}</section>`;
 }
 /**
  * Before the Daily Puzzle's table: a sheet with today's puzzle (the card from "How to
@@ -1508,6 +1544,16 @@ async function enterPuzzle() {
   const next = await api("/api/puzzle", "POST", {});
   if (epoch === tableEpoch) enterRoom(next);
 }
+/** The Tutorial: a game against Golfbot with a coach over the table (see board.js), at a table of its own. */
+async function startTutorial() {
+  const epoch = tableEpoch;
+  if (document.getElementById("username")) saveName(name());
+  // (at the tutorial's own table already, the server deals a fresh game there)
+  const atTutorial = page === "room" && state?.tutorial && !state.spectator;
+  if (!atTutorial && session.room_id && !(await abandonExisting())) return;
+  const next = await api("/api/tutorial", "POST", { username: session.username, avatar: session.avatar });
+  if (epoch === tableEpoch) enterRoom(next);
+}
 /**
  * A rule puzzle (one move, one rule: see rule_puzzles.py) at a table of your own. At one
  * already, the next is dealt there: each is played once.
@@ -1519,6 +1565,140 @@ async function startRulePuzzle() {
   const next = await api("/api/rule-puzzle", "POST", {});
   if (here) accept(next);
   else if (epoch === tableEpoch) enterRoom(next);
+}
+/* ---------- Puzzle Race: a limited-time mode (see puzzle_race.py) ----------
+   Two or more players, the same rule puzzles, two minutes: the most points wins. Joining
+   puts you in the queue for the race that is gathering, shown as the other queues are: a
+   pill at the top, with Leave on it. Once there are two, everyone is sat at a table of
+   their own, where it counts down from ten and then starts (the board draws the race
+   there: see renderRace in board.js). */
+const RACE_SUB = "1 min to race others in puzzles";
+/* It is a limited-time mode: released at a set moment and gone a week later (puzzle_race.py;
+   a debug server has it always). The server says how long there is to each (raceWindowTold),
+   and the pill on its button counts it: a padlock and the time to go until it is
+   released, to the second ("05:42:10", then "41:07" in the last hour), then
+   how many days it has left ("7 days left"). Before it is out its button is there, locked;
+   once it has gone, the button goes too. */
+let raceWin = null, // {open, opens_in, closes_in, days}, as last told
+  raceWinAt = 0; // when that was, by this page's clock
+function raceWindowTold(win) {
+  if (!win || typeof win !== "object") return;
+  raceWin = win;
+  raceWinAt = performance.now();
+  paintRacePill();
+}
+/** The mode as it stands now: {open, over, opensIn, closesIn} (seconds). Not told yet, it is taken to be out. */
+function raceWindowNow() {
+  if (!raceWin) return { open: true, over: false, opensIn: 0, closesIn: 7 * 86400, days: 7 };
+  const gone = (performance.now() - raceWinAt) / 1000;
+  const opensIn = Math.max(0, raceWin.opens_in - gone),
+    closesIn = Math.max(0, raceWin.closes_in - gone);
+  return { open: opensIn <= 0 && closesIn > 0, over: closesIn <= 0, opensIn, closesIn, days: raceWin.days || 7 };
+}
+/** The time until it is released, to the second: "05:42:10" (hours:minutes:seconds) with an hour or more to go, then "41:07" (minutes:seconds). */
+function raceUnlockClock(seconds) {
+  const whole = Math.max(0, Math.ceil(seconds));
+  const two = (n) => String(n).padStart(2, "0");
+  const tail = `${two(Math.floor((whole % 3600) / 60))}:${two(whole % 60)}`;
+  return whole >= 3600 ? `${two(Math.floor(whole / 3600))}:${tail}` : tail;
+}
+/** The time until it is released, in words: "4 hrs and 20 mins", "1 hr and 1 min", "20 mins", "less than a minute". */
+function raceUnlockWords(seconds) {
+  const whole = Math.max(0, Math.ceil(seconds));
+  const hours = Math.floor(whole / 3600),
+    mins = Math.floor((whole % 3600) / 60);
+  const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (hours) return `${count(hours, "hr")} and ${count(mins, "min")}`;
+  return mins ? count(mins, "min") : "less than a minute";
+}
+/** What the pill on the button says. */
+function racePillHtml() {
+  const out = raceWindowNow();
+  if (out.opensIn > 0) return `${glyph("lock.fill", 12)}<span>${raceUnlockClock(out.opensIn)}</span>`;
+  const days = Math.min(out.days, Math.max(1, Math.ceil(out.closesIn / 86400)));
+  return `<span>${days} ${days === 1 ? "day" : "days"} left</span>`;
+}
+/** The pill and the button kept up to date (once a second while they show: see below). */
+function paintRacePill() {
+  const pill = typeof document === "object" && document.querySelector?.("[data-race-pill]");
+  if (!pill) return;
+  const out = raceWindowNow();
+  const button = pill.closest?.(".race-mode");
+  if (out.over && button) return void button.remove();
+  const html = racePillHtml();
+  if (pill.dataset.html !== html) {
+    pill.dataset.html = html;
+    pill.innerHTML = html;
+  }
+  button?.classList.toggle("locked", !out.open);
+}
+if (typeof setInterval === "function") setInterval(paintRacePill, 1000);
+let raceLobby = null, // the race being queued for, as last told (null: not in its queue)
+  raceTimer = 0;
+/** Whether this player is in the queue for a race (not yet sat at a table for one). */
+const raceWaiting = () => !!raceLobby && ["gathering", "countdown"].includes(raceLobby.status) && !raceLobby.room_id;
+/** What the Puzzle Race button says under its name: what the mode is, or that you are queued for it. */
+const raceSub = () => (raceWaiting() ? "In queue… tap to leave" : RACE_SUB);
+/** The race's queue, drawn wherever a queue is: the pill, and its button in Start a Game. */
+function paintRaceQueue() {
+  renderQueueBanner();
+  const sub = document.getElementById("race-sub");
+  if (sub && sub.textContent !== raceSub()) sub.textContent = raceSub();
+  renderStartLabel();
+}
+/** Join the queue for the race that is gathering (leaving any table, and any other queue, you were in). */
+async function joinRace() {
+  const epoch = tableEpoch;
+  if (session.room_id && !(await abandonExisting())) return;
+  if (epoch !== tableEpoch && page === "room") return;
+  if (page === "room") {
+    state = null;
+    home();
+  }
+  let race;
+  try {
+    race = await api("/api/race/join", "POST", { username: name(), avatar: session.avatar });
+  } catch (error) {
+    return toast(error.message);
+  }
+  // (the server takes a player joining a race out of the other queues)
+  if (["waiting", "offer"].includes(presenceState.queue?.status)) presenceState.queue = { status: "off" };
+  await followRace(race);
+}
+/** Once a second while in its queue: how it stands, and off to the table once there is one. */
+async function pollRace() {
+  if (!raceWaiting()) return clearInterval(raceTimer);
+  let seen;
+  try {
+    seen = await api("/api/race");
+  } catch {
+    return;
+  }
+  if (raceLobby) await followRace(seen);
+}
+/** A race told by the server (asked after here, or with everything else it tells the page). */
+async function followRace(race) {
+  if (!race || typeof race !== "object") return;
+  clearInterval(raceTimer);
+  if (race.room_id && race.status !== "over") {
+    // a table has been dealt for it (the countdown is there): to it, unless already at it
+    raceLobby = null;
+    paintRaceQueue();
+    if (page !== "room" || state?.id !== race.room_id) await resume(race.room_id);
+    return;
+  }
+  raceLobby = ["gathering", "countdown"].includes(race.status) ? race : null;
+  if (raceWaiting()) raceTimer = setInterval(pollRace, 1000);
+  paintRaceQueue();
+}
+/** Leave the race's queue. */
+async function leaveRace() {
+  raceLobby = null;
+  clearInterval(raceTimer);
+  paintRaceQueue();
+  try {
+    await api("/api/race/leave", "POST");
+  } catch {}
 }
 /** Every best score today (the panel only has room for four). */
 async function puzzleBoardSheet() {
@@ -1683,25 +1863,28 @@ function matchSheet(match) {
 }
 function startGameHtml() {
   const twin = (name, size = 30) => [tilted(name, size), tilted(name, size, { mirror: true })];
-  const mode = (attrs, color, symbol, title, sub, extra = "") => {
+  // (`id` names the sub line, for the queue buttons: renderHomeLive keeps it up to date)
+  const mode = (attrs, color, symbol, title, sub, extra = "", id = "") => {
     const [a, b] = twin(symbol);
-    return `<button type="button" class="btn ${color} start-mode" ${attrs}>${a}<span>${title}<span class="sub"${sub.startsWith("id=") ? ` ${sub}` : ""}>${sub.startsWith("id=") ? "" : sub}</span></span>${b}${extra}</button>`;
+    return `<button type="button" class="btn ${color} start-mode" ${attrs}>${a}<span>${title}<span class="sub"${id ? ` id="${id}"` : ""}${id && !sub ? " hidden" : ""}>${sub}</span></span>${b}${extra}</button>`;
   };
   const queued = ["waiting", "offer"].includes(presenceState.queue?.status);
   return `<div class="start-game${startOpen ? " open" : ""}" data-start-game>
     <div class="start-modes" id="start-modes" ${startOpen ? "" : "hidden"}>
       ${session.room_id ? mode('data-nav="resume"', "c-fw", "play.fill", "Resume your table", "Pick up where you left off") : ""}
       ${mode('data-nav="friends"', "c-p1", "figure.2", "Play with Friends", "or Pass &amp; Play", `<span id="lobby-count" class="badge" hidden></span>`)}
-      ${mode("data-queue-toggle", "c-p3", "sparkles", "Play Ranked", 'id="queue-sub"', `<span id="queue-count" class="badge" hidden></span>`)}
+      ${mode('data-queue-toggle="ranked"', "c-p3", "sparkles", "Play Ranked", queuedIn("ranked") ? e(queueLabel()) : RANKED_SUB, `<span id="queue-count" class="badge" hidden></span>`, "queue-sub")}
+      ${mode('data-queue-toggle="quick"', "c-s4", "bolt.fill", "Quick Play", queuedIn("quick") ? e(queueLabel()) : QUICK_PLAY_SUB, `<span id="quick-count" class="badge" hidden></span>`, "quick-sub")}
       ${mode('data-nav="solo"', "c-p2", "dumbbell.fill", "Play Solo", "Test your skills vs Golfbot")}
       ${mode("data-rule-puzzles", "c-p4", "puzzlepiece.fill", "Play Puzzles", "One move: find the best play")}
+      ${raceWindowNow().over ? "" : mode("data-race-join", `c-s5 race-mode${raceWindowNow().open ? "" : " locked"}`, "flag.pattern.checkered", "Puzzle Race", raceSub(), `<span class="flag-new race-limited c-p2" data-race-pill>${racePillHtml()}</span><span id="race-count" class="badge" hidden></span>`, "race-sub")}
       ${document.documentElement.dataset?.debug !== undefined ? mode("data-debug-bots", "c-fw", "ladybug.fill", "Debug Table", "You and seven bots") : ""}
     </div>
-    <button type="button" class="btn start-btn c-p3${startOpen ? " dimmed" : ""}" data-start-toggle aria-expanded="${startOpen}" aria-controls="start-modes">${startOpen ? `<span>Close</span>` : `${twin("figure.golf")[0]}<span>Start a Game${queued ? `<span class="sub">${e(queueLabel())}</span>` : ""}</span>${twin("figure.golf")[1]}${startCorner()}`}</button>
+    <button type="button" class="btn start-btn c-p3${startOpen ? " dimmed" : ""}" data-start-toggle aria-expanded="${startOpen}" aria-controls="start-modes">${startOpen ? `<span>Close</span>` : `${twin("figure.golf")[0]}<span>Start a Game${queued ? `<span class="sub">${e(queueStartLabel())}</span>` : ""}</span>${twin("figure.golf")[1]}${startCorner()}`}</button>
   </div>`;
 }
-/** Start a Game says when you are in the Ranked queue (a match found shows on the pill up top). */
-// how many are waiting in the Ranked queue, on Start a Game's corner (and on the Play tab's icon)
+/** Start a Game says when you are in a queue, Ranked or Quick Play (a match found shows on the pill up top). */
+// how many are waiting in the two queues, on Start a Game's corner (and on the Play tab's icon)
 const QUEUE_BADGE = `<span id="queue-count-start" class="badge" hidden></span>`;
 // Start a Game's corner: a play mark when you have a table to go back to (Resume is
 // in the list it opens), beside the Ranked queue's count
@@ -1710,13 +1893,13 @@ const startCorner = () =>
 function renderStartLabel() {
   const button = root.querySelector(".start-btn");
   if (!button || startOpen) return;
-  const label = ["waiting", "offer"].includes(presenceState.queue?.status) ? queueLabel() : "";
+  const label = raceWaiting() ? raceSub() : ["waiting", "offer"].includes(presenceState.queue?.status) ? queueStartLabel() : "";
   const sub = button.querySelector(".sub");
   if ((sub?.textContent || "") === label) return;
   const twin = [tilted("figure.golf", 30), tilted("figure.golf", 30, { mirror: true })];
   button.innerHTML = `${twin[0]}<span>Start a Game${label ? `<span class="sub">${e(label)}</span>` : ""}</span>${twin[1]}${startCorner()}`;
   // (the badge just redrawn gets its count back)
-  const waiting = presenceState.queue_size || 0;
+  const waiting = queueWaiting();
   setCount("queue-count-start", waiting, `${waiting} ${waiting === 1 ? "player" : "players"} in queue`);
 }
 /** Open or close the Start a Game list: the ways to play rise up one after another. */
@@ -1749,19 +1932,28 @@ function setStartOpen(open, quietly = false) {
 /* ---------- Watch ---------- */
 function watchPaneHtml() {
   const games = homeData.games;
-  if (!games) return `<div class="tab-body">${tabTitle("PvP Games", "Watch golfers battle it out live!", "watch-pvp")}<div class="loading">Finding games…</div></div>`;
+  const pvpTitle = tabTitle("PvP Games", "Watch golfers battle it out live!", "watch-pvp");
+  if (!games) return `<div class="tab-body">${pvpTitle}<div class="loading">Finding games…</div></div>`;
   // (a tournament's matches are followed from its card, not listed with the other games)
   const others = games.filter((game) => !game.mine && !game.tournament);
-  const pvp = others.filter((game) => !game.solo);
+  const ranked = others.filter((game) => !game.solo && game.rated);
+  const casual = others.filter((game) => !game.solo && !game.rated);
   const solo = others.filter((game) => game.solo);
   const cups = (homeData.cups || []).filter((cup) => cup.status === "live").map((cup, i) => cupCardHtml(cup, i)).join("");
   const cards = (list) => list.map((game, i) => watchCardHtml(game, i)).join("");
   const empty = (text) => `<p class="watch-empty">${text}</p>`;
-  const pvpTitle = tabTitle("PvP Games", "Watch golfers battle it out live!", "watch-pvp");
+  // Games between people come in two lists: Ranked ones, and the rest (Quick Play, and
+  // tables of their own). With nobody playing anybody, the two are one, with one note.
+  const pvp = ranked.length || casual.length
+    ? `${tabTitle("Ranked PvP", "Watch golfers battle it out for MMR!", "watch-ranked")}
+    <div class="watch-cards">${cards(ranked) || empty("No Ranked games right now.")}</div>
+    ${tabTitle("Casual PvP", "Quick Play and friendly tables, nothing at stake!", "watch-casual")}
+    <div class="watch-cards">${cards(casual) || empty("No casual games between players right now.")}</div>`
+    : `${pvpTitle}
+    <div class="watch-cards">${empty("No games between players right now.")}</div>`;
   return `<div class="tab-body watch-body">
     ${cups ? `${tabTitle("Tournaments", "Golf tournaments being played right now!", "watch-cups")}<div class="watch-cards cup-cards">${cups}</div>` : ""}
-    ${pvpTitle}
-    <div class="watch-cards">${cards(pvp) || empty("No games between players right now.")}</div>
+    ${pvp}
     ${tabTitle("Solo Games", "Play until they leave against Golfbot!", "watch-solo")}
     <div class="watch-cards">${cards(solo) || empty("Nobody is playing Golfbot right now.")}</div>
   </div>`;
@@ -1958,21 +2150,135 @@ function patchWatchCard(card, fresh, moving) {
 }
 
 /* ---------- Aces ---------- */
+/* What has changed on Aces since it was last looked at.
+   This device keeps what each of Aces' views showed when it was last in front (acesSeen:
+   each board's players in order, and who holds each record). Against that:
+   - a count on the Aces tab's corner, and on each view's button on the strip, of what is
+     new in a view not yet looked at: the players who have climbed a board or joined it
+     (those they passed are not counted again), and the records with a new holder;
+   - on a board, a small pill on the corner of each player's card, over its border, saying
+     how far they have moved: "+1" up a place, "−2" down two, "NEW" for one who was not on
+     it; and on a record with a new holder, "NEW".
+   Looking at a view marks it seen at once (its counts go), but the pills stay for as long
+   as it stays in front (acesBase: what it is being compared with, for that long): they
+   are gone the next time it is opened. A device that has kept nothing starts from what
+   the boards are now, with nothing marked. */
+const ACES_BOARDS = ["pvp", "solo", "puzzles"];
+let acesSeen = null;
+try {
+  const kept = JSON.parse(localStorage.getItem("golf-aces-seen") || "null");
+  if (kept && typeof kept === "object") acesSeen = kept;
+} catch {}
+const acesBase = {};
+/** Each view as the boards have it now: a board's player ids in order; the records' holders by record. */
+function acesNow(boards) {
+  const now = { records: {} };
+  for (const view of ACES_BOARDS) now[view] = (boards[view] || []).map((row) => row.id).filter(Boolean);
+  for (const [key, record] of Object.entries(boards.records || {})) if (record && typeof record === "object" && record.id) now.records[key] = record.id;
+  return now;
+}
+/** How a board's players have moved since `from` (its ids in order then): {id: places up (down, if negative), or "new"}. */
+function boardMoves(ids, from) {
+  const moves = {};
+  if (!Array.isArray(from)) return moves;
+  ids.forEach((id, at) => {
+    const was = from.indexOf(id);
+    if (was < 0) moves[id] = "new";
+    else if (was !== at) moves[id] = was - at;
+  });
+  return moves;
+}
+/** The records whose holder is not who it was in `from` ({record: holder}). */
+const recordChanges = (holders, from) => (from && typeof from === "object" ? Object.keys(holders).filter((key) => holders[key] !== from[key]) : []);
+/** What a view is compared with: what it showed when this look at it began, else when it was last looked at. */
+const acesFrom = (view) => (view in acesBase ? acesBase[view] : acesSeen?.[view]);
+/** The moves to mark on a board's cards (see boardMoves). */
+function acesMoves(view) {
+  return homeData.boards ? boardMoves(acesNow(homeData.boards)[view] || [], acesFrom(view)) : {};
+}
+/** The records to mark as new. */
+function acesFreshRecords() {
+  return homeData.boards ? recordChanges(acesNow(homeData.boards).records, acesFrom("records")) : [];
+}
+const acesInFront = () => page === "home" && deck === "home" && homeTab === "aces";
+/** How much is new in a view since it was last looked at (nothing, for the view in front). */
+function acesNewCount(view) {
+  if (!homeData.boards || !acesSeen || (acesInFront() && view === acesView)) return 0;
+  const now = acesNow(homeData.boards);
+  if (view === "records") return recordChanges(now.records, acesSeen.records).length;
+  return Object.values(boardMoves(now[view] || [], acesSeen[view])).filter((move) => move === "new" || move > 0).length;
+}
+const acesNewLabel = (count) => `${count} ${count === 1 ? "change" : "changes"} since you last looked`;
+/** A view's count, for its button on the strip. */
+function acesNewHtml(view) {
+  const count = acesNewCount(view);
+  return `<span class="badge c-p2" data-aces-new="${view}" aria-label="${acesNewLabel(count)}"${count ? "" : " hidden"}>${count || ""}</span>`;
+}
+/** Bring the counts up to date: each view's on the strip, and all of them together on the Aces tab. */
+function renderAcesNew() {
+  let total = 0;
+  for (const { key } of ACES_VIEWS) {
+    const count = acesNewCount(key);
+    total += count;
+    for (const badge of document.querySelectorAll(`[data-aces-new="${key}"]`)) {
+      badge.hidden = !count;
+      badge.textContent = count || "";
+      badge.setAttribute("aria-label", acesNewLabel(count));
+    }
+  }
+  if (typeof setCount === "function") setCount("aces-new", total, acesNewLabel(total));
+}
+/**
+ * Aces, or the view of it showing, may have come to the front or left it, or the boards
+ * may have changed: the view in front is now seen (and, from here until it leaves, is
+ * compared with what it showed before); a view that has left the front is compared with
+ * what was seen of it, which is to say nothing is marked on it any more.
+ */
+function acesCheck() {
+  if (!homeData.boards) return renderAcesNew();
+  const now = acesNow(homeData.boards);
+  const keep = () => {
+    try {
+      localStorage.setItem("golf-aces-seen", JSON.stringify(acesSeen));
+    } catch {}
+  };
+  if (!acesSeen) {
+    acesSeen = now;
+    keep();
+  }
+  let left = false;
+  for (const { key } of ACES_VIEWS)
+    if (key in acesBase && !(acesInFront() && key === acesView)) {
+      delete acesBase[key];
+      left = true;
+    }
+  if (acesInFront()) {
+    if (!(acesView in acesBase)) acesBase[acesView] = acesSeen[acesView] ?? now[acesView];
+    if (JSON.stringify(acesSeen[acesView]) !== JSON.stringify(now[acesView])) {
+      acesSeen[acesView] = now[acesView];
+      keep();
+    }
+  }
+  // (a page of Aces kept in waiting still has the marks it was drawn with: drawn again without them)
+  if (left && typeof refreshParked === "function") refreshParked(["aces"]);
+  renderAcesNew();
+}
 function acesTabsHtml() {
   // (one arrow for the strip, over the view showing: it slides across when the view changes)
   const at = Math.max(0, ACES_VIEWS.findIndex((view) => view.key === acesView));
-  return `<nav class="aces-tabs top-tabs c-fw" aria-label="Aces" style="--at:${at}"><span class="aces-pointer c-p2" aria-hidden="true">${icon("chevron.up", 15, { idle: false, sw: 4.2 })}</span>${ACES_VIEWS.map((view, i) => `<button type="button" class="aces-tab${view.key === acesView ? " on c-p2" : ""}" data-aces-view="${view.key}" aria-pressed="${view.key === acesView}">${tilted(view.symbol, 26, { key: `aces:${view.key}`, tilt: [-6, 0, 6][i] })}<span>${view.label}</span></button>`).join("")}</nav>`;
+  return `<nav class="aces-tabs top-tabs c-fw" aria-label="Aces" style="--at:${at};--n:${ACES_VIEWS.length}"><span class="aces-pointer c-p2" aria-hidden="true">${icon("chevron.up", 15, { idle: false, sw: 4.2 })}</span>${ACES_VIEWS.map((view, i) => `<button type="button" class="aces-tab${view.key === acesView ? " on c-p2" : ""}" data-aces-view="${view.key}" aria-pressed="${view.key === acesView}">${tilted(view.symbol, 26, { key: `aces:${view.key}`, tilt: [-6, 0, 6][i] })}<span>${view.label}</span>${acesNewHtml(view.key)}</button>`).join("")}</nav>`;
 }
 function acesPaneHtml() {
   const boards = homeData.boards;
   const head = {
     records: tabTitle("All Time Records", "Check out what the Aces have achieved!", "aces-records"),
-    solo: tabTitle("Solo Streaks", "The longest win streaks against Golfbot", "aces-solo"),
+    solo: tabTitle("Solo Streaks", "All time best win streaks against GolfBot", "aces-solo"),
     pvp: tabTitle("PvP Rankings", boards?.split ? splitHeadline(boards.split) : "Ranked by MMR from Ranked series", "aces-pvp"),
+    puzzles: tabTitle("Puzzle Levels", "The highest levels from Play Puzzles", "aces-puzzles"),
   }[acesView];
   // (the strip of views at the top of each, under the logo: it moves with its page)
   if (!boards) return `<div class="tab-body aces-body" data-aces="${acesView}">${acesTabsHtml()}${head}<div class="loading">Loading…</div></div>`;
-  const body = acesView === "records" ? recordsBody(boards.records, boards.personal) : leaderboardBody(acesView, boards);
+  const body = acesView === "records" ? recordsBody(boards.records, boards.personal, acesFreshRecords()) : leaderboardBody(acesView, boards, acesMoves(acesView));
   return `<div class="tab-body aces-body" data-aces="${acesView}">${acesTabsHtml()}${head}<div class="leader-body">${body}</div></div>`;
 }
 /** The Ranked split under way and how long it has left: "Split 2 · ends in 9 days" (on its last day, "ends tonight"). */
@@ -2007,6 +2313,8 @@ function setAcesView(view) {
   if (view === acesView) return;
   const direction = Math.sign(ACES_VIEWS.findIndex((item) => item.key === view) - ACES_VIEWS.findIndex((item) => item.key === acesView));
   markAcesView(view);
+  // (this view is the one in front now: seen, and marked against what it showed before)
+  acesCheck();
   history.replaceState({}, "", appPath(tabPath("aces")));
   resetPager();
   const body = root.querySelector(`[data-tab-stage] ${LIVE_PANE}[data-pane="aces"] .aces-body`);
@@ -2036,7 +2344,64 @@ const YOU_VIEWS = [
 let youView = "profile";
 function youTabsHtml() {
   const at = Math.max(0, YOU_VIEWS.findIndex((view) => view.key === youView));
-  return `<nav class="aces-tabs top-tabs you-tabs c-fw" aria-label="You" style="--at:${at}"><span class="aces-pointer c-p1" aria-hidden="true">${icon("chevron.up", 15, { idle: false, sw: 4.2 })}</span>${YOU_VIEWS.map((view, i) => `<button type="button" class="aces-tab${view.key === youView ? " on c-p1" : ""}" data-you-view="${view.key}" aria-pressed="${view.key === youView}">${tilted(view.symbol, 26, { key: `you:${view.key}`, tilt: [-6, 6][i] })}<span>${view.label}</span></button>`).join("")}</nav>`;
+  return `<nav class="aces-tabs top-tabs you-tabs c-fw" aria-label="You" style="--at:${at}"><span class="aces-pointer c-p1" aria-hidden="true">${icon("chevron.up", 15, { idle: false, sw: 4.2 })}</span>${YOU_VIEWS.map((view, i) => `<button type="button" class="aces-tab${view.key === youView ? " on c-p1" : ""}" data-you-view="${view.key}" aria-pressed="${view.key === youView}">${tilted(view.symbol, 26, { key: `you:${view.key}`, tilt: [-6, 6][i] })}<span>${view.label}</span>${view.key === "deck" ? deckNewHtml() : ""}</button>`).join("")}</nav>`;
+}
+/* ---------- newly unlocked card designs ----------
+   A design a flag has just unlocked is counted on the You tab's corner, as friend requests
+   are on Play's, and on Your Deck's button on the strip at the top of You; in Your Deck
+   its card has a small NEW pill on its corner. Each is new until its card is tapped there:
+   the pill goes, and the counts are one fewer. What has been seen is kept on this device
+   (a set of designs' ids). A device with nothing kept starts from what is unlocked
+   already, so only what is earned from then on is new; a design whose flag's Flag
+   Complete! popup is still waiting is new all the same. */
+let deckSeen = null; // (null: not yet settled, so nothing is counted)
+try {
+  const kept = JSON.parse(localStorage.getItem("golf-deck-seen") || "null");
+  if (Array.isArray(kept)) deckSeen = new Set(kept);
+} catch {}
+/** The designs a flag unlocks that are yours (never a debug server's own, which no flag gives). */
+const unlockedSkins = () => CARD_SKINS.filter((skin) => FLAG_LOCKED.card.includes(skin.id) && flagUnlocked("card", skin.id)).map((skin) => skin.id);
+/** The designs unlocked and not yet seen in Your Deck. */
+const newSkins = () => (deckSeen ? unlockedSkins().filter((id) => !deckSeen.has(id)) : []);
+function keepDeckSeen() {
+  try {
+    localStorage.setItem("golf-deck-seen", JSON.stringify([...deckSeen]));
+  } catch {}
+}
+/** With the flags as the server has them: a device that has kept nothing starts from here. */
+function settleDeckSeen() {
+  if (deckSeen) return;
+  const waiting = new Set((myFlags.unclaimed || []).flatMap((name) => flagSkins(FLAGS.find((flag) => flag.name === name))));
+  deckSeen = new Set(unlockedSkins().filter((id) => !waiting.has(id)));
+  keepDeckSeen();
+}
+const deckNewLabel = (count) => `${count} new card ${count === 1 ? "skin" : "skins"}`;
+/** The count's badge (on the You tab, and on Your Deck's button), as it stands. */
+function deckNewHtml() {
+  const count = newSkins().length;
+  return `<span class="badge c-p1" data-deck-new aria-label="${deckNewLabel(count)}"${count ? "" : " hidden"}>${count || ""}</span>`;
+}
+/** Bring the counts up to date. */
+function renderDeckNew() {
+  const count = newSkins().length;
+  for (const badge of document.querySelectorAll("[data-deck-new]")) {
+    badge.hidden = !count;
+    badge.textContent = count || "";
+    badge.setAttribute("aria-label", deckNewLabel(count));
+  }
+}
+/** The card `el` in Your Deck has been tapped: a new design on it has now been seen (its pill goes). */
+function seeDeckCard(el) {
+  const id = el.dataset.deckKey;
+  if (!newSkins().includes(id)) return;
+  deckSeen.add(id);
+  keepDeckSeen();
+  renderDeckNew();
+  for (const pill of el.querySelectorAll(".deck-new")) {
+    const gone = () => pill.remove();
+    if (!pill.animate || reducedMotion.matches) gone();
+    else pill.animate([{ scale: "1", opacity: 1 }, { scale: "0.4", opacity: 0 }], { duration: 220, easing: "ease-in", fill: "forwards" }).finished.then(gone, gone);
+  }
 }
 function youPaneHtml() {
   return `<div class="tab-body you-body">${youTabsHtml()}<div class="you-view" data-you-shown="${youView}">${youView === "deck" ? deckHtml() : youProfileHtml()}</div></div>`;
@@ -2077,7 +2442,7 @@ const DECK_SUITS = ["S", "H", "D", "C"];
 const DECK_LABELS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
 function deckCardHtml(label, suit, skin, { button = false, key, swappable = button } = {}) {
   const card = { label, suit };
-  const face = `<span class="card"><span class="card-flip">${faceHtml(card, false, skin || false)}</span></span>`;
+  const face = `<span class="card"><span class="card-flip">${faceHtml(card, skin || false)}</span></span>`;
   const name = `${cardName(card)}${skin ? `, ${skin.name}` : ""}`;
   // (a card that can swap with its other designs, or they with it: where it lies, the deck or the box)
   const slot = button ? "box" : "deck";
@@ -2085,11 +2450,13 @@ function deckCardHtml(label, suit, skin, { button = false, key, swappable = butt
   // (picked up, or one the card picked up can swap with: drawn so, whenever the page is drawn)
   const [pickCard, pickSlot] = deckPickedAs();
   const mark = !swappable || !pickCard ? "" : key === deckPick ? " selected" : pickCard === label + suit && pickSlot !== slot ? " target" : "";
+  // (a design just unlocked, until its card is tapped: a small NEW pill on its corner)
+  const pill = skin && newSkins().includes(skin.id) ? `<span class="flag-new deck-new c-s4" aria-hidden="true">NEW</span>` : "";
   // (a card that can be swapped is picked up with a tap, as at the table)
   return button
-    ? `<button type="button" class="example-card deck-card is-face${mark}" data-deck-pick data-deck-equip="${label + suit}:${skin ? skin.id : ""}" data-deck-key="${key}"${drag} aria-label="${e(skin ? skin.name : "Classic")} ${e(cardName(card))}, collected">${face}${skin ? `<span class="deck-name">${e(skin.name)}</span>` : `<span class="deck-name">Classic</span>`}</button>`
+    ? `<button type="button" class="example-card deck-card is-face${mark}" data-deck-pick data-deck-equip="${label + suit}:${skin ? skin.id : ""}" data-deck-key="${key}"${drag} aria-label="${e(skin ? skin.name : "Classic")} ${e(cardName(card))}, collected">${face}${skin ? `<span class="deck-name">${e(skin.name)}</span>` : `<span class="deck-name">Classic</span>`}${pill}</button>`
     : swappable
-      ? `<button type="button" class="example-card deck-card is-face${mark}" data-deck-pick data-deck-key="${key}"${drag} aria-label="${e(name)}, in your deck">${face}</button>`
+      ? `<button type="button" class="example-card deck-card is-face${mark}" data-deck-pick data-deck-key="${key}"${drag} aria-label="${e(name)}, in your deck">${face}${pill}</button>`
       : `<span class="example-card deck-card is-face" role="img" data-deck-key="${key}" aria-label="${e(name)}">${face}</span>`;
 }
 function deckHtml() {
@@ -2113,7 +2480,7 @@ function deckHtml() {
       <section class="emote-box off deck-box"><span class="box-label">Collected ${e(plural)}</span>${spare.length ? `<div class="deck-grid">${spare.join("")}</div>` : `<p class="emote-all">No custom ${e(plural.toLowerCase())} collected yet.</p>`}</section>
     </section>`;
   }).join("");
-  return `${tabTitle("Your Deck", "Tap a card, then the card to swap it with", "you-deck")}${suits}`;
+  return `${tabTitle("Your Deck", "Tap a card, then the card to swap it with another", "you-deck")}${suits}`;
 }
 /** Wear a collected design: it swaps places with the one on that card, each sliding to where it goes. */
 function swapDeckCard(choice) {
@@ -2178,6 +2545,7 @@ function paintDeckPick() {
 function deckTap(el) {
   const scope = deckScope();
   if (!scope?.contains(el)) return;
+  seeDeckCard(el);
   const picked = deckPick ? scope.querySelector(`[data-deck-key="${deckPick}"]`) : null;
   if (picked === el) {
     deckPick = null;
@@ -2330,9 +2698,30 @@ const FLAGS = [
   { name: "Good swap", reward: "word", word: "goodswap", detail: "Activate JJ or QQ 50 times." },
   { name: "I'm locked", reward: "word", word: "locked", detail: "Play a full Ranked series without sending a single emote." },
   { name: "Do you know?", reward: "face", emote: "doyouknow", detail: "Win 10 PvP series after being down in overall points going into the last game." },
+  { name: "Rain check", reward: "word", word: "gtg", detail: "Void a Ranked series." },
+  { name: "Under par", reward: "face", emote: "goat", detail: "Finish a Ranked series with a negative total score." },
   // (a secret: how it is earned stays hidden until it is)
   { name: "Chat disabled for 3s.", reward: "word", word: "save", secret: true, detail: "Send the same emote 3 times in a row within 2 seconds while a game is being played." },
+  { name: "I should've known", atEnd: true, added: "2026-12-11", reward: "face", emote: "shouldveknown", detail: "Lose 10 PvP series after being down in overall points going into the last game." },
+  { name: "Tutorial complete", atEnd: true, added: "2026-12-11", detail: "Finish the Tutorial." },
+  { name: "Golfbot knows best", atEnd: true, added: "2026-12-11", detail: "Lose a Tutorial game to Golfbot." },
+  { name: "Study session", atEnd: true, added: "2026-12-11", reward: "face", emote: "study", detail: "Reach Level 10 in Rule Puzzles." },
+  { name: "On the bracket", atEnd: true, added: "2026-12-11", detail: "Finish a game in a tournament." },
+  // (its card stands for all four it unlocks: the Queens as geese, in Your Deck)
+  { name: "Silly Goose", atEnd: true, added: "2026-12-12", reward: "card", skin: "goose-qh", skins: ["goose-qs", "goose-qc", "goose-qh", "goose-qd"], rewardName: "4 Queen Card Skins", detail: "Finish 20 PvP games with a Queen in your final hand without activating Q-Q." },
 ];
+/*
+ * A flag is new for a week from the day it was added (`added`, above: the day it shipped).
+ * A new one that is still to do heads the list, and every new one wears a NEW pill on its
+ * top right corner. (After its week it is listed as the rest are.)
+ */
+const FLAG_NEW_MS = 7 * 24 * 60 * 60 * 1000;
+function flagIsNew(flag) {
+  const since = flag.added ? Date.now() - Date.parse(flag.added) : NaN;
+  return since >= 0 && since < FLAG_NEW_MS;
+}
+/** The card designs `flag` unlocks (`skins` where it gives several, else its one `skin`). */
+const flagSkins = (flag) => (flag?.reward === "card" ? flag.skins || [flag.skin] : []);
 /** The flags you have earned, and what they have unlocked (myFlags, in ui.js), as the server has them. */
 async function loadMyFlags() {
   try {
@@ -2344,6 +2733,9 @@ async function loadMyFlags() {
     localStorage.setItem("golf-flags", JSON.stringify(myFlags));
   } catch {}
   applyPrefs(); // (a theme earned, or no longer: shown as it should be)
+  // (a card design earned: counted on the You tab and on Your Deck's button)
+  settleDeckSeen();
+  renderDeckNew();
   if (page === "home" && homeTab === "flags") redrawPane("flags");
   // (a flag earned and not yet claimed: its popup, once on the home screen)
   offerFlagClaims();
@@ -2365,7 +2757,7 @@ function claimSheet(names, demo = false) {
   const one = names.length === 1;
   openSheet(`<section class="sheet c-p4 claim-sheet" role="dialog" aria-modal="true" aria-label="${one ? "Flag complete" : "Flags complete"}">
     <div class="sheet-head claim-head"><span class="claim-ico">${tilted("flag.2.crossed.fill", 44, { key: "claim-flag" })}</span><h2>${one ? "Flag Complete!" : `${names.length} Flags Complete!`}</h2></div>
-    <p class="claim-sub">${one ? "You've earned a new flag. What it unlocks is already yours." : "You've earned new flags. What they unlock is already yours."}</p>
+    <p class="claim-sub">${one ? "You've earned a new flag." : "You've earned new flags."}</p>
     ${flagCardsHtml({ earned, only: true, pick: (flag) => earned.has(flag.name) })}
     <button type="button" class="btn c-p4 claim-btn" data-flag-claim="${demo ? "demo" : "mine"}">${tilted("checkmark.seal.fill", 30)}<span>${padTag("y")}Claim</span></button>
   </section>`);
@@ -2464,6 +2856,7 @@ function dismissFlagNews() {
       next();
     }, next);
 }
+// (a flag may name what it unlocks itself, `rewardName`: one that unlocks several cards, say)
 const FLAG_REWARDS = { theme: "Theme", word: "Text Emote", face: "Face Emote", card: "Individual Card Skin" };
 /**
  * Cards in two columns, each only as tall as what is on it. They start out alternating
@@ -2531,10 +2924,10 @@ function flagArtHtml({ reward: kind, theme, emote, word, skin, name }, open) {
     theme: () => `<span class="flag-art f-theme${open ? " open" : ""}">${logo.replace('<span class="logo"', `<span data-theme-art="${e(theme)}" class="logo"`)}${open ? "" : lock(name)}</span>`,
     // (the saying itself, once it is yours)
     word: () => `<span class="flag-art f-word${open ? " open" : ""}">${open ? e(emoteNames[word] || "") : lock(name)}</span>`,
-    face: () => `<span class="flag-art f-face${open ? " open" : ""}"><img src="${appPath(`/static/emotes/${emote || "cackling"}.png`)}" alt="">${open ? "" : lock(name)}</span>`,
+    face: () => `<span class="flag-art f-face${open ? " open" : ""}"><img src="${emoteSrc(emote || "cackling")}" alt="">${open ? "" : lock(name)}</span>`,
     // (the back of a card, under the lock: what it unlocks is kept face down until then;
     // then the card face up in its design)
-    card: () => `<span class="flag-art f-card${open ? " open" : ""}"><span class="example-card" aria-hidden="true"><span class="card"><span class="card-flip">${open && design ? faceHtml({ label: design.label, suit: design.suit, rank: rank(design.label) }, false, design) : faceHtml(null)}</span></span></span>${open ? "" : lock(name)}</span>`,
+    card: () => `<span class="flag-art f-card${open ? " open" : ""}"><span class="example-card" aria-hidden="true"><span class="card"><span class="card-flip">${open && design ? faceHtml({ label: design.label, suit: design.suit, rank: rank(design.label) }, design) : faceHtml(null)}</span></span></span>${open ? "" : lock(name)}</span>`,
   }[kind]?.() ?? "";
 }
 /**
@@ -2558,13 +2951,21 @@ function flagCardsHtml({ rewards = true, earned = new Set(), only = false, earne
   // each flag is a card exactly as a record's is (only green): its badge on the corner,
   // its name, what it unlocks where a record's number would be with the kind of thing it
   // is right under it, how to earn it, and how many of the players have
-  // (with your progress known, the nearest to done come first: earned ones, then by percent)
-  const pct = (flag) => (earned.has(flag.name) ? 100 : progress?.[flag.name] || 0);
+  // (with your progress known, what is left to do comes first: the new flags (added within
+  // the week: flagIsNew) at the very top, then the rest, each lot with the nearest to done
+  // first and down to the ones not started; once their week is over the latest additions
+  // (atEnd) are kept after the others in their own order; the completed ones are at the
+  // bottom, new or not)
+  const pct = (flag) => progress?.[flag.name] || 0;
   const shown = FLAGS.filter((flag) => (!only || earned.has(flag.name)) && (!pick || pick(flag)));
-  if (progress) shown.sort((a, b) => pct(b) - pct(a));
+  const done = (flag) => Number(earned.has(flag.name));
+  const fresh = (flag) => Number(flagIsNew(flag));
+  const last = (flag) => Number(!!flag.atEnd && !flagIsNew(flag));
+  if (progress)
+    shown.sort((a, b) => done(a) - done(b) || (done(a) ? 0 : fresh(b) - fresh(a) || last(a) - last(b) || (last(a) ? 0 : pct(b) - pct(a))));
   const cards = shown.map(
     (flag, i) =>
-      `<div class="record-slot ${earned.has(flag.name) ? earnedColor : color}" style="--i:${i}"><section class="panel ${earned.has(flag.name) ? `${earnedColor} earned` : color} record-card flag-card"><span class="record-ico" role="img" aria-label="${earned.has(flag.name) ? "Earned" : "Not earned yet"}">${tilted(earned.has(flag.name) ? "checkmark.seal.fill" : "hourglass", 40, { key: `flag:${i}` })}${!earned.has(flag.name) && progress ? `<span class="flag-pct">${stickerText(`${progress[flag.name] || 0}%`, { key: `flag-pct:${i}` })}</span>` : ""}</span><h3>${e(flag.name)}</h3>${rewards ? `${art(flag, earned.has(flag.name))}<p class="record-note flag-kind">${FLAG_REWARDS[flag.reward]}</p>` : ""}<p${flag.secret && !earned.has(flag.name) ? ' class="flag-secret"' : ""}>${flag.secret && !earned.has(flag.name) ? "???" : e(flag.detail)}</p>${share(flag)}</section></div>`,
+      `<div class="record-slot ${earned.has(flag.name) ? earnedColor : color}" style="--i:${i}"><section class="panel ${earned.has(flag.name) ? `${earnedColor} earned` : color} record-card flag-card"><span class="record-ico" role="img" aria-label="${earned.has(flag.name) ? "Earned" : "Not earned yet"}">${tilted(earned.has(flag.name) ? "checkmark.seal.fill" : "hourglass", 40, { key: `flag:${i}` })}${!earned.has(flag.name) && progress ? `<span class="flag-pct">${stickerText(`${progress[flag.name] || 0}%`, { key: `flag-pct:${i}` })}</span>` : ""}</span>${flagIsNew(flag) ? `<span class="flag-new c-s4">NEW</span>` : ""}<h3>${e(flag.name)}</h3>${rewards && flag.reward ? `${art(flag, earned.has(flag.name))}<p class="record-note flag-kind">${flag.rewardName || FLAG_REWARDS[flag.reward]}</p>` : ""}<p${flag.secret && !earned.has(flag.name) ? ' class="flag-secret"' : ""}>${flag.secret && !earned.has(flag.name) ? "???" : e(flag.detail)}</p>${share(flag)}</section></div>`,
   );
   // two columns, each card only as tall as what is on it, laid out so the columns never
   // end far apart (see balanceColumns)
@@ -2611,9 +3012,9 @@ async function loadMyNumbers() {
   const holder = root.querySelector?.(".tab-pane:not(.parked):not(.staged) [data-my-numbers]") || root.querySelector?.("[data-my-numbers]");
   if (holder) holder.innerHTML = profileNumbersHtml(homeData.myProfile);
 }
-/** A player's four numbers, a row each as the leaderboards draw a player: their MMR, their
- *  solo and PvP streaks (best, and the run on now) and their time played. On a profile,
- *  and on the You tab for your own. */
+/** A player's numbers, a row each as the leaderboards draw a player: their MMR, their
+ *  solo and PvP streaks (best, and the run on now), their Rule Puzzle level and their time
+ *  played. On a profile, and on the You tab for your own. */
 function profileNumbersHtml(profile) {
   const row = (color, symbol, label, value, unit) =>
     `<div class="list-item board-row ${color}"><span class="rank">${tilted(symbol, 30, { key: `profile:${label}` })}</span><div class="grow"><strong>${label}</strong></div><b class="rate">${value}<small>${unit}</small></b></div>`;
@@ -2624,7 +3025,7 @@ function profileNumbersHtml(profile) {
   const last = profile.last_split;
   const lastSplit = last ? row("c-s7", "clock.arrow.circlepath", "Last Split", `${statNumber(last.mmr)}${last.provisional ? "?" : ""}`, "MMR") : "";
   const [played, playedUnit] = timeParts(profile.seconds_played || 0);
-  return `<div class="list leader-list profile-rows">${row("c-p3", "crown.fill", "Current MMR", mmr ?? "—", mmr ? "MMR" : "")}${lastSplit}${streakRow("c-s4", "Solo Win Streak", profile.solo_streak || 0, profile.current_solo_streak || 0)}${streakRow("c-p2", "PvP Win Streak", profile.pvp_streak || 0, profile.current_pvp_streak || 0)}${row("c-p4", "hourglass", "Time Played", statNumber(played), playedUnit)}</div>`;
+  return `<div class="list leader-list profile-rows">${row("c-p3", "crown.fill", "Current MMR", mmr ?? "—", mmr ? "MMR" : "")}${lastSplit}${streakRow("c-s4", "Solo Win Streak", profile.solo_streak || 0, profile.current_solo_streak || 0)}${streakRow("c-p2", "PvP Win Streak", profile.pvp_streak || 0, profile.current_pvp_streak || 0)}${row("c-p1", "puzzlepiece.fill", "Puzzle Level", statNumber(profile.puzzle_level?.level ?? 1), "LVL")}${row("c-p4", "hourglass", "Time Played", statNumber(played), playedUnit)}</div>`;
 }
 function profileHtml(profile, stats, { accent = "c-p1", tone = "c-fw", heading = tabTitle, extra = "", opponent = null, sheet = false, statsOpen = false, compareOpen = false } = {}) {
   const entry = stats?.player,

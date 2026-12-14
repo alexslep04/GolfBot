@@ -1,8 +1,38 @@
 """Release labels stored with results; older unlabelled games stay unlabelled."""
-PATCH_VERSION = "1.5.2"
+PATCH_VERSION = "1.5.4"
 
 PATCH_NOTES = [{
     "version": PATCH_VERSION,
+    "rules": {"revisions": [], "additions": []},
+    "sections": [
+        {"title": "Rule Puzzle levels", "notes": [
+            "Level up every 10 points and track your progress after each Rule Puzzle.",
+        ]},
+        {"title": "Tournament fix", "notes": [
+            "The emote menu opens from the final standings.",
+        ]},
+        {"title": "Flags and emotes", "notes": [
+            "Five new flags and two unlockable emotes, including Study at Rule Puzzle Level 10.",
+        ]},
+    ],
+    "changes": [],
+}, {
+    "version": "1.5.3",
+    "rules": {"revisions": [], "additions": []},
+    "sections": [
+        {"title": "Tutorial", "notes": [
+            "Learn the game in a short scripted round against Golfbot, right under Solve Daily.",
+        ]},
+        {"title": "Quick Play", "notes": [
+            "A new queue for casual games against other players, with nothing at stake.",
+        ]},
+        {"title": "More flags", "notes": [
+            "Two new flags, Rain check and Under par, each with an emote to unlock.",
+        ]},
+    ],
+    "changes": [],
+}, {
+    "version": "1.5.2",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "Ranked splits", "notes": [

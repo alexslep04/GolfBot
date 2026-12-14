@@ -347,11 +347,19 @@ function stackCycleName(holder) {
    A custom card is one card in a color of its own (the ace of spades in gold, say). The
    ones you have collected wait in Your Deck (the You tab), a box for each suit;
    tap one and it takes the place of that card's design, on every table you see.
-   (The ones here are for trying the idea out: debug servers only.) */
+   A custom card may instead carry a picture (`art`: one of the pictures made by
+   tools/design/make_card_faces.py), drawn on the card with its rank and suit.
+   (The colored ones are for trying out: debug servers only.) */
 const CARD_SKINS = [
-  // the 5 of diamonds torn across, as the Ripped 5 rule draws it, at any table (the
-  // Tear it up! flag's to unlock)
+  // the 5 of diamonds torn across (the Tear it up! flag's to unlock): the only thing that
+  // tears it, whether or not the Ripped 5 rule is in play
   { id: "ripped-5d", card: "5D", name: "Ripped", ripped: true },
+  // the Queens as geese: a Canada goose on the black ones, a white goose on the red (all
+  // four are the Silly Goose flag's to unlock)
+  { id: "goose-qs", card: "QS", name: "Canada Goose", art: "canada-goose" },
+  { id: "goose-qc", card: "QC", name: "Canada Goose", art: "canada-goose" },
+  { id: "goose-qh", card: "QH", name: "Goose", art: "goose" },
+  { id: "goose-qd", card: "QD", name: "Goose", art: "goose" },
   ...(document.documentElement.dataset?.debug !== undefined
   ? [
       // a card in a color of its own: `tint` its face, `ink` its corners on a dark one
@@ -389,16 +397,39 @@ function equipSkin(card, id) {
   } catch {}
   syncDeck();
 }
-/** Players' custom designs on the table. A card is drawn in the design of the player it
- *  belongs to: in someone's hand, theirs (so a card you flip wears yours, one they flip
- *  theirs); the top discard, that of whoever put it there; a drawn card, the drawer's.
+/** Players' custom designs on the table.
+ *  - A card in a player's hand wears that player's design for it, on every screen (the
+ *    ordinary face, if they have none for it): a hand shows its owner's deck.
+ *  - A card on the piles wears the design of whoever is looking: your own, on your screen.
+ *    So a card you throw away keeps your design for you, and each of the others sees it
+ *    in theirs (two screens may show the same discard differently: meant).
+ *  - A card picked up (from either pile, held before it is placed) wears the design of
+ *    the player holding it, on every screen.
+ *  `owner`: the seat whose hand it is in or who holds it; null for a card on the piles.
  *  (Yours from Your Deck as it stands; everyone else's as the table last said.) */
 function tableSkin(card, owner) {
-  if (!card || owner == null) return null;
+  if (!card) return null;
   const name = card.label + card.suit;
-  if (owner === state?.viewer && !state?.spectator) return equippedSkin(name);
-  const skin = cardSkin(state?.skins?.[owner]?.[name]);
-  return skin && skin.card === name ? skin : null;
+  if (owner == null || (owner === state?.viewer && !state?.spectator)) return equippedSkin(name);
+  const theirs = cardSkin(state?.skins?.[owner]?.[name]);
+  return theirs && theirs.card === name ? theirs : null;
+}
+/**
+ * The server keeps each player's designs only while it runs, and under whoever they were
+ * when they sent them: a table that does not know yours (the server restarted, you signed
+ * in since) is told them, once, so the others there see your cards as you chose them.
+ */
+let deckToldAt = "";
+function tellTableDeck() {
+  if (!state || state.spectator || state.viewer == null || !state.skins) return;
+  const wears = {};
+  for (const card of Object.keys(deckChoices)) if (equippedSkin(card)) wears[card] = deckChoices[card];
+  const known = state.skins[state.viewer] || {};
+  const same = Object.keys(wears).length === Object.keys(known).length && Object.keys(wears).every((card) => known[card] === wears[card]);
+  const told = `${state.id}|${JSON.stringify(wears)}`;
+  if (same || told === deckToldAt) return;
+  deckToldAt = told;
+  syncDeck();
 }
 /** Tell the server your designs, for the tables you are at to show. */
 function syncDeck() {
@@ -407,25 +438,44 @@ function syncDeck() {
 }
 
 /* ---------- card markup ---------- */
-/** `rippedFive`: whether the 5 of diamonds wears its torn skin (only with the rule in play at the table).
- *  `skin`: the custom design to draw it in (null: the one it wears in Your Deck; false: the ordinary face). */
-function faceHtml(card, rippedFive = !!state?.rules?.ripped_five, skin = null) {
+/** `skin`: the custom design to draw it in (null: the one it wears in Your Deck; false: the ordinary face).
+ *  (The 5 of diamonds is torn only in its Ripped design: the Ripped 5 rule alone leaves it whole.) */
+function faceHtml(card, skin = null) {
   if (!card)
     return `<span class="face front"></span><span class="face back"></span>`;
   const red = card.suit === "H" || card.suit === "D";
-  const corner = `<span class="corner"><b>${e(card.label)}</b>${icon(SUIT_ICON[card.suit], 16, { idle: false, flat: true, sw: 2.4 })}</span>`;
+  // (a card's own picture, .art, with its shadow; over it the rank and suit, twice: their edges, .marks.edge,
+  // which are overlaid on what is under them, and their insides, .marks, drawn as they are; the card's
+  // border, .rim, laid back over that, so nothing on the card covers it; the noise, .grain, over it all)
+  // (a 6 and a 9 are underlined: one corner of every card is upside down, where each reads as the other)
+  const lined = card.label === "6" || card.label === "9";
+  const corner = `<span class="corner"><b${lined ? ' class="lined"' : ""}>${e(card.label)}${lined ? rankLineHtml() : ""}</b>${icon(SUIT_ICON[card.suit], 15.5, { idle: false, sw: 4 })}</span>`;
   // (your own design for this card, from Your Deck: `skin` false for the ordinary face, or a design to show)
-  const rule = rippedFive && card.suit === "D" && card.rank === 5;
-  let worn = rule || skin === false ? null : skin || equippedSkin(card.label + card.suit);
-  // the 5 of diamonds is the ripped 5: torn across the middle, when that rule is on (or
-  // when it wears the Ripped design)
-  const ripped = rule || worn?.ripped ? " ripped" : "";
-  if (worn?.ripped) worn = null;
-  // (its two halves are drawn apart, so they can tear open as it turns over)
+  let worn = skin === false ? null : skin || equippedSkin(card.label + card.suit);
+  // the Ripped design: the card torn across the middle
+  const ripped = worn?.ripped ? " ripped" : "";
+  if (ripped) worn = null;
+  // (its two halves are drawn apart, so they can tear open as it turns over: motion.js, tearOpen)
   const halves = ripped ? `<span class="rip-half top"></span><span class="rip-half bottom"></span>` : "";
-  // (a custom card is its color: the face tinted, inside its drawn border)
-  const custom = worn ? ` skin${worn.ink ? " inked" : ""}" style="--skin-tint:${worn.tint}${worn.ink ? `;--skin-ink:${worn.ink}` : ""}` : "";
-  return `<span class="face front${red ? " red" : ""} suit-${card.suit}${ripped}${custom}">${halves}${corner}${corner}</span><span class="face back"></span>`;
+  // (a custom card is its color: the face tinted, inside its drawn border; or its picture,
+  // under the rank and suit)
+  const pictured = !!worn?.art;
+  const custom = pictured ? " pictured" : worn ? ` skin${worn.ink ? " inked" : ""}" style="--skin-tint:${worn.tint}${worn.ink ? `;--skin-ink:${worn.ink}` : ""}` : "";
+  const art = pictured ? `<span class="art ${worn.art}"></span>` : "";
+  return `<span class="face front${red ? " red" : ""} suit-${card.suit}${ripped}${custom}">${halves}${art}<span class="marks edge">${corner}${corner}</span><span class="marks">${corner}${corner}</span><span class="rim"></span><span class="grain"></span></span><span class="face back"></span>`;
+}
+/**
+ * The line a 6 and a 9 stand on: a bar with the stickers' rough edge (roughened as the
+ * suits are, a unit of it to a screen pixel), drawn twice: its thick edge behind the
+ * number, running into the number's own, and its inside over it.
+ */
+const RANK_LINE = { width: 7.6, height: 1.8 }; // (in tenths of a rem, as the card is measured)
+let rankLinePath = "";
+function rankLineHtml() {
+  const { width, height } = RANK_LINE;
+  rankLinePath ||= roughPath(`M0 0H${width}V${height}H0Z`, 1);
+  const bar = (part) => `<svg class="rank-line${part}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true"><path d="${rankLinePath}"/></svg>`;
+  return bar(" edge") + bar("");
 }
 function slotHtml(ref, tilt, extra = "") {
   return `<button type="button" class="slot ${extra}" data-ref='${e(JSON.stringify(ref))}' style="--rot:${tilt}deg"><span class="shadow"></span><span class="card"><span class="card-flip">${faceHtml(null)}</span></span><span class="move-label"></span></button>`;
@@ -453,17 +503,21 @@ function sideAction(action) {
   return `<button type="button" class="act side-act bar-act" data-action="${action}"><span class="act-ico">${icon(symbol, 24, { sw: 3.4 })}</span><span class="side-label">${padActionKey(action)}${label}</span></button>`;
 }
 function mountBoard() {
+  warmAllEmotes(); // (anyone here may send any face: their pictures are made ready)
   const me = state.viewer;
   const hand = (player, tilts) =>
     tilts.map((tilt, i) => slotHtml([player, i], tilt)).join("");
   booted(); // a refresh at the table lands here first
   root.innerHTML = `<div class="board" data-board>
     <section class="b-top">
+      <div class="race-panel" data-race hidden></div>
       <div class="b-main">
+        <div class="tag race-bar c-s5" data-race-bar hidden><span class="tag-in"><span class="race-title">${tilted("flag.pattern.checkered", 26, { key: "race-flag" })}<span>Puzzle Race</span></span></span></div>
         <button type="button" class="tag tag-rules" data-rules-for="opp"><span class="tag-in"><span class="txt"></span><span class="icons"></span></span></button>
         <div class="hand" data-hand="opp">${hand("opp", HAND_TILT[1])}</div>
       </div>
       <div class="b-side">
+        <div class="tag tag-score race-time c-s5" data-race-time hidden><span class="tag-in"><span class="score"><span class="digits race-clock" data-race-clock role="timer" aria-label="Seconds left"></span>${stickerText("seconds", { cls: "pts", key: "race-seconds" })}</span></span><span class="turn-label" data-race-time-label aria-hidden="true">Time left</span></div>
         <button type="button" class="tag tag-score" data-score-for="opp" data-stats-for="opp"><span class="tag-in"></span><span class="watch-badge" data-watch-badge hidden></span><span class="turn-label" data-turn-label aria-hidden="true">Up next</span></button>
         <span class="tag-avatar" data-avatar-for="opp" aria-hidden="true"></span>
         <div class="turn-slot" data-turn-slot></div>
@@ -519,6 +573,7 @@ function mountBoard() {
     <div class="layer" data-emote-layer></div>
     <div class="layer" data-summary></div>
     <div class="layer" data-modal></div>
+    <div class="tutor" data-tutor hidden><svg class="tutor-dim" aria-hidden="true"><defs><mask id="tutor-mask" maskUnits="userSpaceOnUse"><rect data-mask-all fill="#fff"/><g data-holes fill="#000"></g></mask></defs><rect data-shade class="tutor-shade" mask="url(#tutor-mask)"/><path data-line class="tutor-line" d=""/></svg><div class="tutor-bubble c-p1" role="status" aria-live="polite"></div></div>
   </div>`;
   if (board.slide) cancelAnimationFrame(board.slide.frame);
   board.slide = null;
@@ -544,6 +599,8 @@ function mountBoard() {
   board.el.addEventListener("pointercancel", onBoardPointerCancel);
   board.el.addEventListener("pointerleave", () => setHover(null));
   board.el.addEventListener("wheel", onBoardWheel, { passive: false });
+  board.el.querySelector("[data-tutor]").addEventListener("click", onTutorTap);
+  board.el.addEventListener("pointerdown", () => state?.tutorial && !board.el.querySelector("[data-tutor]").hidden && trackTutor(), true);
   const summary = board.el.querySelector("[data-summary]");
   summary.addEventListener("pointermove", evalHover);
   summary.addEventListener("pointerdown", evalHover);
@@ -600,16 +657,20 @@ function boardView() {
     me = state.viewer,
     opp = opponentSeat();
   // (each card in the custom design of the player it belongs to: see tableSkin)
+  // (a Puzzle Race that has not started: every card lies face down, and the puzzle's own are
+  // turned over as the countdown ends)
+  const down = typeof raceNotYet === "function" && raceNotYet(state.puzzle?.race);
   const hand = (player) =>
     g.players[player].map((slot) => ({
-      key: slot.visible ? cardKey(slot.card) : "X",
+      key: slot.visible && !down ? cardKey(slot.card) : "X",
       card: slot.card,
-      skin: tableSkin(slot.visible && slot.card, player),
+      skin: tableSkin(slot.visible && !down && slot.card, player),
     }));
   const table = {};
   for (const player of [me, opp])
     if (player != null) hand(player).forEach((slot, i) => (table[`${player}:${i}`] = slot));
-  table["discard:"] = { key: g.discard ? cardKey(g.discard) : "", card: g.discard, skin: tableSkin(g.discard, g.discard_owner) };
+  // (the top discard in the design of whoever is looking; a card in the hand, its holder's)
+  table["discard:"] = { key: g.discard ? cardKey(g.discard) : "", card: g.discard, skin: tableSkin(g.discard, null) };
   table["held:"] = { key: g.held ? cardKey(g.held) : "", card: g.held, skin: tableSkin(g.held, g.current) };
   table["draw:"] = { key: g.draw_count > 0 ? "X" : "", card: null };
   table["under:"] = { key: g.draw_count > 1 ? "X" : "", card: null };
@@ -622,7 +683,7 @@ function applySlot(slot, entry, ref) {
   if (slot.dataset.key !== key || (slot.dataset.skin || "") !== skin) {
     slot.dataset.key = key;
     slot.dataset.skin = skin;
-    slot.querySelector(".card-flip").innerHTML = faceHtml(entry.card, undefined, entry.skin || false);
+    slot.querySelector(".card-flip").innerHTML = faceHtml(entry.card, entry.skin || false);
   }
   const faceUp = key !== "" && key !== "X";
   slot.classList.toggle("is-face", faceUp);
@@ -664,11 +725,13 @@ function renderBoard() {
     pending && (pending.version !== state.version || state.status !== "playing");
   if (stale(board.staged)) cancelStaged(false);
   if (stale(board.carry)) cancelCarry(false);
+  tellTableDeck();
   const view = boardView();
   syncCards(board.view, view);
   board.view = view;
   renderTags();
   renderChrome();
+  renderRace();
   paintSelection();
   drainFlip();
   settlePrimed();
@@ -765,7 +828,7 @@ function syncCards(prev, view) {
   }
   const fly = (fromKey, toKey, card, faceFrom, delay = 0) =>
     flyCard({
-      html: faceHtml(card, undefined, after[toKey]?.skin || false),
+      html: faceHtml(card, after[toKey]?.skin || false),
       from: poses[fromKey],
       to: board.slots.get(toKey),
       faceFrom,
@@ -797,6 +860,9 @@ function syncCards(prev, view) {
       fly(target, "discard:", after["discard:"].card, before[target].key !== "X", 60);
       handled.add(target);
     } else popSlot(board.slots.get("discard:"));
+  } else if (discardChanged && after["discard:"].key && !held.key && !after["held:"].key) {
+    // the first discard, turned over from the go-fish pile to start play (the Tutorial's)
+    fly("draw:", "discard:", after["discard:"].card, false);
   }
   const rest = handKeys.filter((key) => !handled.has(key));
   let reveal = 0;
@@ -840,7 +906,7 @@ function dealIn(view) {
     keys.forEach((key, order) => {
       const entry = view.table[key];
       flyCard({
-        html: faceHtml(entry.card, undefined, entry.skin || false),
+        html: faceHtml(entry.card, entry.skin || false),
         from,
         to: board.slots.get(key),
         faceFrom: false,
@@ -1498,10 +1564,10 @@ function renderChrome() {
   patch(
     "extra",
     extra,
-    `${queue?.status}`,
+    `${queue?.status}:${queue?.mode}`,
     () =>
       queue && ["waiting", "offer"].includes(queue.status)
-        ? `<button type="button" class="icon-btn queue" ${queue.status === "offer" ? "data-queue-view" : "data-queue-peek"} aria-label="Show the Ranked queue">${icon("sparkles", 22)}</button>`
+        ? `<button type="button" class="icon-btn queue${queue.mode === "quick" ? " quick" : ""}" ${queue.status === "offer" ? "data-queue-view" : "data-queue-peek"} aria-label="Show the ${queueModeName(queue)} queue">${icon(queue.mode === "quick" ? "bolt.fill" : "sparkles", 22)}</button>`
         : "",
   );
   const bar = board.el.querySelector("[data-actionbar]");
@@ -1532,6 +1598,7 @@ function renderChrome() {
   renderEmotes(); // after the results, whose tiles the reactions sit on
   renderPuzzleTip();
   renderModal();
+  renderTutor();
 }
 
 /**
@@ -1596,15 +1663,18 @@ function renderEmotes() {
     const shown = `${activeEmotes[player]?.sequence || 0}|${opponentEmotesMuted}`;
     if (tile.dataset.shown === shown) continue;
     tile.dataset.shown = shown;
-    tile.innerHTML = playerEmote(player, true);
+    // (beside a name in a list, a speech bubble: see rowEmote; else the emote itself, over the tile)
+    tile.innerHTML = tile.dataset.tileSay ? rowEmote(player, tile.dataset.tileSay, tile.dataset.tileName || "") : playerEmote(player, true);
   }
   const pop = board.el.querySelector("[data-emote-pop]");
+  // (drawn again while it is open, for the bell in it or a change to the bar: it stays put)
+  const steady = pop?.querySelector?.(".emote-pop") ? " steady" : "";
   patch(
     "emote-pop",
     pop,
     `${board.emotesOpen}|${opponentEmotesMuted}|${state.status}|${prefs.emoteFaces}|${prefs.emoteWords}`,
     () =>
-      board.emotesOpen ? `<div class="emote-pop" role="group" aria-label="Quick emotes">${emoteButtons()}</div>` : "",
+      board.emotesOpen ? `<div class="emote-pop${steady}" role="group" aria-label="Quick emotes">${emoteButtons()}</div>` : "",
   );
   keepEmoteScroll(pop);
 }
@@ -1642,7 +1712,7 @@ function emoteButtons() {
   const faces = emoteBar("faces")
     .map(
       (id) =>
-        `<button type="button" data-emote="${id}" aria-label="Send ${emoteNames[id].toLowerCase()} emote" ${closed}><img src="${appPath(`/static/emotes/${id}.png`)}" alt=""></button>`,
+        `<button type="button" data-emote="${id}" aria-label="Send ${emoteNames[id].toLowerCase()} emote" ${closed}><img src="${emoteSrc(id)}" alt=""></button>`,
     )
     .join("");
   // ...and the sayings, in two rows that scroll sideways together: the first
@@ -1695,7 +1765,7 @@ function emoteArt(item, player) {
   const who = String(player).startsWith("spectator") ? "Spectator" : state.names[player];
   if (TEXT_EMOTES.includes(item.id))
     return `<span class="emote-say" aria-label="${e(who)}: ${e(emoteNames[item.id])}">${e(emoteNames[item.id])}</span>`;
-  return `<img src="${appPath(`/static/emotes/${item.id}.png`)}" alt="${e(who)}: ${emoteNames[item.id]} emote">`;
+  return `<img src="${emoteSrc(item.id)}" alt="${e(who)}: ${emoteNames[item.id]} emote">`;
 }
 /**
  * A spectator's emote, on behalf of the player they watch: a speech bubble in
@@ -1731,11 +1801,22 @@ function spectatorEmote(key) {
   const side = seat === state.viewer ? "from-left" : "from-right";
   const art = TEXT_EMOTES.includes(item.id)
     ? `<b class="spectator-say">${e(emoteNames[item.id])}</b>`
-    : `<img src="${appPath(`/static/emotes/${item.id}.png`)}" alt="${emoteNames[item.id]} emote">`;
+    : `<img src="${emoteSrc(item.id)}" alt="${emoteNames[item.id]} emote">`;
   // wide screens give each spectator their own row, and name them beside their emote
   const row = (Number(item.slot) || 0) % 6;
   const name = item.name ? `<span class="spectator-name">${e(item.name)}</span>` : "";
   return `<div class="spectator-emote ${side} ${colorFor(seat)}" data-emote-player="${e(key)}" role="status" aria-label="${e(item.name || "A spectator")}, watching ${e(state.names[seat])}: ${e(emoteNames[item.id])}" style="animation-delay:-${age}ms;--slot:${row}">${art}${name}</div>`;
+}
+/** A player's emote beside their name in a list of results (a race's): a speech bubble in their
+ *  color (`color`, a seat's class), its tail pointing back at the name, as beside a name in a
+ *  tournament's standings (cupEmoteHtml, tournament.js). */
+function rowEmote(player, color, name) {
+  if (opponentEmotesMuted && player !== state.viewer) return "";
+  const item = activeEmotes[player];
+  if (!item || item.ends <= Date.now()) return "";
+  const age = Math.max(0, 4000 - (item.ends - Date.now()));
+  const art = TEXT_EMOTES.includes(item.id) ? `<b class="spectator-say">${e(emoteNames[item.id])}</b>` : `<img src="${emoteSrc(item.id)}" alt="">`;
+  return `<span class="spectator-emote from-left cup-emote ${color}" role="status" aria-label="${e(name)}: ${e(emoteNames[item.id] || "")}" style="animation-delay:-${age}ms">${art}</span>`;
 }
 function playerEmote(player, onTile = false) {
   if (opponentEmotesMuted && player !== state.viewer) return "";
@@ -1901,12 +1982,14 @@ function evalChart() {
 }
 const RESULTS_DELAY = 750; // ms between a game's last move and its results
 /** The big result word: sticker letters that celebrate, or droop. */
-function resultTitle(mood, sentence, sub, word = { win: "You Win!", lose: "You Lose", draw: "Draw" }[mood]) {
+function resultTitle(mood, sentence, sub, word = { win: "You Win!", lose: "You Lose", draw: "Draw" }[mood], {
+  key = `${state.id}|${state.round}|${state.status}`,
+  feedback = { win: "win", lose: "lose", draw: "tie" }[mood],
+} = {}) {
   // letters keep their place in the animation when the card redraws (someone readies up)
-  const key = `${state.id}|${state.round}|${state.status}`;
   if (board.resultShown?.key !== key) {
     board.resultShown = { key, at: performance.now() };
-    haptic({ win: "win", lose: "lose", draw: "tie" }[mood]);
+    if (feedback) haptic(feedback);
   }
   const elapsed = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
   const letters = [...word]
@@ -1977,6 +2060,7 @@ function renderPuzzle() {
   const holder = board.el.querySelector("[data-summary]");
   if (!holder) return;
   const info = state.puzzle;
+  if (info.race) return renderRacePuzzle(holder, info);
   const last = state.status === "finished" && info.last;
   if (!last) {
     board.sawPlay = state.status === "playing";
@@ -2062,8 +2146,7 @@ function moveWords(parts) {
  * A rule puzzle's result: whether your move was the best there was (correct), one of the
  * best three (almost) or neither (incorrect),
  * the best three moves there were with yours marked, and your two scores: how often you
- * have made the best move, and how often a move among the best three (each over all
- * time, with the last 7 days under it).
+ * have made the best move, and how often a move among the best three (each over all time).
  * A move is judged on the margin against PuzzleBot it gives on average (your points minus
  * its: lower is better), so the luck of a draw is no part of it.
  */
@@ -2079,20 +2162,24 @@ function renderRulePuzzle(holder, info, last) {
   const title = last.best ? "Correct: you found the best move" : near ? "Almost: your move was one of the best three" : "Incorrect: there was a better move";
   const sub = last.bot == null ? `You scored ${last.score} pts` : `You ${last.score} pts · ${state.names[1] || "PuzzleBot"} ${last.bot} pts`;
   const signature = JSON.stringify([info.count, last, board.summaryHidden]);
+  const key = `${state.id}|rule-puzzle|${info.count}`;
   patch("summary", holder, signature, () => {
     if (board.summaryHidden)
       return `<div class="summary mini"><button type="button" class="btn small c-p4" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
-    const tile = (color, value, label, note) =>
-      `<div class="ready-tile ${color}"><span class="tile-points">${stickerText(value == null ? "–" : String(value), { split: true, idle: false })}${value == null ? "" : stickerText("%", { cls: "pts", idle: false })}</span><span class="who"><span class="name">${label}</span></span>${note ? `<small class="tile-tally">${note}</small>` : ""}</div>`;
-    // (under a score: the same score over the last 7 days)
-    const week = (value) => `7 days: ${value == null ? "–" : `${percent(value)}%`}`;
+    // (the stickers on this panel drift as stickers do everywhere, each from a seed of its own)
+    const tile = (color, value, label) =>
+      `<div class="ready-tile ${color}"><span class="tile-points">${stickerText(value == null ? "–" : String(value), { split: true, key: `pz-tile:${label}` })}${value == null ? "" : stickerText("%", { cls: "pts", key: `pz-tile:${label}:unit` })}</span><span class="who"><span class="name">${label}</span></span></div>`;
     // this puzzle is right, almost right (a gray dash) or wrong; then the two scores, the share of your puzzles
     // where you made the best move and the share where your move was among the best three
-    const verdict = `<div class="ready-tile ${last.best ? "c-p4" : "c-p2"} pz-verdict${near ? " near" : ""}"><span class="tile-points">${tilted(last.best ? "checkmark.circle.fill" : near ? "minus.circle.fill" : "xmark.circle.fill", 34, { key: "pz-verdict", idle: false })}</span><span class="who"><span class="name">${last.best ? "Correct" : near ? "Almost" : "Incorrect"}</span></span><small class="tile-tally">This puzzle</small></div>`;
+    const verdict = `<div class="ready-tile ${last.best ? "c-p4" : "c-p2"} pz-verdict${near ? " near" : ""}"><span class="tile-points">${tilted(last.best ? "checkmark.circle.fill" : near ? "minus.circle.fill" : "xmark.circle.fill", 34, { key: "pz-verdict" })}</span><span class="who"><span class="name">${last.best ? "Correct" : near ? "Almost" : "Incorrect"}</span></span></div>`;
+    // (with points kept for the player: what this puzzle earned takes the verdict's place, in its
+    // color: these are the points that fly into the level's bar below)
+    const got = last.progress?.earned;
+    const earnedTile = got == null ? "" : `<div class="ready-tile ${got ? "c-p4" : "c-p2"} pz-earned" data-pz-earned><span class="tile-points">${stickerText(`${got ? "+" : ""}${got}`, { split: true, key: "pz-tile:earned" })}${stickerText("pts", { cls: "pts", key: "pz-tile:earned:unit" })}</span><span class="who"><span class="name">Earned</span></span></div>`;
     const tiles =
-      verdict +
-      tile("c-p1", percent(stats.all?.best_score), "Best move", week(stats.week?.best_score)) +
-      tile("c-p3", percent(stats.all?.top3_score), "Top 3 move", week(stats.week?.top3_score));
+      (earnedTile || verdict) +
+      tile("c-p1", percent(stats.all?.best_score), "Best move") +
+      tile("c-p3", percent(stats.all?.top3_score), "Top 3 move");
     const sticker = (attrs, color, symbol, label, size = 30) =>
       `<button type="button" class="close-btn ${color}" ${attrs}>${icon(symbol, size)}<span>${label}</span></button>`;
     const action = `<div class="summary-actions">${sticker("data-leave", "c-fw", "rectangle.portrait.and.arrow.right", "Quit")}<button type="button" class="btn c-p4 summary-main" data-rule-puzzle-next>${tilted("arrowshape.backward.fill", 28, { mirror: true })}<span>${padTag("y")}Next puzzle</span></button>${sticker('data-summary-toggle aria-label="View the board"', "c-fw", "binoculars.fill", "View")}</div>`;
@@ -2108,7 +2195,7 @@ function renderRulePuzzle(holder, info, last) {
     const mark = (kind, place) =>
       kind === "other"
         ? `<span class="pz-move-mark" role="img" aria-label="${placed(place)}"><span class="pz-move-place">${place}</span></span>`
-        : `<span class="pz-move-mark">${icon(SIGN[kind], 26, { idle: false })}</span>`;
+        : `<span class="pz-move-mark">${icon(SIGN[kind], 26, { key: `pz-move:${kind}` })}</span>`;
     const line = (kind, label, text, value, place, parts) =>
       `<div class="pz-move ${kind}">${mark(kind, place)}<div class="grow">${label ? `<small>${label}</small>` : ""}<b${parts ? ` aria-label="${e(text || "")}"` : ""}>${parts ? moveWords(parts) : e(text || "")}</b></div><span class="pz-move-pts">${points(value)}<small>on average</small></span></div>`;
     const top = last.top || [];
@@ -2120,11 +2207,570 @@ function renderRulePuzzle(holder, info, last) {
     // (how a move is judged: a note over the buttons, in the panel's own green)
     const judged = `<p class="hint pz-note">Judged on the average margin vs PuzzleBot (your points minus its): luck doesn't count.</p>`;
     const piece = (side) => `<span class="result-ico ${side}">${tilted("puzzlepiece.fill", 26, { key: `result-ico:${side}`, sw: 5, tilt: side === "left" ? -8 : 8, mirror: side === "right" })}</span>`;
-    const heading = resultTitle(mood, title, sub, word).replace(/<span class="word" aria-hidden="true">([^]*?)<\/span>(<small|<\/h2>)/, (_, letters, after) => `<span class="word" aria-hidden="true">${piece("left")}${letters}${piece("right")}</span>${after}`);
+    const progress = last.progress;
+    const animate = board.sawPlay && board.resultShown?.key !== key;
+    const leveledUp = progress && Math.floor(progress.total / progress.per_level) >
+      Math.floor((progress.total - progress.earned) / progress.per_level);
+    const feedback = animate ? (leveledUp || (!progress && last.best) ? "win" : progress?.earned ? "snap" : "lose") : null;
+    const heading = resultTitle(mood, title, sub, word, { key, feedback }).replace(/<span class="word" aria-hidden="true">([^]*?)<\/span>(<small|<\/h2>)/, (_, letters, after) => `<span class="word" aria-hidden="true">${piece("left")}${letters}${piece("right")}</span>${after}`);
+    const level = progress ? puzzleLevelHtml(progress, animate) : "";
     const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
-    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle ${info.count} · Your scores</p><div class="ready-tiles">${tiles}</div>${judged}<div class="stack">${action}</div></div></section>`;
+    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle ${info.count} · Your scores</p><div class="ready-tiles">${tiles}</div>${level}${judged}<div class="stack">${action}</div></div></section>`;
   });
   fitSummary();
+  // (the points just earned fly into the bar, once, the first time this result is shown)
+  const meter = holder.querySelector?.("[data-pz-level]");
+  if (meter?.dataset.play) {
+    delete meter.dataset.play;
+    playPuzzleLevel(meter, last.progress);
+  }
+}
+/** A Rule Puzzle level as it is written everywhere: "level" over its number, in sticker letters,
+ *  the number the bigger and drawn over the foot of the word, each of its numerals a sticker of
+ *  its own (they drift apart from one another, as a score's do). On a puzzle's result, at the end
+ *  of the level's bar, and on the Puzzles board in Aces (`color`: yellow, but for the rows under
+ *  the leader's there, which are green). */
+function puzzleLevelBadgeHtml(level, { color = "c-p3", live = false } = {}) {
+  return `<span class="pz-level-badge ${color}" role="img" aria-label="Level ${level}"><span class="pz-level-word">${stickerText("level", { key: "pz-level-word" })}</span><span class="pz-level-num"${live ? " data-pz-num" : ""}>${stickerText(String(level), { split: true, key: "pz-level-num" })}</span></span>`;
+}
+/* ---------- Puzzle Race (see puzzle_race.py; the waiting for one is in tabs.js) ----------
+   A race is played at a puzzle's table, but nobody is across it: a puzzle is one move, and
+   PuzzleBot makes none. So its side of the table is put away, and the race stands there
+   instead: how long is left, and everyone's points, the leader first. Each puzzle played
+   flashes what it earned and the next is dealt at once; when the time is up, the places. */
+const RACE_FLASH = 650; // ms a puzzle's points are shown before the next is dealt
+const placeWord = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
+/** m:ss of a number of seconds, rounded up (never less than nothing). */
+function raceClock(seconds) {
+  const whole = Math.ceil(Math.max(0, seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+/** Whether a race has not started yet: its players at their tables, waiting or counting down. */
+const raceNotYet = (race) => !!race && ["gathering", "countdown"].includes(race.status);
+/** How long a race lasts, in words: "1 minute", "90 seconds". */
+const raceLength = (seconds) => (seconds % 60 ? `${seconds} seconds` : `${seconds / 60} ${seconds === 60 ? "minute" : "minutes"}`);
+/** Sticker letters changed in place, a letter at a time, so each keeps its drift (drawn afresh only when there are more or fewer). */
+function setStickerText(el, text, key) {
+  const letters = el.querySelectorAll?.(":scope > .stk") || [];
+  const chars = [...text];
+  if (letters.length !== chars.length) return void (el.innerHTML = stickerText(text, { split: true, key }));
+  chars.forEach((char, i) => {
+    if (letters[i].dataset.t === char) return;
+    letters[i].dataset.t = char;
+    letters[i].textContent = char;
+  });
+}
+/**
+ * The race, in place of the opponent's side of the table: along the top, in the very places of
+ * the opponent's rules bar and name tag (so at their widths on every screen: they are part of
+ * the board, see mountBoard), a bar made as the one with the mode's name, and beside it a tag
+ * made as the other with the seconds left, as that has a player's points (both run up under the notch); and
+ * under them everyone racing, as a card on Watch shows a game's players: each one's avatar
+ * over their name, floating, with their points under in their own color, whoever leads
+ * first, at the top left. They are kept in step as that card is (patchWatchCard, tabs.js):
+ * a score that moves pops, and a player who passes another slides to their new place.
+ * Two racing are drawn big, side by side; more, at the size of a Watch card's. Before the
+ * start, the countdown stands where the players will be, over who you are up against.
+ */
+function renderRace() {
+  const panel = board.el?.querySelector("[data-race]");
+  if (!panel) return;
+  const race = state.puzzle?.race;
+  const waiting = raceNotYet(race);
+  board.el.classList.toggle("racing", !!race);
+  board.el.classList.toggle("race-waiting", waiting);
+  panel.hidden = !race;
+  // (its bar and its seconds' tag stand in the opponent's own places: where the rules bar and the name tag are, at their widths)
+  for (const part of board.el.querySelectorAll("[data-race-bar], [data-race-time]")) part.hidden = !race;
+  if (!race) {
+    clearInterval(board.raceTick);
+    board.raceTick = 0;
+    return;
+  }
+  // (when it starts and ends, by this page's clock: kept steady, not moved by each telling's small lateness)
+  const steady = (key, seconds) => {
+    const at = performance.now() + seconds * 1000;
+    if (board.raceId !== race.id || board.raceWas !== race.status || Math.abs((board[key] || 0) - at) > 700) board[key] = at;
+  };
+  if (race.status === "countdown") steady("raceStarts", race.starts_in);
+  if (race.status === "running") steady("raceEnds", race.remaining);
+  const started = board.raceId === race.id && raceNotYet({ status: board.raceWas }) && !waiting;
+  board.raceId = race.id;
+  board.raceWas = race.status;
+  patch("race", panel, race.id, () =>
+    `<div class="race-standings"><div class="race-starting c-s5" data-race-starting hidden></div><div class="race-holder" data-race-card></div></div>`);
+  // before the start: the countdown (or the wait for a second player), where the players will be
+  const starting = panel.querySelector("[data-race-starting]"),
+    holder = panel.querySelector("[data-race-card]");
+  if (starting && holder) {
+    if (waiting) {
+      // (who you are up against: each one's avatar by their name, in their own color)
+      const rivals = race.players
+        .filter((player) => !player.you)
+        .map((player) => `<span class="race-rival ${SEAT_COLORS[player.seat % SEAT_COLORS.length]}">${icon(avatarIcon(player.avatar), 20, { idle: false })}<b>${e(player.name)}</b></span>`)
+        .join("");
+      const html = race.status === "countdown"
+        ? `<p class="race-status">Race starts in</p><div class="race-count" data-race-count></div><p class="race-who"><span>vs</span>${rivals}</p>`
+        : `<p class="race-status">Waiting for another player…</p><p class="race-who">The race starts 5 seconds after someone joins</p>`;
+      if (starting.dataset.html !== html) {
+        starting.dataset.html = html;
+        starting.innerHTML = html;
+      }
+      starting.classList.remove("going");
+      starting.hidden = false;
+      holder.hidden = true;
+    } else if (!starting.hidden && !starting.classList.contains("going")) {
+      // the race is on: the countdown goes (bigger, and away), and the players come in where it was
+      holder.hidden = false;
+      if (started && !reducedMotion.matches && starting.animate) {
+        starting.classList.add("going");
+        starting.animate([{ scale: "1", opacity: 1 }, { scale: "1.5", opacity: 0 }], { duration: 380, easing: "ease-in", fill: "forwards" }).finished.then(() => {
+          starting.hidden = true;
+          starting.classList.remove("going");
+          starting.getAnimations?.().forEach((animation) => animation.cancel());
+        }, () => {});
+        holder.animate?.([{ scale: "0.6", opacity: 0 }, { scale: "1", opacity: 1 }], { duration: 480, delay: 200, easing: "cubic-bezier(0.34, 1.5, 0.64, 1)", fill: "backwards" });
+        haptic("win");
+      } else starting.hidden = true;
+    }
+  }
+  // everyone racing: two are drawn big, more at a Watch card's size (your points still
+  // flying to you are not yet counted: see raceEarned)
+  if (board.raceHeldFor !== race.id) board.raceHeld = 0;
+  board.raceHeldFor = race.id;
+  raceEarned();
+  const shown = raceShown(race, board.raceHeld || 0, [...(holder?.querySelectorAll(".race-cell") || [])].map((cell) => Number(cell.dataset.seat)));
+  const duo = race.players.length === 2;
+  const cells = shown
+    .map((player) => `<div class="wc-player race-cell ${SEAT_COLORS[player.seat % SEAT_COLORS.length]}${player.you ? " you" : ""}${player.left ? " left" : ""}" data-seat="${player.seat}" data-sig="${player.points}/${player.left ? 1 : 0}/${e(player.name)}"><span class="wc-who">${icon(avatarIcon(player.avatar), duo ? 40 : 22, { idle: false })}<span><b>${player.you ? youStar() : ""}${e(player.name)}</b></span></span><span class="wc-score" data-k="p" data-v="${player.points}">${stickerText(String(player.points), { split: true, key: `race:${player.seat}` })}${stickerText("pts", { cls: "pts", key: `race:${player.seat}:u` })}</span></div>`)
+    .join("");
+  const card = `<div class="race-card" role="group" aria-label="Race standings"><div class="wc-players race-players n${Math.min(race.players.length, 5)}">${cells}</div></div>`;
+  const signature = JSON.stringify([race.id, shown.map((player) => [player.seat, player.points, player.left, player.name, player.avatar])]);
+  if (holder && board.signatures.raceCard !== signature) {
+    board.signatures.raceCard = signature;
+    const template = document.createElement("template");
+    template.innerHTML = card;
+    const fresh = template.content?.firstElementChild,
+      shown = holder.firstElementChild;
+    // (patched as a Watch card is, where there is one to patch and a page to do it on)
+    if (fresh && shown && typeof patchWatchCard === "function") patchWatchCard(shown, fresh, !reducedMotion.matches);
+    else holder.innerHTML = card;
+  }
+  tickRace();
+  if (!board.raceTick) board.raceTick = setInterval(tickRace, 200);
+}
+/** The race's clock, a few times a second: the countdown to its start, then the time left; and
+ *  when either runs out, the server is asked how things stand. */
+function tickRace() {
+  const race = state?.puzzle?.race;
+  const clock = board.el?.isConnected && board.el.querySelector("[data-race-clock]");
+  if (!race || !clock) {
+    clearInterval(board.raceTick);
+    board.raceTick = 0;
+    return;
+  }
+  const now = performance.now();
+  const left = race.status === "running" ? (board.raceEnds - now) / 1000 : race.duration;
+  // (in sticker numerals, each drifting on its own: changed in place, so none starts over as the seconds pass)
+  // (the seconds left, as a name tag has a player's points: the number big, what it counts under it)
+  const seconds = race.status === "over" ? 0 : Math.ceil(Math.max(0, left));
+  setStickerText(clock, String(seconds), "race-clock");
+  const unit = clock.parentElement?.querySelector(".pts"),
+    word = seconds === 1 ? "second" : "seconds";
+  if (unit && unit.dataset.t !== word) {
+    unit.dataset.t = word;
+    unit.textContent = word;
+  }
+  const low = race.status === "running" && left <= 10;
+  clock.classList.toggle("low", low);
+  // (the band along the foot of its tag says what the numbers are; it flashes through the last seconds, as a move's clock does)
+  const tag = clock.closest(".race-time"),
+    label = tag?.querySelector("[data-race-time-label]"),
+    words = race.status === "over" ? "Time's up" : "Time left";
+  tag?.classList.toggle("clock-low", low);
+  if (label && label.textContent !== words) label.textContent = words;
+  // (before the start: the seconds to go, where the players will be)
+  const count = board.el.querySelector("[data-race-count]");
+  const toStart = race.status === "countdown" ? (board.raceStarts - now) / 1000 : null;
+  if (count && toStart != null) {
+    const whole = String(Math.max(0, Math.ceil(toStart)));
+    if (count.dataset.at !== whole) {
+      count.dataset.at = whole;
+      count.innerHTML = stickerText(whole, { split: true, key: "race-count" });
+      if (!reducedMotion.matches) count.animate?.([{ scale: "1.35" }, { scale: "1" }], { duration: 320, easing: "cubic-bezier(0.34, 1.5, 0.64, 1)" });
+      haptic("tap");
+    }
+  }
+  const due = (race.status === "running" && left <= 0) || (toStart != null && toStart <= 0);
+  if (due && now - (board.raceAsked || 0) > 700) {
+    board.raceAsked = now;
+    const id = state.id;
+    // (asking after the race is what moves it on: it starts, or ends, when its time has come)
+    api("/api/race")
+      .then(() => api(`/api/lobbies/${id}/state`))
+      .then((next) => state?.id === id && accept(next))
+      .catch(() => {});
+  }
+}
+/* A puzzle's points are not simply added to your score: the card that says what the puzzle
+   earned (the flash over the table: "+3 Best move!") stands a moment, then flies up into
+   your points in the race, shrinking as it goes, and they take it in as it lands: the
+   number pops to its new total, sparks are thrown up, and you slide past whoever it puts
+   you ahead of. Landing in first place is the level up of it: a ring and a burst round
+   you. Until the card lands its points are held back from what is shown (board.raceHeld),
+   for you alone; the next puzzle is dealt meanwhile, as soon as ever. (A puzzle that
+   earned nothing has nothing to fly: its card just goes.) */
+const RACE_POINTS = { wait: 380, flight: 460 };
+/** The race's players as they are shown: yours without the `held` points still in the air, and so
+ *  in the place that leaves you. (Of two then level, whoever was ahead stays ahead: `before` is the
+ *  seats in the order last shown.) */
+function raceShown(race, held = 0, before = []) {
+  if (!held) return race.players;
+  const was = (player, i) => (before.includes(player.seat) ? before.indexOf(player.seat) : before.length + i);
+  return race.players
+    .map((player, i) => [player.you ? { ...player, points: Math.max(0, player.points - held) } : player, was(player, i)])
+    .sort((a, b) => b[0].points - a[0].points || a[1] - b[1])
+    .map(([player]) => player);
+}
+/** A puzzle of the race just played is noticed, once: its points are held back, and set flying. */
+function raceEarned() {
+  const info = state?.puzzle,
+    race = info?.race;
+  if (!race || race.status !== "running") return void (board.raceHeld = 0);
+  const last = state.status === "finished" && info.last;
+  const key = last && `${state.id}|race|${info.count}`;
+  if (!key || board.raceEarnedKey === key) return;
+  board.raceEarnedKey = key;
+  const earned = last.race_points || 0;
+  if (!earned || reducedMotion.matches || !board.el?.animate || typeof setTimeout !== "function") return;
+  board.raceHeld = (board.raceHeld || 0) + earned;
+  setTimeout(playRacePoints, RACE_POINTS.wait, earned, race.id);
+}
+/** The card of what a puzzle earned flies into your score (see above). */
+function playRacePoints(earned, raceId) {
+  const el = board.el;
+  const alive = () => !!el?.isConnected && board.el === el && state?.puzzle?.race?.id === raceId && state.puzzle.race.status === "running";
+  /** The points are in: no longer held back, and the race drawn with them. */
+  const release = () => {
+    board.raceHeld = Math.max(0, (board.raceHeld || 0) - earned);
+    if (el?.isConnected && board.el === el && state?.puzzle?.race) renderRace();
+  };
+  const mine = () => el.querySelector(".race-cell.you");
+  const leading = () => !!el.querySelector(".race-players")?.firstElementChild?.classList.contains("you");
+  const card = alive() && el.querySelector(".race-flash");
+  const score = card && mine()?.querySelector(".wc-score");
+  if (!score) return release();
+  // (the layer it flies on, over everything: in your own color, as your points are)
+  const color = [...(mine()?.classList || [])].find((name) => /^c-/.test(name)) || "c-p4";
+  const fx = document.createElement("span");
+  fx.className = `race-fx ${color}`;
+  el.append(fx);
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+  const centre = (node) => {
+    const box = fx.getBoundingClientRect(),
+      r = node.getBoundingClientRect();
+    return { x: r.left - box.left + r.width / 2, y: r.top - box.top + r.height / 2 };
+  };
+  const from = centre(card),
+    to = centre(score);
+  // the card itself goes on standing where it was, on that layer (the table under it is
+  // dealt its next puzzle meanwhile, and what was drawn over it is cleared away)
+  const flying = card.cloneNode(true);
+  flying.classList.add("flying");
+  flying.removeAttribute("role");
+  flying.style.cssText = `left:${from.x.toFixed(1)}px;top:${from.y.toFixed(1)}px`;
+  fx.append(flying);
+  card.style.visibility = "hidden";
+  const dx = to.x - from.x,
+    dy = to.y - from.y;
+  // a little back and bigger first, as something about to be thrown; then into your points, small
+  flying.animate(
+    [
+      { transform: "translate(0, 0) scale(1) rotate(0deg)", opacity: 1, easing: "cubic-bezier(0.3, 0, 0.5, 1)" },
+      { transform: `translate(${(-dx * 0.08).toFixed(1)}px, ${(-dy * 0.1).toFixed(1)}px) scale(1.1) rotate(${dx < 0 ? 5 : -5}deg)`, opacity: 1, offset: 0.26, easing: "cubic-bezier(0.55, 0, 0.85, 0.6)" },
+      { transform: `translate(${(dx * 0.9).toFixed(1)}px, ${(dy * 0.9).toFixed(1)}px) scale(0.3) rotate(${dx < 0 ? -8 : 8}deg)`, opacity: 1, offset: 0.9 },
+      { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(0.16) rotate(${dx < 0 ? -10 : 10}deg)`, opacity: 0 },
+    ],
+    { duration: RACE_POINTS.flight, fill: "forwards" },
+  );
+  setTimeout(() => {
+    flying.remove();
+    const led = alive() && leading();
+    release();
+    if (!alive()) return;
+    haptic("snap");
+    // (where your points are now: they may have moved as others scored)
+    const cell = mine(),
+      at = cell?.querySelector(".wc-score") ? centre(cell.querySelector(".wc-score")) : to;
+    fxSparks(fx, rem, at.x, at.y, ["var(--paper)", "var(--c)", "var(--p4)"], 5 + earned * 2, 1.8 + earned * 0.4);
+    // (you give a little hop as it lands)
+    cell?.querySelector(".wc-who")?.animate([{ translate: "0 0" }, { translate: "0 -0.6rem", offset: 0.35 }, { translate: "0 0" }], { duration: 380, easing: "ease-out" });
+    if (cell && !led && leading() && state.puzzle.race.players.length > 1) {
+      // into first place: a ring opens round you, and a burst, once you are there
+      haptic("win");
+      setTimeout(() => {
+        if (!alive() || !mine()) return;
+        const here = centre(mine());
+        const ring = document.createElement("span");
+        ring.className = "pz-ring";
+        ring.style.cssText = `left:${here.x.toFixed(1)}px;top:${here.y.toFixed(1)}px`;
+        fx.append(ring);
+        ring.animate([{ transform: "translate(-50%, -50%) scale(0.3)", opacity: 0.9 }, { transform: "translate(-50%, -50%) scale(1.6)", opacity: 0 }], { duration: 620, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)", fill: "both" });
+        fxSparks(fx, rem, here.x, here.y, ["var(--p3)", "var(--paper)", "var(--p3)", "var(--c)"], 12, 4.2);
+      }, 300);
+    }
+  }, RACE_POINTS.flight);
+  setTimeout(() => fx.remove(), RACE_POINTS.flight + 1700);
+}
+/** A race's table between puzzles, and at its end. */
+function renderRacePuzzle(holder, info) {
+  const race = info.race;
+  if (race.status === "over") return renderRaceResult(holder, race);
+  if (raceNotYet(race)) {
+    // (before the start: nothing over the table; the countdown is up where the players will be)
+    patch("summary", holder, "", "");
+    return;
+  }
+  const last = state.status === "finished" && info.last;
+  if (!last) {
+    board.sawPlay = state.status === "playing";
+    patch("summary", holder, "", "");
+    return;
+  }
+  // the puzzle just played: what it earned, for a moment, and then the next
+  const earned = last.race_points || 0;
+  const key = `${state.id}|race|${info.count}`;
+  patch("summary", holder, key, () => {
+    const words = last.best ? "Best move!" : last.top3 ? "Top 3 move" : "Missed";
+    return `<div class="race-flash ${earned ? "c-p4" : "c-p2"}" role="status"><span class="race-flash-pts">${stickerText(`+${earned}`, { split: true, key: "race-flash" })}</span><span class="race-flash-words">${words}</span></div>`;
+  });
+  if (board.raceNext !== key) {
+    board.raceNext = key;
+    haptic(earned ? "snap" : "tap");
+    setTimeout(() => {
+      if (state?.id && key === `${state.id}|race|${state.puzzle?.count}` && state.puzzle?.race?.status === "running" && state.status === "finished") startRulePuzzle();
+    }, RACE_FLASH);
+  }
+}
+/** The race is over: where you came, and everyone's points. */
+function renderRaceResult(holder, race) {
+  const me = race.players.find((player) => player.you) || { points: 0, solved: 0 };
+  const place = race.place || race.players.findIndex((player) => player.you) + 1;
+  const won = place === 1 && me.points > 0;
+  const key = `${state.id}|race-over`;
+  const signature = JSON.stringify([key, race.players, board.summaryHidden]);
+  patch("summary", holder, signature, () => {
+    if (board.summaryHidden)
+      return `<div class="summary mini"><button type="button" class="btn small c-s5" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
+    const animate = board.resultShown?.key !== key;
+    // (first place is the winner's: yellow, with a win's entrance and drift; the rest as a loss is told)
+    const heading = resultTitle(place === 1 ? "win" : "lose", `${placeWord(place)} place of ${race.players.length}`, `${me.points} pts · ${me.solved} ${me.solved === 1 ? "puzzle" : "puzzles"}`, `${placeWord(place)} Place`, { key, feedback: animate ? (won ? "win" : "lose") : null });
+    const rows = race.players
+      .map((player, i) => `<div class="list-item board-row ${player.you ? "c-p1 mine" : "c-fw"}${i === 0 ? " race-first" : ""}" style="--i:${i}"><span class="rank">${i === 0 ? tilted("trophy.fill", 28, { key: "race-trophy" }) : stickerText(String(i + 1), { key: `race-rank:${i}` })}</span><div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(avatarIcon(player.avatar), 16, { idle: false })}</span><span class="lb-who">${player.you ? "You" : e(player.name)}</span><span class="race-say" data-tile-emote="${player.you ? 0 : 100 + player.seat}" data-tile-say="${SEAT_COLORS[player.seat % SEAT_COLORS.length]}" data-tile-name="${e(player.name)}"></span></strong><small>${player.solved} ${player.solved === 1 ? "puzzle" : "puzzles"} · ${player.best} best ${player.best === 1 ? "move" : "moves"}${player.left ? " · left" : ""}</small></div><b class="rate lead-rate ${i === 0 ? "c-p3" : "c-fw"}"><span class="lead-stack under"><span class="lead-num">${stickerText(String(player.points), { split: true, key: `race-final:${i}` })}</span>${stickerText("pts", { cls: "pts", key: `race-final:${i}:unit` })}</span></b></div>`)
+      .join("");
+    const sticker = (attrs, symbol, label) => `<button type="button" class="close-btn c-fw" ${attrs}>${icon(symbol, 30)}<span>${label}</span></button>`;
+    const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
+    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result race-result" role="dialog" aria-label="Race result" style="--t:-${lag}s">${heading}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle Race · ${raceLength(race.duration)}</p><div class="list leader-list race-final">${rows}</div><div class="stack"><div class="summary-actions">${sticker("data-leave", "rectangle.portrait.and.arrow.right", "Quit")}<button type="button" class="btn c-s5 summary-main" data-race-again>${tilted("flag.pattern.checkered", 28)}<span>${padTag("y")}Race again</span></button>${sticker('data-summary-toggle aria-label="View the board"', "binoculars.fill", "View")}</div></div></div>${summaryEmotesHtml()}</section>`;
+  });
+  fitSummary();
+}
+/** "5 more points to level up!": how far the next level is. */
+const puzzleLevelLeft = (left) => `${left} more ${left === 1 ? "point" : "points"} to level up!`;
+/**
+ * A player's Rule Puzzle level: how far the next one is, over a bar filled that far, and
+ * the level itself at the bar's end, in sticker letters. Drawn as it stands; the first
+ * time a result is shown (`animate`) with points earned, playPuzzleLevel then winds it
+ * back to how it stood before them and plays them in.
+ */
+function puzzleLevelHtml({ total, earned, per_level: perLevel }, animate) {
+  const level = Math.floor(total / perLevel) + 1;
+  const current = total % perLevel;
+  return `<div class="pz-level"${animate && earned ? ' data-play="1"' : ""} data-pz-level>
+    <div class="pz-level-bar">
+      <p class="pz-level-label" data-pz-left>${puzzleLevelLeft(perLevel - current)}</p>
+      <div class="pz-level-track" role="progressbar" aria-label="Rule Puzzle level ${level}" aria-valuemin="0" aria-valuemax="${perLevel}" aria-valuenow="${current}"><span class="pz-level-fill" style="--pz-to:${current / perLevel}"></span></div>
+    </div>
+    ${puzzleLevelBadgeHtml(level, { live: true })}
+  </div>`;
+}
+/*
+ * The points a puzzle earned, played into the level's bar: each point leaves the Earned
+ * tile as a small sticker, is tossed over to the end of the bar's filling, and on
+ * landing there the filling grows by a point (the bar gives a little under it, a few
+ * sparks fly, the words above count down). A point that fills the bar is a level up: the
+ * filling glows and goes back to its start, the old level leaves upward as the new one drops into its
+ * place with a burst round it, and any points left go into the new bar.
+ * Everything is drawn in its final state first (puzzleLevelHtml), so with motion reduced,
+ * or should any of this fail, the bar simply stands as it should.
+ */
+/** A few sparks thrown out from a point of a layer (`fx`), in the given colors; `reach` in rem. */
+function fxSparks(fx, rem, x, y, colors, count, reach) {
+  for (let i = 0; i < count; i++) {
+    const dot = document.createElement("span");
+    dot.className = "pz-spark";
+    dot.style.cssText = `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;background:${colors[i % colors.length]}`;
+    fx.append(dot);
+    // (evenly round, each a little off its place, so no two bursts look alike)
+    const turn = (i / count) * Math.PI * 2 + ((i * 7) % 5) * 0.21,
+      far = reach * rem * (0.65 + ((i * 3) % 4) * 0.14);
+    dot.animate(
+      [
+        { transform: "translate(-50%, -50%) scale(1)", opacity: 1 },
+        { transform: `translate(calc(-50% + ${(Math.cos(turn) * far).toFixed(1)}px), calc(-50% + ${(Math.sin(turn) * far).toFixed(1)}px)) scale(0.2)`, opacity: 0 },
+      ],
+      { duration: 460 + (i % 3) * 70, easing: "cubic-bezier(0.15, 0.7, 0.3, 1)", fill: "forwards" },
+    ).finished.then(() => dot.remove(), () => dot.remove());
+  }
+}
+const PZ_LEVEL = { wait: 620, gap: 190, flight: 620, levelUp: 760 };
+function playPuzzleLevel(meter, progress) {
+  const { total, earned, per_level: perLevel } = progress || {};
+  if (!earned || !perLevel || reducedMotion.matches || !meter.animate) return;
+  const panel = meter.closest(".summary-panel") || meter.parentElement;
+  const tile = panel.querySelector("[data-pz-earned]"),
+    fill = meter.querySelector(".pz-level-fill"),
+    track = meter.querySelector(".pz-level-track"),
+    words = meter.querySelector("[data-pz-left]"),
+    badge = meter.querySelector(".pz-level-badge"),
+    num = meter.querySelector("[data-pz-num]");
+  if (!tile || !fill || !track || !words || !badge || !num) return;
+  const before = total - earned;
+  const levelOf = (points) => Math.floor(points / perLevel) + 1;
+  const setFill = (points, glide = true) => {
+    const at = points % perLevel;
+    fill.classList.toggle("live", glide);
+    fill.style.setProperty("--pz-to", at / perLevel);
+  };
+  const setWords = (text) => {
+    words.textContent = text;
+    words.animate([{ scale: "1" }, { scale: "1.1" }, { scale: "1" }], { duration: 260, easing: "ease-out" });
+  };
+  // wound back to how it stood before these points
+  setFill(before, false);
+  words.textContent = puzzleLevelLeft(perLevel - (before % perLevel));
+  const climbing = levelOf(total) > levelOf(before);
+  let old = null;
+  if (climbing) {
+    old = document.createElement("span");
+    old.className = "pz-level-num old";
+    old.innerHTML = stickerText(String(levelOf(before)), { split: true, key: "pz-level-num" });
+    badge.append(old);
+    num.style.opacity = "0";
+  }
+  const alive = () => meter.isConnected;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+  // what flies (the points, their sparks, the level's ring) is laid over the panel on a layer
+  // of its own, which cuts it off at the panel's edges: nothing of it adds to what scrolls
+  const fx = document.createElement("span");
+  fx.className = "pz-fx";
+  panel.append(fx);
+  /** Where something is, within that layer. */
+  const spot = (el) => {
+    const box = fx.getBoundingClientRect(),
+      r = el.getBoundingClientRect();
+    return { x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height };
+  };
+  const sparks = (x, y, colors, count, reach) => fxSparks(fx, rem, x, y, colors, count, reach);
+  /** The bar gives under a point landing on it, and springs back. */
+  const bump = (much = 1) =>
+    track.animate(
+      [{ transform: "none" }, { transform: `translateY(${0.14 * much}rem) scale(${1 + 0.012 * much}, ${1 - 0.16 * much})`, offset: 0.28 }, { transform: `translateY(${-0.05 * much}rem) scale(1, ${1 + 0.07 * much})`, offset: 0.62 }, { transform: "none" }],
+      { duration: 420, easing: "ease-out" },
+    );
+  /** The level changes: the old number leaves upward, the new one drops in with a burst. */
+  const levelUp = () => {
+    haptic("win");
+    setWords("Level up!");
+    fill.animate([{ filter: "brightness(1)" }, { filter: "brightness(1.35)", offset: 0.4 }, { filter: "brightness(1)", opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 520, easing: "ease-out" }).finished.then(() => {
+      if (!alive()) return;
+      // (the new level's bar: empty, which is the filling as a circle at its start, popping in)
+      setFill(0, false);
+      fill.animate([{ scale: "0", opacity: 0 }, { scale: "1.2", opacity: 1, offset: 0.6 }, { scale: "1" }], { duration: 320, easing: "ease-out" });
+    }, () => {});
+    bump(1.6);
+    old?.animate([{ transform: "none", opacity: 1 }, { transform: "translateY(-75%) rotate(-10deg) scale(0.6)", opacity: 0 }], { duration: 300, easing: "cubic-bezier(0.5, 0, 0.9, 0.5)", fill: "forwards" }).finished.then(() => old.remove(), () => old.remove());
+    num.style.opacity = "";
+    num.animate(
+      [
+        { transform: "translateY(70%) rotate(8deg) scale(0.3)", opacity: 0 },
+        { transform: "translateY(-14%) rotate(-5deg) scale(1.28)", opacity: 1, offset: 0.5 },
+        { transform: "translateY(4%) rotate(2deg) scale(0.95)", offset: 0.74 },
+        { transform: "none" },
+      ],
+      { duration: 700, delay: 140, easing: "cubic-bezier(0.3, 0.7, 0.3, 1)", fill: "backwards" },
+    );
+    meter.querySelector(".pz-level-word")?.animate([{ transform: "none" }, { transform: "translateY(-0.5rem) rotate(-4deg)", offset: 0.4 }, { transform: "none" }], { duration: 520, delay: 180, easing: "ease-out" });
+    const at = spot(badge);
+    const ring = document.createElement("span");
+    ring.className = "pz-ring";
+    ring.style.cssText = `left:${(at.x + at.w / 2).toFixed(1)}px;top:${(at.y + at.h / 2).toFixed(1)}px`;
+    fx.append(ring);
+    ring.animate([{ transform: "translate(-50%, -50%) scale(0.3)", opacity: 0.9 }, { transform: "translate(-50%, -50%) scale(1.5)", opacity: 0 }], { duration: 620, delay: 200, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)", fill: "both" }).finished.then(() => ring.remove(), () => ring.remove());
+    setTimeout(() => alive() && sparks(at.x + at.w / 2, at.y + at.h / 2, ["var(--p3)", "var(--paper)", "var(--p3)", "var(--p4)"], 12, 4.2), 260);
+  };
+  /** Point `i` of those earned (from 1) lands: the filling takes it in. */
+  const land = (i, x, y) => {
+    if (!alive()) return;
+    const points = before + i;
+    haptic("tap");
+    sparks(x, y, ["var(--paper)", "var(--c)"], 5, 1.7);
+    if (points % perLevel === 0) {
+      // (the bar's last point: full, and so a level up)
+      fill.classList.add("live");
+      fill.style.setProperty("--pz-to", 1);
+      setTimeout(() => alive() && levelUp(), 240);
+      // (the words for the new bar, once the level has had its moment)
+      setTimeout(() => alive() && i === earned && setWords(puzzleLevelLeft(perLevel)), 240 + PZ_LEVEL.levelUp);
+    } else {
+      setFill(points);
+      bump();
+      setWords(puzzleLevelLeft(perLevel - (points % perLevel)));
+    }
+    track.setAttribute("aria-valuenow", points % perLevel);
+  };
+  /** Point `i` is tossed from the tile to the end of the bar's filling. */
+  const toss = (i) => {
+    if (!alive()) return;
+    const from = spot(tile.querySelector(".tile-points") || tile),
+      bar = spot(track),
+      height = fill.offsetHeight || bar.h,
+      over = (height - bar.h) / 2;
+    // (where the filling will end once this point is in it; the last of a bar lands at its far end)
+    const share = (((before + i - 1) % perLevel) + 1) / perLevel;
+    const x1 = bar.x - over + height + share * (bar.w + over * 2 - height) - height / 2,
+      y1 = bar.y + bar.h / 2;
+    const x0 = from.x + from.w / 2,
+      y0 = from.y + from.h / 2;
+    const orb = document.createElement("span");
+    orb.className = `pz-orb ${tile.classList.contains("c-p2") ? "c-p2" : "c-p4"}`;
+    orb.innerHTML = `<span>+1</span>`;
+    orb.style.cssText = `left:${x0.toFixed(1)}px;top:${y0.toFixed(1)}px`;
+    fx.append(orb);
+    const timing = { duration: PZ_LEVEL.flight, fill: "forwards" };
+    // across at an even pace, and up then down on its own: together, a toss
+    orb.animate([{ transform: "translateX(0)" }, { transform: `translateX(${(x1 - x0).toFixed(1)}px)` }], { ...timing, easing: "cubic-bezier(0.4, 0, 0.6, 1)" });
+    const lift = Math.max(1.8 * rem, Math.abs(y1 - y0) * 0.28);
+    orb.firstElementChild.animate(
+      [
+        { transform: "translate(-50%, -50%) translateY(0) scale(0.3)", opacity: 0, easing: "cubic-bezier(0.2, 0.7, 0.4, 1)" },
+        { transform: `translate(-50%, -50%) translateY(${(-lift).toFixed(1)}px) scale(1.15)`, opacity: 1, offset: 0.38, easing: "cubic-bezier(0.6, 0, 0.9, 0.6)" },
+        { transform: `translate(-50%, -50%) translateY(${(y1 - y0).toFixed(1)}px) scale(0.75)`, opacity: 1 },
+      ],
+      timing,
+    ).finished.then(() => {
+      orb.remove();
+      land(i, x1, y1);
+    }, () => orb.remove());
+  };
+  // the tile's number jumps as its points leave it, one after another (those after a level up wait for it)
+  tile.querySelector(".tile-points")?.animate([{ transform: "none" }, { transform: "scale(1.22) rotate(-4deg)", offset: 0.35 }, { transform: "none" }], { duration: 420, delay: PZ_LEVEL.wait - 120, easing: "cubic-bezier(0.34, 1.5, 0.64, 1)" });
+  let at = PZ_LEVEL.wait;
+  for (let i = 1; i <= earned; i++) {
+    setTimeout(toss, at, i);
+    at += PZ_LEVEL.gap + ((before + i) % perLevel === 0 ? PZ_LEVEL.levelUp : 0);
+  }
+  // (the layer goes once the last of it has landed and settled)
+  setTimeout(() => fx.remove(), at + PZ_LEVEL.flight + PZ_LEVEL.levelUp + 900);
 }
 function renderSummary() {
   if (state.puzzle) return renderPuzzle(); // (its result is told in its own panel)
@@ -2161,7 +2807,7 @@ function renderSummary() {
   const finished = state.status === "finished" || left;
   const closed = state.status === "closed" && !left;
   const title = closed
-    ? "Table closed"
+    ? state.quick ? "Lobby closed" : "Table closed"
     : finished
       ? state.champion === null
         ? "Series drawn"
@@ -2178,7 +2824,6 @@ function renderSummary() {
     state.round,
     state.ready.join(),
     board.summaryHidden,
-    board.summaryEmotes,
     state.history.length,
     (state.rematch_votes || []).join(),
     (state.timeline || []).length,
@@ -2190,8 +2835,18 @@ function renderSummary() {
   patch("summary", holder, signature, () => {
     if (board.summaryHidden)
       return `<div class="summary mini"><button type="button" class="btn small c-p1" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
-    if (closed)
-      return `<section class="summary panel c-p2" role="dialog" aria-label="Results"><h2>${e(title)}</h2><p style="margin:1rem 0;text-align:center">${e(state.message)}</p><div class="stack">${state.tournament ? `<button type="button" class="btn c-p4" data-tournament-open="${e(state.tournament.id)}">${tilted("trophy.fill", 28)} Back to the bracket</button>` : `<button type="button" class="btn c-p1" data-leave>${tilted("house.fill", 28)} Back to menu</button>`}</div></section>`;
+    if (closed) {
+      // the way on: a tournament's bracket; from Quick Play, another opponent (straight back
+      // into its queue) or the menu, set as the results set theirs: Exit as a sticker over
+      // its word on the left, and the move on (Play again) as the full button beside it;
+      // otherwise the menu
+      if (state.quick && !state.spectator && !state.tournament)
+        return `<section class="summary panel c-p2" role="dialog" aria-label="Results"><h2>${e(title)}</h2><p style="margin:1rem 0;text-align:center">${e(state.message)}</p><div class="summary-actions closed-actions"><button type="button" class="close-btn c-p2" data-leave>${icon("rectangle.portrait.and.arrow.right", 30)}<span>Exit</span></button><button type="button" class="btn c-p1 summary-main" data-quick-requeue>${tilted("bolt.fill", 30)}<span>${padTag("y")}Play again</span></button></div></section>`;
+      const ways = state.tournament
+        ? `<button type="button" class="btn c-p4" data-tournament-open="${e(state.tournament.id)}">${tilted("trophy.fill", 28)} Back to the bracket</button>`
+        : `<button type="button" class="btn c-p1" data-leave>${tilted("house.fill", 28)} Back to menu</button>`;
+      return `<section class="summary panel c-p2" role="dialog" aria-label="Results"><h2>${e(title)}</h2><p style="margin:1rem 0;text-align:center">${e(state.message)}</p><div class="stack">${ways}</div></section>`;
+    }
     const between = state.status === "round_over";
     const series = state.names.length > 2 || state.best_of !== 1;
     const verdict = finished ? state.champion : result.winner;
@@ -2225,14 +2880,18 @@ function renderSummary() {
     // side of the main move
     const sticker = (attrs, color, symbol, label, extra = "", size = 30) =>
       `<button type="button" class="close-btn ${color}" ${attrs}>${icon(symbol, size)}<span>${extra}${label}</span></button>`;
-    const quit = sticker("data-leave", "c-fw", "rectangle.portrait.and.arrow.right", "Quit");
+    // (a tournament match is played once: when it is over, or for someone watching it, the way out
+    // is its tournament's page, and there is no move to make in the middle)
+    const toTournament = !!state.tournament && (finished || state.spectator);
+    const quit = toTournament
+      ? sticker(`data-tournament-open="${e(state.tournament.id)}"`, "c-fw", "trophy.fill", "Return", padTag("y"))
+      : sticker("data-leave", "c-fw", "rectangle.portrait.and.arrow.right", "Quit");
     const look = sticker('data-summary-toggle aria-label="View the board"', "c-fw", "binoculars.fill", "View");
     // the main move is a full button, filling the room between Quit and View
     const wide = (attrs, symbol, label, extra = "") =>
       `<button type="button" class="btn c-p1 summary-main" ${attrs}>${tilted(symbol, 30)}<span>${extra}${label}</span></button>`;
-    // a tournament match is played once: when it is over, the way on is its bracket
-    const main = state.tournament && (finished || state.spectator)
-      ? wide(`data-tournament-open="${e(state.tournament.id)}"`, "trophy.fill", "Bracket", padTag("y"))
+    const main = toTournament
+      ? ""
       : state.spectator
       ? wide("disabled", "binoculars.fill", "Watching…")
       : state.local
@@ -2245,7 +2904,13 @@ function renderSummary() {
         : state.solo
           ? // (against Golfbot there is nobody to be ready for: the next game straight away)
             wide('data-action="next_round"', "arrow.clockwise", "Play Again", padTag("y"))
-          : wide('data-action="next_round"', "checkmark.circle.fill", "Ready", padTag("y"))
+          : state.quick && state.ready.some((ready, p) => ready && p !== viewer)
+            ? // Quick Play asks for the next game as Ranked asks for a rematch: the other
+              // player has asked, and this one accepts
+              `<button type="button" class="btn c-p1 summary-main two-line" data-action="next_round" aria-label="Accept rematch">${tilted("checkmark.circle.fill", 30)}<span>${padTag("y")}Accept<br>rematch</span></button>`
+            : state.quick
+              ? wide('data-action="next_round"', "arrow.clockwise", "Rematch", padTag("y"))
+              : wide('data-action="next_round"', "checkmark.circle.fill", "Ready", padTag("y"))
       : left
         ? // someone has left the table: there is nobody to play a rematch with
           wide('disabled title="A player has left the table."', "arrow.clockwise", state.solo ? "Play again" : "Rematch")
@@ -2257,7 +2922,7 @@ function renderSummary() {
           `<button type="button" class="btn c-p1 summary-main two-line" data-action="rematch" aria-label="Accept rematch">${tilted("checkmark.circle.fill", 30)}<span>${padTag("y")}Accept<br>rematch</span></button>`
         : // between players the button is Rematch, and anyone at the table can start one
           wide('data-action="rematch"', "arrow.clockwise", state.solo ? "Play again" : "Rematch", padTag("y"));
-    const action = `<div class="summary-actions">${quit}${main}${look}</div>`;
+    const action = `<div class="summary-actions${main ? "" : " pair"}">${quit}${main}${look}</div>`;
     // spectators get the result told plainly: who won is the line under it
     const heading = state.spectator || state.local
       ? resultTitle("draw", title, title, verdict === null || verdict === undefined ? "Draw" : finished ? "Series Over" : "Game Over")
@@ -2274,7 +2939,7 @@ function matchProgress(finished) {
   const played = (state.history || []).length;
   const n = state.best_of;
   const games = (count) => `${count} game${count === 1 ? "" : "s"}`;
-  if (n === null || n === undefined) return `Play until you leave · ${games(played)} played`;
+  if (n === null || n === undefined) return `${state.quick ? "Quick Play" : "Play until you leave"} · ${games(played)} played`;
   if (n === 1) return "Single game";
   const points = state.series_mode === "points";
   const style = points ? `Lowest total over ${n} games` : `Best of ${n}`;
@@ -2548,6 +3213,7 @@ function paintSelection() {
   board.el.querySelectorAll("[data-side-actions] [data-action]").forEach((button) => {
     button.hidden = !!staged || button.disabled;
   });
+  if (state?.tutorial) renderTutor(); // (the coach points at Confirm while a move waits on it, and at these buttons)
 }
 
 /* ---------- confirm step, and trigger-drag for controllers ---------- */
@@ -3337,7 +4003,8 @@ function renderPuzzleTip() {
       localStorage.setItem(puzzleHelpKey(), "1");
     } catch {}
   }
-  const show = page === "room" && state?.puzzle && !state.spectator && !over && !prefs.hideTips && !puzzleHelpSeen() && sheetRoot.hidden;
+  // (not in a Puzzle Race: there is no time to read it)
+  const show = page === "room" && state?.puzzle && !state.puzzle.race && !state.spectator && !over && !prefs.hideTips && !puzzleHelpSeen() && sheetRoot.hidden;
   const gear = show ? board.el?.querySelector("[data-game-menu]") : null;
   if (!gear) {
     if (tip) tip.hidden = true;
@@ -3358,3 +4025,350 @@ function renderPuzzleTip() {
   tip.hidden = false;
 }
 window.addEventListener?.("resize", () => renderPuzzleTip());
+
+/* ---------- the Tutorial's coach ----------
+   The Tutorial is a plain game against Golfbot (see /api/tutorial) with a coach over the
+   table. Each step dims everything but the part of the table it is about, says its piece
+   in a bubble, and goes on at a tap ("tap" steps), once the player has done what it asked
+   ("do" steps), or once Golfbot has had its turn ("wait" steps: its hand and the piles stay
+   lit, so the turn can be watched). The usual prompt keeps out of the way while the coach
+   talks. Once the last step is tapped away the Tutorial is done (see tutorReached) and the
+   game goes on as any game against Golfbot (the table's deal is the server's, the same
+   every time). */
+const tutor = { key: "", step: 0, turns: null, spot: null, scene: "", shownAt: 0, top: null, track: 0 };
+const CARD_POINTS = { A: 1, 2: -2, J: 10, Q: 10, K: 0 };
+const cardPoints = (card) => (card.label in CARD_POINTS ? CARD_POINTS[card.label] : Number(card.label));
+const RANK_WORD = { A: "an Ace", J: "a Jack", Q: "a Queen", K: "a King", 8: "an 8" };
+const rankWord = (card) => RANK_WORD[card.label] || `a ${card.label}`;
+const rankName = (card) => rankWord(card).replace(/^an? /, ""); // (the King, the 8)
+const pointsWord = (points) => `${points} point${Math.abs(points) === 1 ? "" : "s"}`;
+/** The pair the top discard would make in your hand: a face-up card of its rank whose column partner is still face down, as {up, hidden}; or null. */
+function tutorPair(g, me = state.viewer) {
+  const hand = g.players[me], discard = g.discard;
+  if (!discard) return null;
+  for (let i = 0; i < 6; i++) {
+    const partner = i < 3 ? i + 3 : i - 3;
+    if (hand[i].visible && hand[i].card?.label === discard.label && !hand[partner].visible) return { up: i, hidden: partner };
+  }
+  return null;
+}
+// a "do" step is done once the turn it asked for has been played: the turn count moved on, or the decision is no longer yours
+/** The card flipped while holding a draw (the one card the draw may now swap with), if any. */
+const tutorFlipped = (g) => {
+  if (g.phase !== "drawn_revealed") return null;
+  const index = g.legal?.swap?.[0];
+  const card = g.players[state.viewer]?.[index]?.card;
+  return card ? { index, card } : null;
+};
+const tutorTurnPassed = (g) => tutor.turns != null && (g.turns !== tutor.turns || g.decision_player !== state.viewer);
+const tutorMyTurn = (g) => g.decision_player === state.viewer && g.phase === "choose";
+const confirmNote = () => (prefs.confirm ? " Then tap Confirm." : "");
+const tutorEl = (selector) => board.el?.querySelector(selector) || null;
+const tutorHand = () => tutorEl('[data-hand="me"]');
+const tutorDrawPile = () => slotFor(["draw", null]);
+const tutorDiscardPile = () => slotFor(["discard", null]);
+/** Where Golfbot's turn is played: its hand and the two piles (lit while it plays, so the turn can be watched). */
+const tutorBotTurn = () => [tutorEl('[data-hand="opp"]'), tutorDrawPile(), tutorDiscardPile()];
+/** A card of a column of yours whose two cards are up and match (they cancel out), or null. */
+function tutorCancelled(g, me = state.viewer) {
+  const hand = g.players[me];
+  for (let i = 0; i < 3; i++)
+    if (hand[i].visible && hand[i + 3].visible && hand[i].card && hand[i].card.label === hand[i + 3].card?.label) return hand[i].card;
+  return null;
+}
+/** The action buttons on show: those beside the piles, and the bar's on a wide screen (the ones with nothing to do are hidden, and left out). */
+const tutorActionButtons = () => [...(board.el?.querySelectorAll("[data-side-actions] .act:not([hidden]), [data-actionbar] .act:not([disabled])") || [])];
+const TUTOR_STEPS = [
+  { title: "Welcome to Golf!", text: () => "Golf is a card game where you want the lowest total you can get. Everyone starts with six cards face down, in two rows of three." },
+  { title: "What the cards are worth", values: true, text: () => "Number cards are worth their number. Two cards of the same rank in one column cancel each other out to 0." },
+  { kind: "do", phases: ["setup"], spot: () => [tutorHand()], text: () => "Every game starts with both players turning two of their cards face up. Double-tap any two of yours to flip them over.", done: (g) => g.phase !== "setup" },
+  { spot: () => [tutorEl('[data-score-for="me"]'), tutorEl('[data-hand="opp"]')], text: () => "Golfbot flipped two cards too. This tag says whose turn it is, and you're up first." },
+  { spot: () => [tutorDrawPile()], text: () => "This is the go-fish pile: the main draw pile. On your turn you can take the top card from here…" },
+  { spot: () => [tutorDiscardPile()], text: (g) => `…or the top card of the discard pile, which is ${rankWord(g.discard)} right now.` },
+  {
+    kind: "do", phases: ["choose"],
+    spot: (g) => {
+      const pair = tutorPair(g);
+      return [tutorDiscardPile(), ...(pair ? [slotFor([state.viewer, pair.up]), slotFor([state.viewer, pair.hidden])] : [tutorHand()])];
+    },
+    text: (g) => {
+      const pair = tutorPair(g), card = g.discard;
+      return pair
+        ? `You have ${rankWord(card)} face up, and the discard is ${rankWord(card)} too. Two of a rank in a column cancel out to 0, so take it: drag the discard onto the face-down card ${pair.hidden < 3 ? "above" : "below"} your ${card.label} (or tap the discard, then that card).${confirmNote()}`
+        : `The discard is ${rankWord(card)}, worth ${pointsWord(cardPoints(card))}. Take it: drag it onto one of your face-down cards to swap it in (or tap the discard, then the card).${confirmNote()}`;
+    },
+    // (the move the lesson is about: the discard onto the pair's face-down card, or onto any card when there is no pair to make)
+    right: (g, staged) => staged.action === "swap" && !g.held && (!tutorPair(g) || staged.extra?.index === tutorPair(g).hidden),
+    done: tutorTurnPassed,
+  },
+  {
+    // (said of whatever was played: the pair if it was made, and never "swapping" of a turn that was not one)
+    kind: "wait", spot: tutorBotTurn,
+    text: (g) => {
+      const pair = g && tutorCancelled(g);
+      return `${pair ? `Nice! Your two ${rankName(pair)}s cancel out to 0. ` : ""}That ends your turn. Now it's Golfbot's, and it plays by the same rules you do.`;
+    },
+    done: tutorMyTurn,
+  },
+  { kind: "do", phases: ["choose"], spot: () => [tutorDrawPile()], text: () => "Your turn again. This time, go fish: double-tap the pile to draw a card.", done: (g) => g.phase !== "choose" || tutorTurnPassed(g) },
+  {
+    // (holding the draw, a face-down card may be flipped first: then it is one or the other)
+    kind: "do", phases: ["drawn", "drawn_revealed"],
+    spot: (g) => [slotFor(["held", null]), tutorFlipped(g) ? slotFor([state.viewer, tutorFlipped(g).index]) : tutorHand(), tutorDiscardPile()],
+    text: (g) => {
+      const flipped = tutorFlipped(g);
+      if (flipped) return `You flipped ${rankWord(flipped.card)}, worth ${pointsWord(cardPoints(flipped.card))}. Keep it by dragging the ${rankName(g.held)} onto the discard pile, or drag the ${rankName(g.held)} onto the ${rankName(flipped.card)} to swap it in instead.${confirmNote()}`;
+      return `You drew ${rankWord(g.held)}, worth ${pointsWord(cardPoints(g.held))}. Drag it onto one of your cards to swap it in, or onto the discard pile to throw it away. Or double-tap a face-down card first to see it, then keep whichever of the two you like.${confirmNote()}`;
+    },
+    done: tutorTurnPassed,
+  },
+  { kind: "wait", spot: tutorBotTurn, text: () => "Golfbot's turn again.", done: tutorMyTurn },
+  {
+    // (flipped, the turn's choices are Swap, Draw and End turn: the buttons for them are singled out)
+    kind: "do", phases: ["choose", "revealed"],
+    spot: (g) => (g.phase === "revealed" ? [...tutorActionButtons(), g.legal?.swap?.length === 1 ? slotFor([state.viewer, g.legal.swap[0]]) : null, tutorDrawPile(), tutorDiscardPile()] : [tutorHand()]),
+    text: (g) => (g.phase === "revealed" ? "Now choose: Swap the card you flipped with the discard, Draw from the go-fish pile, or End turn. These buttons do each of those, and cards can always be dragged where you want them instead." : "One more way to play a turn: double-tap one of your face-down cards to flip it. Then you can swap it with the discard, go fish, or just end your turn."),
+    done: tutorTurnPassed,
+  },
+  // (Golfbot's turn is watched, not talked over: the last word waits for yours)
+  { kind: "wait", spot: tutorBotTurn, text: () => "Golfbot's turn.", done: tutorMyTurn },
+  { title: "That's the game", last: true, text: () => "Once someone has all six cards face up, everyone else gets one last turn, then every card is turned over. Lowest total wins. Finish this game against Golfbot. Good luck!" },
+];
+const tutorKind = (step) => step.kind || "tap";
+/** Whether a step's doing is done (a "tap" step never is: it waits for the tap). */
+function tutorStepDone(step, g) {
+  return tutorKind(step) !== "tap" && !!step.done(g);
+}
+/** How far through the Tutorial the coach is, in percent (100 once it has said its last). */
+const tutorPercent = (step = tutor.step) => Math.min(100, Math.round((step / TUTOR_STEPS.length) * 100));
+/**
+ * The coach moved on to `step`: its place is kept for this tab (a reload picks the lesson up
+ * where it was), and the furthest anyone has got here is kept with the settings (the home
+ * screen's Tutorial button says how far, and goes once it is all done).
+ */
+function tutorReached(step) {
+  Object.assign(tutor, { step, turns: null });
+  try {
+    sessionStorage.setItem("golf-tutor", JSON.stringify({ key: tutor.key, step }));
+  } catch {}
+  if (tutorPercent(step) > (prefs.tutorial || 0)) setPref("tutorial", tutorPercent(step));
+}
+/** The step this tab had reached at this table, before a reload (0 for a table not seen). */
+function tutorResume(key) {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem("golf-tutor") || "null");
+    return kept?.key === key && kept.step > 0 && kept.step <= TUTOR_STEPS.length ? kept.step : 0;
+  } catch {
+    return 0;
+  }
+}
+/**
+ * The step the coach is on for this table, moving past any whose doing is already done; null
+ * once the coach has said its last, or has no business here (not a tutorial, a
+ * game over). Keeps its place from one update to the next, and starts over for a new deal.
+ */
+function tutorStep() {
+  const g = state?.game;
+  const mine = !!state?.tutorial && !state.spectator && !!g;
+  // (a tutorial game played out is the Tutorial done, however its lessons went)
+  if (mine && (g.phase === "over" || state.status !== "playing") && (prefs.tutorial || 0) < 100) setPref("tutorial", 100);
+  const on = mine && state.status === "playing" && g.phase !== "over";
+  const fresh = on && g.phase === "setup" && g.players[state.viewer].every((slot) => !slot.visible);
+  const key = on ? state.id : "";
+  if (tutor.key !== key) {
+    // (a table come back to after a reload: on from where the coach was, unless it is a new deal)
+    const kept = on ? tutorResume(key) : 0;
+    Object.assign(tutor, { key, step: fresh && kept > 2 ? 0 : kept, turns: null });
+  } else if (fresh && tutor.step > 2) tutorReached(0);
+  if (!on) return null;
+  let step = TUTOR_STEPS[tutor.step];
+  while (step && tutorStepDone(step, g)) {
+    tutorReached(tutor.step + 1);
+    step = TUTOR_STEPS[tutor.step];
+  }
+  if (step && tutor.turns == null) tutor.turns = g.turns; // (where the step began: see tutorTurnPassed)
+  return step || null;
+}
+/** A tap moves a "tap" step on (not one that came with the step itself: a double-tap would skip a lesson unread). */
+const TUTOR_TAP_GUARD_MS = 350;
+function onTutorTap() {
+  const step = TUTOR_STEPS[tutor.step];
+  if (!step || tutorKind(step) !== "tap") return;
+  if (performance.now() - tutor.shownAt < TUTOR_TAP_GUARD_MS) return;
+  tutorReached(tutor.step + 1);
+  renderTutor();
+}
+/**
+ * What each rank is worth, as cards like the table's with their points under them in
+ * sticker numerals: the number cards stand as a 3 and a 10 with the rest left out between.
+ * The cards are a rank alone, of no suit (a suit is worth nothing), so all on the plain face.
+ */
+const TUTOR_VALUES = [[["A"], "1"], [["2"], "−2"], [["3", "10"], "face value"], [["J"], "10"], [["Q"], "10"], [["K"], "0"]];
+function tutorValuesHtml() {
+  const face = (label) => {
+    const corner = `<span class="corner"><b>${label}</b></span>`;
+    return `<span class="example-card is-face" aria-hidden="true"><span class="card"><span class="card-flip"><span class="face front"><span class="marks edge">${corner}${corner}</span><span class="marks">${corner}${corner}</span><span class="rim"></span><span class="grain"></span></span><span class="face back"></span></span></span></span>`;
+  };
+  const name = (label) => ({ A: "Ace", J: "Jack", Q: "Queen", K: "King" })[label] || label;
+  return `<div class="tutor-values">${TUTOR_VALUES.map(([cards, points]) => {
+    const words = points === "face value";
+    const label = `${cards.map(name).join(" to ")}: ${words ? "their number" : points}`;
+    const worth = `<span class="tv-pts${words ? " words" : ""}">${points.split(" ").map((word) => stickerText(word, { idle: false })).join("")}</span>`;
+    return `<span class="tv${cards.length > 1 ? " span" : ""}" role="img" aria-label="${e(label)}"><span class="tv-cards">${cards.map(face).join(`<span class="tv-dots" aria-hidden="true">…</span>`)}</span>${worth}</span>`;
+  }).join("")}</div>`;
+}
+/** What the coach says while a move waits on Confirm: that it is the lesson's move, when it is. */
+function tutorStagedText(step, g) {
+  const right = !step.right || step.right(g, board.staged);
+  return `${right ? "That's the move. " : ""}Tap Confirm to play it, or anything else to take it back.`;
+}
+function renderTutor() {
+  const layer = board.el?.querySelector("[data-tutor]");
+  if (!layer) return;
+  const step = tutorStep();
+  const g = state?.game, kind = step && tutorKind(step);
+  // a "do" step the player has strayed from (flipped a card instead of swapping, say): the coach
+  // steps aside, and the table's own small prompt says what can be done, until the turn is played
+  const strayed = kind === "do" && !!step.phases && !step.phases.includes(g.phase);
+  const showing = !!step && !strayed;
+  layer.hidden = !showing;
+  board.el.classList.toggle("tutoring", showing);
+  if (!showing) {
+    tutor.scene = "";
+    cancelAnimationFrame(tutor.track);
+    return;
+  }
+  // a move staged, waiting on Confirm: the coach points at that
+  const staged = kind === "do" && !!board.staged;
+  const text = staged ? tutorStagedText(step, g) : step.text(g);
+  const foot = kind === "do" ? "" : kind === "wait" ? "Golfbot is thinking…" : step.last ? "Tap anywhere to play on" : "Tap anywhere to continue";
+  layer.classList.toggle("pass", kind !== "tap"); // (the table takes the taps while there is something to do on it)
+  const html = `${step.title ? `<h3>${e(step.title)}</h3>` : ""}${step.values ? tutorValuesHtml() : ""}<p>${e(text || "")}</p>${foot ? `<small>${foot}</small>` : ""}`;
+  patch("tutor", layer.querySelector(".tutor-bubble"), `${tutor.step}|${html}`, html);
+  // (looked up afresh each time the coach is placed: buttons come and go, and cards are on the move)
+  tutor.spot = staged ? () => [tutorEl("[data-confirm]")] : () => step.spot?.(state.game) || [];
+  // what the coach says is the scene: a new one is put in its place at once, and the same
+  // one said again keeps the place it has
+  const scene = `${tutor.key}|${tutor.step}|${html}`;
+  const fresh = scene !== tutor.scene;
+  tutor.scene = scene;
+  if (fresh) tutor.shownAt = performance.now();
+  placeTutor(fresh ? "fresh" : "follow");
+  trackTutor();
+}
+/**
+ * The table moves under the coach (cards are dealt, flown, lifted and dragged; buttons pop
+ * in): for a moment after each update, and for as long as a card is in the hand, the holes
+ * and the line are kept on what they point at, frame by frame.
+ */
+const TUTOR_TRACK_MS = 900,
+  TUTOR_SETTLE_MS = 700;
+function trackTutor() {
+  cancelAnimationFrame(tutor.track);
+  const until = performance.now() + TUTOR_TRACK_MS;
+  const tick = () => {
+    const held = !!(board.drag || board.carry);
+    // (the bubble may still find its place while the table settles; after that, and while a card is carried, it stays put)
+    placeTutor(!held && performance.now() - tutor.shownAt < TUTOR_SETTLE_MS ? "settle" : "follow");
+    if (held || performance.now() < until) tutor.track = requestAnimationFrame(tick);
+  };
+  tutor.track = requestAnimationFrame(tick);
+}
+/**
+ * Where the bubble goes: clear of everything it points at, on the side of the first spot
+ * the old rule would pick (under it when that is in the top half of the screen, above it
+ * otherwise) when there is room there, on the other side when there is not; in the middle
+ * when it points at nothing.
+ */
+function tutorBubbleTop(rects, height, H) {
+  const edge = 12, gap = 34;
+  if (!rects.length) return Math.max(edge, (H - height) / 2);
+  // the room left between the spots, top to bottom
+  const taken = rects.map((r) => [r.top, r.bottom]).sort((a, b) => a[0] - b[0]);
+  const rooms = [];
+  let from = edge;
+  for (const [top, bottom] of taken) {
+    if (top - gap - from >= height) rooms.push([from, top - gap]);
+    from = Math.max(from, bottom + gap);
+  }
+  if (H - edge - from >= height) rooms.push([from, H - edge]);
+  const first = rects[0], middle = (first.top + first.bottom) / 2;
+  const under = middle < H / 2;
+  // (in a room: against the side nearest the first spot)
+  const place = ([start, end]) => (start >= first.bottom ? start : end <= first.top ? end - height : clamp(middle - height / 2, start, end - height));
+  const side = (top) => (top >= first.bottom ? "under" : top + height <= first.top ? "over" : "on");
+  const far = (top) => Math.abs(top + height / 2 - middle);
+  const tops = rooms.map(place).sort((a, b) => (side(b) === (under ? "under" : "over")) - (side(a) === (under ? "under" : "over")) || far(a) - far(b));
+  if (tops.length) return tops[0];
+  // no room clear of them all: beside the lot of them, as far as the screen allows
+  const box = { top: Math.min(...rects.map((r) => r.top)), bottom: Math.max(...rects.map((r) => r.bottom)) };
+  return under ? Math.max(edge, Math.min(box.bottom + gap, H - height - edge)) : Math.max(edge, box.top - gap - height);
+}
+/**
+ * Cut the spots out of the shade, and put the bubble (and its line) beside them. "fresh": a
+ * new scene, placed at once and faded in. "settle": the same scene while the table is still
+ * settling, moved only if what it points at really has (a card lifting under a finger has
+ * not). "place": put where it belongs with no fade (the window changed size). "follow":
+ * the holes and the line only.
+ */
+function placeTutor(mode = "fresh") {
+  const layer = board.el?.querySelector("[data-tutor]");
+  if (!layer || layer.hidden) return;
+  const W = innerWidth, H = innerHeight, pad = 10;
+  const svg = layer.querySelector("svg");
+  const size = `${W}x${H}`;
+  if (svg.dataset.size !== size) {
+    svg.dataset.size = size;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    for (const rect of svg.querySelectorAll("[data-mask-all], [data-shade]")) {
+      rect.setAttribute("width", W);
+      rect.setAttribute("height", H);
+    }
+  }
+  // (a slot is cut out where its card is drawn: the card turns inside the slot, so a pile's lies on its side)
+  const rectOf = (node) => (node.classList.contains("slot") && node.querySelector(".card")) || node;
+  const rects = (tutor.spot?.() || [])
+    .filter((node) => node?.isConnected)
+    .map((node) => rectOf(node).getBoundingClientRect())
+    .filter((r) => r.width && r.height)
+    .map((r) => ({ left: Math.round(r.left - pad), top: Math.round(r.top - pad), right: Math.round(r.right + pad), bottom: Math.round(r.bottom + pad) }));
+  const holes = rects.map((r) => `<rect x="${r.left}" y="${r.top}" width="${r.right - r.left}" height="${r.bottom - r.top}" rx="14"/>`).join("");
+  const cut = svg.querySelector("[data-holes]");
+  if (cut.dataset.cut !== holes) {
+    cut.dataset.cut = holes;
+    cut.innerHTML = holes;
+  }
+  const bubble = layer.querySelector(".tutor-bubble");
+  const line = svg.querySelector("[data-line]");
+  const height = bubble.offsetHeight;
+  if (mode !== "follow") {
+    const top = Math.round(tutorBubbleTop(rects, height, H));
+    if (mode !== "settle" || tutor.top == null || Math.abs(top - tutor.top) > 16) {
+      tutor.top = top;
+      bubble.classList.toggle("glide", mode === "settle");
+      bubble.style.top = `${top}px`;
+      // (centered on the table, which may not be the window: a narrow screen scrolls it)
+      const table = board.el.getBoundingClientRect();
+      bubble.style.left = `${Math.round(table.left + table.width / 2)}px`;
+      if (mode === "fresh" && bubble.animate && !reducedMotion.matches)
+        for (const el of [bubble, line]) {
+          el.getAnimations?.().forEach((animation) => animation.cancel());
+          el.animate(el === bubble ? [{ opacity: 0, translate: "0 0.8rem" }, { opacity: 1, translate: "0 0" }] : [{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease-out" });
+        }
+    }
+  }
+  // the line runs from the bubble to the nearest spot above or below it (where the bubble is
+  // laid out, mid-glide included: its fade-in's little rise is not followed)
+  const b = { top: bubble.offsetTop, bottom: bubble.offsetTop + height, left: bubble.offsetLeft - bubble.offsetWidth / 2, right: bubble.offsetLeft + bubble.offsetWidth / 2 };
+  let d = "";
+  const beside = rects
+    .map((r) => (r.top >= b.bottom ? { r, far: r.top - b.bottom, under: true } : r.bottom <= b.top ? { r, far: b.top - r.bottom, under: false } : null))
+    .filter(Boolean)
+    .sort((x, y) => x.far - y.far)[0];
+  if (beside) {
+    const x = Math.round(clamp((beside.r.left + beside.r.right) / 2, b.left + 24, b.right - 24));
+    d = beside.under ? `M${x} ${b.bottom} L${x} ${beside.r.top}` : `M${x} ${b.top} L${x} ${beside.r.bottom}`;
+  }
+  if (line.getAttribute("d") !== d) line.setAttribute("d", d);
+}
+window.addEventListener?.("resize", () => placeTutor("place")); // (put where it now belongs, with no fade)

@@ -1,12 +1,14 @@
 """Cosmetic avatars: catalog, seat assignment, validation, and page assets."""
 from contextlib import ExitStack
+from hashlib import sha256
+import json
 import re
 import unittest
 
 from fastapi.testclient import TestClient
 
 from avatars import AVATARS, BOT_AVATAR, DEFAULT_AVATAR, catalog, clean_avatar
-from server import Store, create_app
+from server import ROOT, Store, create_app
 
 
 class AvatarCatalogTests(unittest.TestCase):
@@ -116,6 +118,22 @@ class PageAssetTests(unittest.TestCase):
             for name, version in assets:
                 self.assertTrue(version, name + ' is not versioned')
                 self.assertEqual(client.get('/Golfgame/' + name).status_code, 200, name)
+
+    def test_the_page_gives_every_emote_picture_a_version_the_browser_can_keep(self):
+        with TestClient(create_app(Store(), google_client_id='')) as client:
+            page = client.get('/Golfgame/').text
+            boot = json.loads(re.search(r'<script id="boot-data" type="application/json">(.*?)</script>', page, re.S).group(1))
+            versions = boot['emoteVersions']
+            pictures = {picture.stem: picture for picture in (ROOT / 'web' / 'emotes').glob('*.png')}
+            self.assertEqual(set(versions), set(pictures))
+            self.assertIn('shouldveknown', versions)
+            for name, version in versions.items():
+                # the version is the picture's content, so new artwork is a new URL
+                self.assertEqual(version, sha256(pictures[name].read_bytes()).hexdigest()[:16], name)
+            response = client.get(f"/Golfgame/static/emotes/laughing.png?v={versions['laughing']}")
+            self.assertEqual((response.status_code, response.headers['content-type']), (200, 'image/png'))
+            self.assertIn('immutable', response.headers['cache-control'])
+            self.assertNotIn('immutable', client.get('/Golfgame/static/emotes/laughing.png').headers.get('cache-control', ''))
 
 
 if __name__ == '__main__':

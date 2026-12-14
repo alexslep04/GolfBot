@@ -263,8 +263,9 @@ function flyCard({ html, from, to, faceFrom, faceTo, delay = 0, onLand }) {
     dy = from.y - target.y;
   const distance = Math.hypot(dx, dy);
   const duration = Math.min(560, 300 + distance * 0.55);
+  const midAngle = (from.angle + target.angle) / 2 + (dx > 0 ? -5 : 5);
   const start = `translate(${dx}px, ${dy}px) rotate(${from.angle}deg) scale(${from.scale || 1})`;
-  const middle = `translate(${dx * 0.42}px, ${dy * 0.42 - Math.min(26, distance * 0.08)}px) rotate(${(from.angle + target.angle) / 2 + (dx > 0 ? -5 : 5)}deg) scale(1.14)`;
+  const middle = `translate(${dx * 0.42}px, ${dy * 0.42 - Math.min(26, distance * 0.08)}px) rotate(${midAngle}deg) scale(1.14)`;
   const end = `translate(0px, 0px) rotate(${target.angle}deg) scale(1)`;
   const timing = {
     duration,
@@ -272,11 +273,14 @@ function flyCard({ html, from, to, faceFrom, faceTo, delay = 0, onLand }) {
     easing: "cubic-bezier(0.3, 0.7, 0.25, 1)",
     fill: "both",
   };
+  // (--fly: how far the card is turned at each point of the flight, told to what is drawn
+  // on it, whose shadow is turned back by as much: it falls the same way on screen from
+  // the pile a card leaves, lying on its side, to the hand it lands upright in. See .marks.)
   flyer.animate(
     [
-      { transform: start },
-      { transform: middle, offset: 0.45 },
-      { transform: end },
+      { transform: start, "--fly": `${from.angle}deg` },
+      { transform: middle, "--fly": `${midAngle}deg`, offset: 0.45 },
+      { transform: end, "--fly": `${target.angle}deg` },
     ],
     timing,
   );

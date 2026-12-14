@@ -93,6 +93,26 @@ class FlagTests(unittest.TestCase):
         self.assertNotIn("Tear it up!", flags.earned([match([torn(i, False) for i in range(10)])], 'account:me'))
         self.assertEqual(flags.unlocked(["Tear it up!"], 'card'), ['ripped-5d'])
 
+    def test_twenty_pvp_games_ended_holding_a_queen_with_no_pair_made_earn_silly_goose(self):
+        name = "Silly Goose"
+        held = lambda at, parts=('royal_pairs:queen_kept',): game(['', ''], at, subrule_activations=[list(parts), []])
+        self.assertEqual(flags.earned([match([held(i) for i in range(20)])], 'account:me')[name], 19)
+        self.assertEqual(flags.standing([match([held(i) for i in range(5)])], 'account:me')[name], (None, 5 / 20))
+        # (a pair of Queens made in the game: not one; nor a game with no Queen left in the hand)
+        paired = [held(i, ('royal_pairs:queen_kept', 'royal_pairs:queens')) for i in range(30)]
+        self.assertEqual(flags.standing([match(paired)], 'account:me')[name], (None, 0))
+        self.assertEqual(flags.standing([match([held(i, ('royal_pairs:queens',)) for i in range(30)])], 'account:me')[name], (None, 0))
+        self.assertEqual(flags.standing([match([held(i, ()) for i in range(30)])], 'account:me')[name], (None, 0))
+        # (the other seat's Queen is theirs; and games against Golfbot do not count)
+        theirs = [game(['', ''], i, subrule_activations=[[], ['royal_pairs:queen_kept']]) for i in range(30)]
+        self.assertEqual(flags.standing([match(theirs)], 'account:me')[name], (None, 0))
+        self.assertEqual(flags.standing([match([held(i) for i in range(30)], solo=True)], 'account:me')[name], (None, 0))
+        # it unlocks all four of the Queens' goose designs together
+        self.assertEqual(flags.unlocked([name], 'card'), ['goose-qc', 'goose-qd', 'goose-qh', 'goose-qs'])
+        self.assertEqual(flags.unlocked([name, "Tear it up!"], 'card'), ['goose-qc', 'goose-qd', 'goose-qh', 'goose-qs', 'ripped-5d'])
+        self.assertEqual({design for design, flag in flags.FLAG_CARDS.items() if flag == name}, {'goose-qs', 'goose-qc', 'goose-qh', 'goose-qd'})
+        self.assertEqual(flags.FLAG_CARDS['ripped-5d'], "Tear it up!")
+
     def test_three_games_ended_with_a_fantastic_four_earn_the_flag(self):
         four = lambda at: game(['', ''], at, subrule_activations=[['four_kind:final', 'four_kind:kept'], []])
         name = "1, 2, 3 Fantastic 4s"
@@ -223,6 +243,31 @@ class FlagTests(unittest.TestCase):
         rounds = [game(['', ''], 1, scores=[20, 10]), game(['', ''], 2, scores=[5, 25], series_winner=0)]
         self.assertEqual(flags.standing([match(rounds, rated=True, winner=None)], 'account:me')[know], (None, 0.1))
 
+    def test_ten_pvp_losses_from_behind_unlock_the_emote(self):
+        name = "I should've known"
+        rounds = [game(['', ''], 1, scores=[20, 10]), game(['', ''], 2, scores=[4, 10])]
+        lost = match(rounds, winner=1)
+        self.assertEqual(flags.standing([lost] * 9, 'account:me')[name], (None, 0.9))
+        self.assertEqual(flags.earned([lost] * 10, 'account:me')[name], 2)
+        self.assertEqual(flags.unlocked_emotes([name]), ['shouldveknown'])
+        self.assertNotIn(name, flags.earned([lost] * 10, 'account:them'))
+        exclusions = [
+            match(rounds[-1:], winner=1),
+            match([rounds[0] | {'scores': [10, 10]}, rounds[1]], winner=1),
+            match([rounds[0], rounds[1] | {'series_forfeit': 0}], winner=1),
+            match(rounds, winner=None),
+            match(rounds, (ME, BOT), solo=True, winner=1),
+        ]
+        self.assertEqual(flags.standing(exclusions, 'account:me')[name], (None, 0))
+
+    def test_tournament_flag_counts_the_first_game_played(self):
+        name = "On the bracket"
+        rounds = [game(['', ''], 3), game(['', ''], 7)]
+        self.assertNotIn(name, flags.earned([match(rounds)], 'account:me'))
+        cup = match(rounds, tournament={'id': 'cup'})
+        self.assertEqual(flags.earned([cup], 'account:me')[name], 3)
+        self.assertEqual(flags.unlocked_emotes([name]), [])
+
     def test_how_many_of_the_players_have_each_flag(self):
         cue = game(['fefefefe', 'dxdx'], 7, winner=0)
         results = [match([cue]),  # me (earns Wait for my cue...) against them
@@ -251,8 +296,9 @@ class FlagTests(unittest.TestCase):
 
     def test_what_each_flag_unlocks(self):
         names = list(flags.FLAGS)
-        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'doyouknow', 'dragging', 'gg', 'giveheart', 'goodswap', 'isit',
-                                                        'locked', 'pogcat', 'poop', 'ranked', 'rushing', 'save'])
+        self.assertEqual(flags.unlocked_emotes(names), ['brb', 'crocscreech', 'doyouknow', 'dragging', 'gg', 'giveheart', 'goat',
+                                                        'goodswap', 'gtg', 'isit', 'locked', 'pogcat', 'poop', 'ranked', 'rushing',
+                                                        'save', 'shouldveknown', 'study'])
         self.assertEqual(flags.unlocked(names, 'theme'), ['focus', 'night', 'poker', 'pool'])
         self.assertEqual(flags.FLAG_THEMES, {'poker': "Let's go gambling!", 'pool': 'Adult swim', 'focus': 'Black out!',
                                              'night': 'Just one more game'})
@@ -271,6 +317,11 @@ class FinalHandTests(unittest.TestCase):
         quads = [Slot(Card(rank, suit), True) for rank, suit in zip((7, 7, 7, 7, 2, 3), "SHDCSH")]
         self.assertEqual(scoring.final_hand_keys(quads, Rules(four_kind=True)), {'four_kind:final'})
         self.assertEqual(scoring.final_hand_keys(quads, Rules()), set())
+        # a Queen in the final hand with J-J / Q-Q on (Silly Goose counts those with no pair made)
+        royal = Rules(royal_pairs=True)
+        self.assertEqual(scoring.final_hand_keys(hand("SSSSSS"), royal), {'royal_pairs:queen_kept'})
+        self.assertEqual(scoring.final_hand_keys(hand("SSSSSS"), Rules()), set())
+        self.assertEqual(scoring.final_hand_keys(quads, royal), set())
 
 
 class RecordPushTests(unittest.TestCase):
@@ -534,6 +585,47 @@ class FlagServerTests(unittest.TestCase):
         self.assertEqual(claims.claimed(self.room.participants[1]['id']), set())
         self.assertFalse(FlagClaims(store.history).fresh)
 
+    def test_study_emote_unlocks_at_rule_puzzle_level_ten(self):
+        player = self.room.participants[0]['id']
+        path = f'/api/lobbies/{self.id}/emote'
+        name = flags.RULE_PUZZLE_STUDY
+        for at in range(29):
+            self.store.rule_puzzles.record(player, 'royal_pairs', True, True, 0, now=at)
+        for at in (29, 30):
+            self.store.rule_puzzles.record(player, 'royal_pairs', False, True, 1, now=at)
+        self.assertEqual(self.host.get('/api/flags').json()['progress'][name], 98)
+        self.store.rule_puzzles.record(player, 'royal_pairs', False, False, 1, now=31)
+        self.assertEqual(self.host.get('/api/flags').json()['progress'][name], 98)
+        self.assertEqual(self.host.post(path, json={'emote': 'study'}).status_code, 403)
+        self.store.rule_puzzles.record(player, 'royal_pairs', False, True, 1, now=32)
+        result = self.host.get('/api/flags').json()
+        self.assertEqual(result['progress'][name], 100)
+        self.assertIn(name, result['unclaimed'])
+        self.assertIn('study', result['emotes'])
+        self.assertEqual(self.host.post(path, json={'emote': 'study'}).status_code, 200)
+        self.assertNotIn('study', self.guest.get('/api/flags').json()['emotes'])
+        self.store.rule_puzzles.record(player, 'royal_pairs', True, True, 0, now=33)
+        self.assertEqual(self.store.rule_puzzles.level_standing(10)[player], (32, 1))
+
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class UnderParTests(unittest.TestCase):
+    def series(self, scores, **extra):
+        rounds = [game(['', ''], n + 1, scores=list(points), winner=0) for n, points in enumerate(scores)]
+        return match(rounds, rated=True, status='finished', winner=0, **extra)
+
+    def test_a_ranked_series_finished_below_zero_earns_under_par(self):
+        self.assertEqual(flags.earned([self.series([(-4, 9), (2, 7)])], 'account:me').get("Under par"), 2)
+        self.assertNotIn("Under par", flags.earned([self.series([(-4, 9), (2, 7)])], 'account:them'))
+        # a total of zero or more, a casual series, one not played to its end, one given up: none of them
+        self.assertNotIn("Under par", flags.earned([self.series([(-4, 9), (4, 7)])], 'account:me'))
+        self.assertNotIn("Under par", flags.earned([{**self.series([(-4, 9)]), 'rated': False}], 'account:me'))
+        self.assertNotIn("Under par", flags.earned([{**self.series([(-4, 9)]), 'status': 'abandoned'}], 'account:me'))
+        forfeited = self.series([(-4, 9)])
+        forfeited['rounds'][-1]['forfeit'] = 1
+        self.assertNotIn("Under par", flags.earned([forfeited], 'account:me'))
+        self.assertEqual(flags.FLAGS["Under par"][3], ('emote', 'goat'))
+        self.assertEqual(flags.FLAG_EMOTES['goat'], "Under par")

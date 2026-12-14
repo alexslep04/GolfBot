@@ -16,6 +16,12 @@ def _rounds(results):
             yield match, game
 
 
+def for_records(results):
+    """The saved matches records are read from: not Quick Play's games, which are casual
+    (they count in a player's stats, never towards a record or a streak)."""
+    return [match for match in results if not match.get('quick')]
+
+
 def highest_mmr(results, ratings=(), player=None):
     """The highest MMR anyone (or one player) has reached: after any Ranked series, or as stored now.
 
@@ -502,6 +508,7 @@ def held_records(records, player):
 
 def player_card(results, ratings, player, extras=None):
     """What the name-tag popup shows: a player's MMR, their best 1v1 win streak, and the records they hold."""
+    results = for_records(results)
     records = build_records(results, ratings, extras)
     rating = next((row for row in ratings if row['id'] == player), None)
     return {'id': player, 'mmr': rating['mmr'] if rating else None,
@@ -515,6 +522,7 @@ def player_card(results, ratings, player, extras=None):
 def golfbot_records(results):
     """Golfbot's own bests, from its games against people: its scores, its longest game and win
     streak against them, how long it has played, and its record against everyone."""
+    results = for_records(results)
     games = sorted(((game.get('ended_at') or 0, match, game, seats) for match, game, seats in _played(results)
                     if any(player == BOT_ID for _, player, _ in seats)), key=lambda item: item[0])
     record = {'wins': 0, 'draws': 0, 'losses': 0}
@@ -573,6 +581,7 @@ def personal_records(results, ratings, player, extras=None):
         return {}
     if player == BOT_ID:
         return golfbot_records(results)
+    results = for_records(results)
     extras = extras or {}
     return {'id': player, 'highest_mmr': highest_mmr(results, ratings, player),
             'least_modifier': rarest_modifier(results, player),
@@ -595,6 +604,7 @@ def personal_records(results, ratings, player, extras=None):
 def build_records(results, ratings=(), extras=None):
     """extras: what the saved games cannot say: {'invites': Accounts.invite_counts(),
     'friends': each account's friends, most first (as invites are counted), 'newest': Accounts.newest()}."""
+    results = for_records(results)
     modifiers = modifier_frequency(results)
     extras = extras or {}
     return {'highest_mmr': highest_mmr(results, ratings), 'comeback': largest_comeback(results),

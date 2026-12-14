@@ -210,10 +210,12 @@
 :root {
   --p3-edge: var(--paper);
   --p1-edge: var(--paper);
+  --s4-edge: var(--paper);
 }
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) {
   --p3-edge: color-mix(in srgb, var(--p3) 62%, #000);
   --p1-edge: color-mix(in srgb, var(--p1) 62%, #000);
+  --s4-edge: color-mix(in srgb, var(--s4) 62%, #000);
 }
 /* a rule's state in the rules panel ("active", "one move away"): the panel's
    text color as the fill, its accent color as the words */
@@ -400,7 +402,7 @@
   --p8t: #d2f3dc;
   --s2on: var(--p3b);
   --s6on: var(--p7b);
-  --flame: #ffa152; /* a touch brighter against the night */
+  --flame: #ff8a24; /* a full, bright orange against the night */
   --on-bg: #dcefd2;
   --on-bg2: #7fd18f;
   --sad: #8b80c4;
@@ -476,8 +478,9 @@
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) {
   --flame-edge: color-mix(in srgb, var(--flame) 55%, var(--paper));
 }
+/* (Night Golf: dimmer still, so the bright fill stands clear of its edge) */
 :root[data-theme="night"] {
-  --flame-edge: color-mix(in srgb, var(--flame) 68%, var(--paper));
+  --flame-edge: color-mix(in srgb, var(--flame) 38%, var(--paper));
 }
 /* Both dark themes: buttons keep their color in a quiet outline rather than
    a bold one, so the dark surfaces carry the look. */
@@ -2719,70 +2722,87 @@ button.tag-rules:active > .tag-in {
 :root[data-theme="focus"] .face.back {
   background-image: url(assets/card-back-focus.png);
 }
+/* A card's face is drawn in two colors: its primary one (--card-1: the border, and the
+   inside of its rank and suit) and its secondary one (--card-2: the paper, and the edge
+   of its rank and suit, overlaid on the card). The faces themselves are made in the
+   same colors by tools/design/make_card_faces.py, from the Figma card base: change them
+   in both. */
 .face.front {
-  background-image: url(assets/card-face-black.png);
-  color: var(--ink);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 1.2rem 0.9rem;
-  --fill: var(--ink);
-  --stroke: var(--paper);
+  background-image: url(assets/card-face-black.png?v=2);
+  --rim: url(assets/card-rim-black.png);
+  --card-1: #333333;
+  --card-2: #e8e8e8;
+  color: var(--card-1);
+  /* (the noise over it, and the edges of the rank and suit, are blended with what is on the
+     card, and nothing under the card) */
+  isolation: isolate;
 }
 .face.front.red {
-  background-image: url(assets/card-face-red.png);
-  color: var(--red);
-  --fill: var(--red);
+  background-image: url(assets/card-face-red.png?v=2);
+  --rim: url(assets/card-rim-red.png);
+  --card-1: #f47979;
+  --card-2: #fde6e6;
 }
 /* Dark themes: the same hand-drawn face turned inside out, a dark card with
    a light border, so a hand doesn't glare against the table. */
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front {
-  background-image: url(assets/card-face-black-dark.png);
+  background-image: url(assets/card-face-black-dark.png?v=2);
+  --rim: url(assets/card-rim-black-dark.png);
+  --card-1: #70726c;
+  --card-2: #1e211f;
 }
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.red {
-  background-image: url(assets/card-face-red-dark.png);
-  color: #f08a86;
-  --fill: #f08a86;
-}
-/* Focus: the red suits in its muted red */
-:root[data-theme="focus"] .face.front.red {
-  color: #c25e59;
-  --fill: #c25e59;
+  background-image: url(assets/card-face-red-dark.png?v=2);
+  --rim: url(assets/card-rim-red-dark.png);
+  --card-1: #9c504c;
+  --card-2: #2f1c1c;
 }
 /* Night Golf's borders are brighter, to stand out on its darker table */
 :root[data-theme="night"] .face.front {
-  background-image: url(assets/card-face-black-night.png);
+  background-image: url(assets/card-face-black-night.png?v=2);
+  --rim: url(assets/card-rim-black-night.png);
+  --card-1: #a2aca0;
 }
 :root[data-theme="night"] .face.front.red {
-  background-image: url(assets/card-face-red-night.png);
+  background-image: url(assets/card-face-red-night.png?v=2);
+  --rim: url(assets/card-rim-red-night.png);
+  --card-1: #d46c64;
 }
 /* High contrast cards (Settings): four suits, four colors. Diamonds turn
    orange and clubs blue, so no two suits share a color. */
 :root.contrast-cards .face.front.suit-D {
-  background-image: url(assets/card-face-orange.png);
-  color: #e8782a;
-  --fill: #e8782a;
+  background-image: url(assets/card-face-orange.png?v=2);
+  --rim: url(assets/card-rim-orange.png);
+  --card-1: #f4a467;
+  --card-2: #fdeee3;
 }
 :root.contrast-cards .face.front.suit-C {
-  background-image: url(assets/card-face-blue.png);
-  color: #3f7fd6;
-  --fill: #3f7fd6;
+  background-image: url(assets/card-face-blue.png?v=2);
+  --rim: url(assets/card-rim-blue.png);
+  --card-1: #79b2f4;
+  --card-2: #e6f1fd;
 }
 :root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.suit-D {
-  background-image: url(assets/card-face-orange-dark.png);
-  color: #f2a061;
-  --fill: #f2a061;
+  background-image: url(assets/card-face-orange-dark.png?v=2);
+  --rim: url(assets/card-rim-orange-dark.png);
+  --card-1: #9c6840;
+  --card-2: #2f2319;
 }
 :root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.suit-C {
-  background-image: url(assets/card-face-blue-dark.png);
-  color: #7fb0f2;
-  --fill: #7fb0f2;
+  background-image: url(assets/card-face-blue-dark.png?v=2);
+  --rim: url(assets/card-rim-blue-dark.png);
+  --card-1: #4c719c;
+  --card-2: #1c252f;
 }
 :root.contrast-cards[data-theme="night"] .face.front.suit-D {
-  background-image: url(assets/card-face-orange-night.png);
+  background-image: url(assets/card-face-orange-night.png?v=2);
+  --rim: url(assets/card-rim-orange-night.png);
+  --card-1: #d48b53;
 }
 :root.contrast-cards[data-theme="night"] .face.front.suit-C {
-  background-image: url(assets/card-face-blue-night.png);
+  background-image: url(assets/card-face-blue-night.png?v=2);
+  --rim: url(assets/card-rim-blue-night.png);
+  --card-1: #6498d4;
 }
 /* The ripped 5 (the 5 of diamonds): the same face, torn across the middle.
    Its faces are made from the ordinary ones by tools/design/make_ripped_five.py
@@ -2790,25 +2810,25 @@ button.tag-rules:active > .tag-in {
    change. The face is drawn as two halves, each masked to its side of the
    tear, so the halves can come apart as the card turns over. */
 .face.front.ripped {
-  --rip-face: url(assets/card-face-red-ripped.png);
+  --rip-face: url(assets/card-face-red-ripped.png?v=2);
   /* the halves draw the face; the whole face behind them would fill the tear
      (and every theme's face rule outranks this one, hence !important) */
   background-image: none !important;
 }
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.ripped {
-  --rip-face: url(assets/card-face-red-dark-ripped.png);
+  --rip-face: url(assets/card-face-red-dark-ripped.png?v=2);
 }
 :root[data-theme="night"] .face.front.ripped {
-  --rip-face: url(assets/card-face-red-night-ripped.png);
+  --rip-face: url(assets/card-face-red-night-ripped.png?v=2);
 }
 :root.contrast-cards .face.front.ripped {
-  --rip-face: url(assets/card-face-orange-ripped.png);
+  --rip-face: url(assets/card-face-orange-ripped.png?v=2);
 }
 :root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.ripped {
-  --rip-face: url(assets/card-face-orange-dark-ripped.png);
+  --rip-face: url(assets/card-face-orange-dark-ripped.png?v=2);
 }
 :root.contrast-cards[data-theme="night"] .face.front.ripped {
-  --rip-face: url(assets/card-face-orange-night-ripped.png);
+  --rip-face: url(assets/card-face-orange-night-ripped.png?v=2);
 }
 .rip-half {
   position: absolute;
@@ -2825,14 +2845,30 @@ button.tag-rules:active > .tag-in {
   mask: url(assets/ripped-five-bottom.svg) center / 100% 100% no-repeat;
   transform-origin: 100% 45%;
 }
-/* the rank and suit ride on their own halves, above them */
-.ripped > .corner {
-  position: relative;
+/* the rank and suit ride on their own halves, above them, and the noise above those,
+   cut to the torn face. (The noise's holder is left as it is: raised or masked, it
+   would become a group of its own, and its two layers would have nothing under them to
+   blend with. They are raised, masked and hidden face down themselves.) */
+.ripped > .marks,
+.ripped > .rim {
   z-index: 1;
+}
+/* (the border laid back over the marks: only where the torn face is) */
+.ripped > .rim {
+  -webkit-mask: var(--rip-face) center / 100% 100% no-repeat;
+  mask: var(--rip-face) center / 100% 100% no-repeat;
+}
+.ripped > .grain::before,
+.ripped > .grain::after {
+  z-index: 2;
+  -webkit-mask: var(--rip-face) center / 100% 100% no-repeat;
+  mask: var(--rip-face) center / 100% 100% no-repeat;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 /* layered like this, each part needs hiding on its own when the card is face
    down (the face's backface-visibility no longer covers them) */
-.ripped > * {
+.ripped > :not(.grain) {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
@@ -2840,11 +2876,11 @@ button.tag-rules:active > .tag-in {
    apart a touch past where they rest, and settle. Small: it's a tear, not a
    card falling in two. (translate/rotate, so the corners keep their tilt.) */
 .ripped.tearing > .rip-half.top,
-.ripped.tearing > .rip-half + .rip-half + .corner {
+.ripped.tearing > .marks > .corner:first-child {
   animation: tear-top 0.75s cubic-bezier(0.25, 0.9, 0.3, 1.25) 0.12s backwards;
 }
 .ripped.tearing > .rip-half.bottom,
-.ripped.tearing > .corner + .corner {
+.ripped.tearing > .marks > .corner + .corner {
   animation: tear-bottom 0.75s cubic-bezier(0.25, 0.9, 0.3, 1.25) 0.12s backwards;
 }
 @keyframes tear-top {
@@ -2867,24 +2903,190 @@ button.tag-rules:active > .tag-in {
     rotate: -1.4deg;
   }
 }
+/* A card's rank and suit, in two corners, are drawn twice, as two layers one over the other:
+   their edges (.marks.edge: each shape with a thick edge round it, all in the card's paper
+   color, and the whole layer blended onto what is under it as an overlay: light paper a
+   shade lighter, dark paper a shade darker, and a card's own picture tinted, where an edge
+   crosses it), and over that their insides
+   (.marks: the shapes alone, in the border's color, as they are). One layer for all the
+   edges, so two that touch are not blended twice where they overlap. They cast no shadow. */
+.marks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 1.31rem 0.82rem;
+  pointer-events: none;
+}
+.marks.edge {
+  mix-blend-mode: overlay;
+}
 .corner {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.7rem;
+  gap: 1rem;
   width: 2.2rem;
   transform: rotate(1.4deg);
-  /* (the stickers' rough edge, from the rough cut for its size; without their drop shadow) */
 }
+/* (the far corner: the near one turned about the card's middle, so each is as far in
+   from its own two edges as the other) */
 .corner + .corner {
   align-self: flex-end;
   transform: rotate(181.4deg);
 }
+/* the rank and the suit: the border's color, inside a thick edge of the card's paper
+   (the rank in the rough cut of its font for its size: see roughCuts) */
 .corner b {
-  font: 700 2rem/0.72 var(--round);
+  font: 700 1.94rem/0.72 var(--round);
   letter-spacing: -0.06rem;
-  -webkit-text-stroke: 0.5rem var(--paper);
+  margin-left: -0.1rem;
+  color: var(--card-1);
+}
+.marks.edge .corner b {
+  color: var(--card-2);
+  -webkit-text-stroke: 0.8rem var(--card-2);
   paint-order: stroke fill;
+}
+/* A 6 and a 9 stand on a line, which says which way up they are: a bar of the number's
+   color under it, inside the same thick edge, with the same rough cut as the suit
+   (board.js, rankLineHtml). It is drawn twice: the edge, as wide as the number's own,
+   behind the number, so the two run together (on the edges' layer alone); the bar over
+   it. The suit moves down by as much as the line takes. */
+.corner b.lined {
+  position: relative;
+  isolation: isolate;
+  margin-bottom: 0.28rem;
+}
+.rank-line {
+  position: absolute;
+  left: 0.2rem;
+  top: calc(100% + 0.1rem);
+  width: calc(100% - 0.36rem);
+  height: 0.18rem;
+  overflow: visible;
+}
+.rank-line path {
+  fill: var(--card-1);
+}
+.rank-line.edge {
+  z-index: -1;
+}
+.marks:not(.edge) .rank-line.edge {
+  display: none;
+}
+.marks.edge .rank-line path {
+  fill: var(--card-2);
+}
+.marks.edge .rank-line.edge path {
+  stroke: var(--card-2);
+  stroke-width: 0.8rem;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+/* (the suit has the stickers' rough edge, and no shadow) */
+.corner > .ico {
+  filter: none;
+  translate: 0.04rem 0;
+}
+.corner > .ico path {
+  fill: var(--card-1);
+  stroke: none;
+}
+.corner > .ico path.cut {
+  fill: var(--card-2);
+}
+.marks.edge .corner > .ico path,
+.marks.edge .corner > .ico path.cut {
+  fill: var(--card-2);
+  stroke: var(--card-2);
+}
+/* A card with a picture of its own (the geese on the Queens): the picture lies on the
+   paper, under the rank and suit, and casts the card's one shadow (the rank and suit have
+   none). Light comes from the top left of the screen however the card lies (--rot: the
+   discards are on their side), so the shadow's offset is turned back by the card's own
+   turn (as shadowVars does for the stickers; see --turn, above). It is an image the size
+   of the face, already in its place and cut off a little way under the border, which is
+   laid back over it (.rim, below), so the picture and its shadow end at the border's own
+   rough edge. From tools/design/make_card_faces.py. */
+.face > .art {
+  position: absolute;
+  inset: 0;
+  background: center / 100% 100% no-repeat;
+  pointer-events: none;
+  --sh: 0.33rem;
+  --shx: var(--sh);
+  --shy: var(--sh);
+  filter: drop-shadow(var(--shx) var(--shy) 0 var(--shadow));
+}
+/* (a card in flight is turned by its flight, which says how far as it goes: an angle, so
+   it can be told from frame to frame: see flyCard in motion.js) */
+@property --fly {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
+@supports (width: calc(1px * sin(1deg))) {
+  /* (the card's whole turn: where it lies, --rot; how far it has been turned from that,
+     --lean: a discard taken into a hand is turned upright by its lean alone, and would
+     otherwise keep the shadow of a card on its side, as if it were upside down; and, for
+     a card flying from one place to another, how far its flight has turned it, --fly) */
+  .face > .art {
+    --turn: calc(var(--rot, 0deg) + var(--lean, 0deg) + var(--fly, 0deg));
+    --shx: calc(var(--sh) * (cos(var(--turn)) + sin(var(--turn))));
+    --shy: calc(var(--sh) * (cos(var(--turn)) - sin(var(--turn))));
+  }
+}
+.face > .art.goose {
+  background-image: url(assets/card-art-goose.png);
+}
+.face > .art.canada-goose {
+  background-image: url(assets/card-art-canada-goose.png);
+}
+/* The card's border again, over the marks (--rim: the border alone, of the face's own
+   image, set beside each face above): what is drawn on a card, and the shadow its picture
+   casts, never shows on the border, however near the edge it comes. */
+.rim {
+  position: absolute;
+  inset: 0;
+  background: var(--rim) center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+/* Noise over the whole card and everything on it, as in Figma: patches a little darker
+   (a color burn) and a little lighter (an overlay), from tools/design/make_card_faces.py,
+   which cuts them to the card's shape. The two are blended with the card under them, so
+   the face is its own group (isolation, above) and this holder is not one. */
+.grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.grain::before,
+.grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: center / 100% 100% no-repeat;
+}
+.grain::before {
+  background-image: url(assets/card-grain-dark.png);
+  mix-blend-mode: color-burn;
+}
+.grain::after {
+  background-image: url(assets/card-grain-light.png);
+  mix-blend-mode: overlay;
+}
+/* (on the dark themes' cards, and a card of a dark color of its own, the same patches
+   stand out far more: turned down, to be as quiet there. On each layer, not the holder,
+   which must not become a group.) */
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .grain::before,
+.face.front.skin.inked > .grain::before {
+  opacity: 0.3;
+}
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .grain::after,
+.face.front.skin.inked > .grain::after {
+  opacity: 0.5;
 }
 /* The shadow is its own flat layer behind the card, so a tilting or flipping
    card can never dip through it. */
@@ -3217,6 +3419,10 @@ button.tag-rules:active > .tag-in {
   width: 3.2rem;
   height: 3.2rem;
   animation: pop 0.4s var(--spring);
+}
+.board-extra .icon-btn.queue.quick {
+  --fill: var(--s4);
+  --stroke: var(--s4-edge);
 }
 .actionbar {
   display: none;
@@ -4135,6 +4341,16 @@ button.tag-rules:active > .tag-in {
   gap: 1rem;
   padding: 0.4rem 0.8rem 0;
 }
+/* (under a closed Quick Play lobby's message: Exit, then Play again filling the rest) */
+.summary-actions.closed-actions {
+  gap: 1.6rem;
+  padding: 0.4rem 0.4rem 0;
+}
+/* (no move in the middle, as when a tournament match is over: the two stickers side by side) */
+.summary-actions.pair {
+  justify-content: center;
+  gap: 5rem;
+}
 /* the move that starts the next game: a full button between Quit and View */
 .summary-actions .summary-main {
   flex: 1;
@@ -4406,7 +4622,17 @@ button.tag-rules:active > .tag-in {
   margin-top: 0.6rem;
   justify-content: center;
   transform-origin: 50% 0;
+  animation: none;
+}
+/* (it drops down when its tab opens it, and only then: one drawn open again with the
+   rest of the results, or of the page, is simply there) */
+.emote-pop.summary-emotes.dropping {
   animation: pop 0.35s var(--spring) both;
+}
+/* (the table's menu drawn again while it is open, as when the bell in it is pressed: it
+   stays as it is, and does not pop up afresh) */
+.emote-pop.steady {
+  animation: none;
 }
 /* under the results there is room to show the sayings whole: the menu takes
    their width too (up to the results' width, then they scroll) */
@@ -4425,11 +4651,35 @@ button.tag-rules:active > .tag-in {
   font: 700 1.4rem/1.2 var(--text);
 }
 /* the line under the verdict: white, in an edge of the primary text color */
+/* (its outline is a ring of the letters' own shadows, a 0.225rem step every way round, not
+   a stroke: Chrome joins a text's stroke with a miter whatever it is asked for, which threw
+   a spike out past the outline at any sharp corner, the top of a 4, the foot of an N) */
 .summary.floating .result-title small {
   color: var(--paper);
   font-size: 1.6rem;
-  -webkit-text-stroke: 0.45rem var(--black);
-  paint-order: stroke fill;
+  text-shadow:
+    /* (first, and so on top: the letters again a hair to each side, which closes the hairline
+       seams this font has where the parts of a letter meet, a z's stroke and its bars) */
+    0.04rem 0 0 currentColor,
+    -0.04rem 0 0 currentColor,
+    0 0.04rem 0 currentColor,
+    0 -0.04rem 0 currentColor,
+    0.225rem 0.000rem 0 var(--black),
+    0.208rem 0.086rem 0 var(--black),
+    0.159rem 0.159rem 0 var(--black),
+    0.086rem 0.208rem 0 var(--black),
+    0.000rem 0.225rem 0 var(--black),
+    -0.086rem 0.208rem 0 var(--black),
+    -0.159rem 0.159rem 0 var(--black),
+    -0.208rem 0.086rem 0 var(--black),
+    -0.225rem 0.000rem 0 var(--black),
+    -0.208rem -0.086rem 0 var(--black),
+    -0.159rem -0.159rem 0 var(--black),
+    -0.086rem -0.208rem 0 var(--black),
+    0.000rem -0.225rem 0 var(--black),
+    0.086rem -0.208rem 0 var(--black),
+    0.159rem -0.159rem 0 var(--black),
+    0.208rem -0.086rem 0 var(--black);
   opacity: 1;
 }
 /* the post-game graph: points through the game, one line per player */
@@ -5452,6 +5702,32 @@ button:disabled > .haptic-switch {
   scale: -1 1;
   --shx: -0.3rem;
 }
+/* Quick Play's pill, waiting and with a match found: in the orange of its button in
+   Start a Game, where Ranked's is yellow */
+.queue-pill.quick {
+  border-color: var(--s4);
+  background: var(--s4b);
+  color: var(--s4t);
+  --c: var(--s4);
+  --c2: var(--s4b);
+  --ct: var(--s4t);
+}
+.queue-pill.quick .queue-info {
+  --fill: var(--s4);
+}
+.queue-pill.quick .side-act.queue-leave {
+  color: var(--s4t);
+  --fill: var(--s4);
+  --stroke: var(--s4-edge);
+}
+.queue-pill.quick.open {
+  border-color: color-mix(in srgb, var(--s4) 45%, var(--s4b));
+}
+.queue-pill.quick.open .queue-accept {
+  border-color: var(--s4);
+  --fill: var(--s4b);
+  --stroke: var(--s4);
+}
 /* A table invitation: the Ranked "Match found!" pill, opened out, in blue. It
    drops in at the top of the screen, over any page. */
 .invite-banner {
@@ -5827,6 +6103,12 @@ button:disabled > .haptic-switch {
   --fill: var(--c);
   --stroke: var(--paper);
 }
+/* (a player's place on a board: only as wide as its number needs, so the names start nearer the
+   card's edge; a profile's rows keep the room, for the stickers they have there) */
+.leader-list:not(.profile-rows) .board-row .rank {
+  width: auto;
+  min-width: 2.4rem;
+}
 .board-row .rate {
   flex: none;
   font: 700 2.4rem/1 var(--round);
@@ -5896,39 +6178,10 @@ button:disabled > .haptic-switch {
 /* Patch 1.2: keep the paper-and-sticker palette. */
 .leader-tabs { display:flex; gap:.7rem; margin-bottom:1.5rem; flex-wrap:wrap; }
 .leader-tabs .btn { flex:1; white-space:nowrap; }
-/* Solo and PVP leaderboards: the leader's card, then a green row for everyone */
-.leader-hero {
-  position: relative;
-  animation: card-pop 0.45s var(--spring) both;
-}
-.leader-trophy {
-  position: absolute;
-  top: -2rem;
-  left: -1.2rem;
-  rotate: -12deg;
-}
-.leader-hero .stat-rate > .ico {
-  align-self: center;
-  margin-right: 0.4rem;
-  --fill: var(--flame);
-  --stroke: var(--flame-edge);
-}
-.leader-hero p strong {
-  font-size: 2rem;
-}
-/* a streak is the flame's orange, number and all */
-.leader-hero .stat-rate.streak-rate {
-  --fill: var(--flame);
-  --stroke: var(--flame-edge);
-}
 .board-row .rate .streak-num {
   color: var(--flame);
   -webkit-text-stroke: 0.4rem var(--flame-edge);
   paint-order: stroke fill;
-}
-/* the leader's card sits as far above the rows as the rows sit apart */
-.leader-hero + .leader-list {
-  margin-top: 1rem;
 }
 .leader-list .board-row {
   animation: row-in 0.45s var(--spring) both;
@@ -5948,6 +6201,132 @@ button:disabled > .haptic-switch {
   font-size: 1.3rem;
   opacity: 0.7;
 }
+/* What a row leads with, at its right end: big, in sticker numerals of the row's own color
+   (the leader's yellow, the rest green; the leader's streak the flame's orange, flame and all). */
+.board-row .rate.lead-rate {
+  align-items: center;
+  gap: 0.15rem;
+  --fill: var(--c);
+  --stroke: var(--paper);
+}
+.lead-num .stk {
+  font: 700 3.8rem/1 var(--round);
+  --sw: 0.65rem;
+  margin-right: -0.06rem;
+}
+/* (a rating's unit, "MMR", stacked under it, at its right end, close on the numerals; a level
+   is written as it is on a puzzle's result: .pz-level-badge) */
+.lead-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.lead-num {
+  display: flex;
+  align-items: baseline;
+}
+/* (the unit is drawn over the foot of its number, where the two overlap) */
+.lead-stack > .stk.pts {
+  position: relative;
+  z-index: 1;
+  font: 700 1.4rem/1 var(--round);
+  --sw: 0.4rem;
+  margin: -0.45rem 0.1rem 0 0;
+}
+
+.board-row .rate.lead-rate .streak-best > .ico {
+  align-self: center;
+  margin-right: 0.3rem;
+}
+/* Solo: a record streak by its flame, and under it, small, in plain words, the run on now */
+.streak-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.25rem;
+}
+.streak-best {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+.board-row .rate .streak-current {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font: 700 1.2rem/1 var(--text);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+/* (its flame: the streak's orange while the run is alive, gray once it is out) */
+.board-row .rate .streak-current.out > .ico {
+  --fill: var(--gray);
+  --stroke: var(--paper);
+}
+/* (a streak is the flame's orange, number and all, on the leader's row as on the rest) */
+.board-row .rate.lead-rate.streak-rate {
+  --fill: var(--flame);
+  --stroke: var(--flame-edge);
+}
+/* Under the leader's, a row's number is the same thing a size down, on all three boards. */
+.board-row:not(.leader-row) .lead-num .stk {
+  font-size: 2.9rem;
+  --sw: 0.5rem;
+}
+.board-row:not(.leader-row) .lead-stack > .stk.pts {
+  font-size: 1.2rem;
+  --sw: 0.35rem;
+  margin-top: -0.35rem;
+}
+.board-row:not(.leader-row) .pz-level-word {
+  font-size: 1.35rem;
+  --sw: 0.4rem;
+}
+.board-row:not(.leader-row) .pz-level-num {
+  margin-top: -0.12rem;
+  font-size: 3.1rem;
+  --sw: 0.6rem;
+}
+
+/* How far a player has moved on a board since it was last looked at: a small pill on the top
+   right corner of their card, over its border (green up, red down, orange for one new to it). */
+.leader-list:not(.profile-rows) .board-row {
+  position: relative;
+}
+.rank-move {
+  position: absolute;
+  top: -1.1rem;
+  right: 0.9rem;
+  z-index: 1;
+  padding: 0.2rem 0.7rem 0.1rem;
+  border: 0.25rem solid var(--paper);
+  border-radius: 1.2rem;
+  background: var(--c);
+  color: #fff;
+  font: 700 1.3rem/1.2 var(--round);
+  letter-spacing: 0.02em;
+  box-shadow: 0.15rem 0.15rem 0 var(--shadow);
+  rotate: 4deg;
+  pointer-events: none;
+}
+.rank-move.new {
+  font-size: 1.1rem;
+  letter-spacing: 0.06em;
+}
+/* (a record with a new holder since then: the flags' NEW pill, on its card's corner) */
+.flag-new.record-new {
+  top: -1.2rem;
+  right: -0.8rem;
+  font-size: 1.3rem;
+}
+/* (the big number takes its room from the name's side: what is under the name stays on its
+   own line there, cut short if it must be) */
+.board-row.leader-row .grow small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* Solo: the run on now, in parentheses after the best, with a small flame of its own
    and its number in the flame's orange like the best (smaller, so a thinner edge) */
 .board-row .rate .streak-now {
@@ -5964,49 +6343,16 @@ button:disabled > .haptic-switch {
   -webkit-text-stroke-width: 0.25rem;
 }
 /* out, as at the table (.streak): a gray flame and number, faded, at zero and after a draw */
-.board-row .rate .streak-now:not(.hot),
-.leader-hero .stat-rate .hero-now:not(.hot) {
+.board-row .rate .streak-now:not(.hot) {
   opacity: 0.5;
 }
-.board-row .rate .streak-now:not(.hot) .ico,
-.leader-hero .stat-rate .hero-now:not(.hot) .ico {
+.board-row .rate .streak-now:not(.hot) .ico {
   --fill: var(--gray);
   --stroke: var(--paper);
 }
-.board-row .rate .streak-now:not(.hot) .streak-num,
-.leader-hero .stat-rate .hero-now:not(.hot) .streak-num {
+.board-row .rate .streak-now:not(.hot) .streak-num {
   color: var(--gray);
   -webkit-text-stroke-color: var(--paper);
-}
-/* the leader's: after their big best, on its baseline */
-.leader-hero .stat-rate .hero-now {
-  display: inline-flex;
-  align-items: center;
-  margin: 0 0 1.1rem 0.5rem;
-  font: 700 2.4rem/1 var(--round);
-  white-space: nowrap;
-}
-.leader-hero .stat-rate .hero-now .ico {
-  --fill: var(--flame);
-  --stroke: var(--flame-edge);
-}
-.leader-hero .stat-rate .hero-now .streak-num {
-  margin-left: 0.5rem;
-  color: var(--flame);
-  -webkit-text-stroke: 0.4rem var(--flame-edge);
-  paint-order: stroke fill;
-  stroke-linejoin: bevel;
-}
-/* the leader's card stands in for their row: it opens them as a row does (a chevron
-   in its corner says so), and the rows under it start at #2 */
-.leader-hero {
-  width: 100%;
-}
-.leader-hero .leader-open {
-  position: absolute;
-  top: 1.2rem;
-  right: 1.2rem;
-  opacity: 0.7;
 }
 /* a long name is cut short with an ellipsis, never run on to a second line */
 .board-row .grow,
@@ -6019,14 +6365,6 @@ button:disabled > .haptic-switch {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.leader-hero p .lb-who {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
 }
 /* Records: one card per all-time best, two to a row where there is room */
 .records {
@@ -6179,13 +6517,11 @@ button:disabled > .haptic-switch {
   font: 700 2rem/1.2 var(--text);
 }
 @media (prefers-reduced-motion: reduce) {
-  .leader-hero,
   .record-slot,
   .leader-list .board-row {
     animation: none;
   }
 }
-:root.reduce-motion .leader-hero,
 :root.reduce-motion .record-slot,
 :root.reduce-motion .leader-list .board-row {
   animation: none;
@@ -6223,14 +6559,14 @@ button:disabled > .haptic-switch {
   justify-content: center;
 }
 /* Focus: a card shows its rank and suit once, in the middle */
-:root[data-theme="focus"] .face.front {
+:root[data-theme="focus"] .marks {
   justify-content: center;
   align-items: center;
 }
-:root[data-theme="focus"] .face.front > .corner + .corner {
+:root[data-theme="focus"] .marks > .corner + .corner {
   display: none;
 }
-:root[data-theme="focus"] .face.front > .corner {
+:root[data-theme="focus"] .marks > .corner {
   width: auto;
   transform: scale(1.6);
 }
@@ -6684,6 +7020,7 @@ button:disabled > .haptic-switch {
 }
 /* (sizes change on `transform`, which every browser animates on the GPU) */
 .tab-btn .tab-ico {
+  position: relative;
   display: grid;
   place-items: center;
   height: 4.4rem;
@@ -6756,10 +7093,12 @@ button:disabled > .haptic-switch {
   pointer-events: none;
   will-change: opacity;
 }
+/* A count on an icon's corner. It is part of the icon (inside .tab-ico), so it grows, moves and
+   is pressed with it: on the tab showing it is on the same corner, a fifth bigger like the icon. */
 .tab-btn .badge {
   position: absolute;
-  top: 0;
-  right: calc(50% - 3.4rem);
+  top: -0.95rem;
+  right: calc(50% - 2.9rem);
   min-width: 2.2rem;
   height: 2.2rem;
   padding: 0 0.5rem;
@@ -6773,18 +7112,33 @@ button:disabled > .haptic-switch {
 /* (on Play, friend requests sit on the other side of the icon from the Ranked queue's count) */
 .tab-btn .badge.left {
   right: auto;
-  left: calc(50% - 3.4rem);
-}
-/* (on the tab showing, the icon is bigger and has an arrow either side: its counts ride higher, clear of them) */
-.tab-btn.on .badge {
-  top: -0.9rem;
-  right: calc(50% - 3rem);
-}
-.tab-btn.on .badge.left {
-  right: auto;
-  left: calc(50% - 3rem);
+  left: calc(50% - 2.9rem);
 }
 .tab-btn .badge[hidden] {
+  display: none;
+}
+/* (You and Play side by side, neither showing, with friend requests on Play's near corner: there
+   is no room between the two icons for both counts, so You's stands on its other corner) */
+.tab-bar:has(.tab-btn[data-home-tab="play"]:not(.on) #friend-requests:not([hidden])) .tab-btn[data-home-tab="you"]:not(.on) .badge {
+  right: auto;
+  left: calc(50% - 2.9rem);
+}
+/* (Your Deck's button, on the strip at the top of You, counts new card designs the same way) */
+.aces-tab .badge {
+  position: absolute;
+  top: -0.3rem;
+  right: calc(50% - 3.6rem);
+  min-width: 2.2rem;
+  height: 2.2rem;
+  padding: 0 0.5rem;
+  border-radius: 1.1rem;
+  display: grid;
+  place-items: center;
+  background: var(--c);
+  color: var(--c2);
+  font: 700 1.3rem/1 var(--text);
+}
+.aces-tab .badge[hidden] {
   display: none;
 }
 
@@ -7373,8 +7727,16 @@ button:disabled > .haptic-switch {
 }
 .aces-pointer {
   position: absolute;
-  top: -0.9rem;
-  left: calc(0.4rem + (100% - 0.8rem) * (var(--at, 0) + 0.5) / 3);
+  /* Its box holds everything it draws. A sticker is laid out as its shape alone, its outline
+     and shadow hanging past that (0.44rem above and below this one, the shadow 0.3rem more
+     down and right); the arrow is on a layer of its own, and Safari on iPhone makes that
+     layer the size of its box, so on a box the size of the shape the outline was cut off
+     above and below. Hence the padding, taken back off where it stands. */
+  --pad-y: 0.44rem;
+  --pad-shadow: 0.4rem;
+  padding: var(--pad-y) var(--pad-shadow) calc(var(--pad-y) + var(--pad-shadow));
+  top: calc(-0.9rem - var(--pad-y));
+  left: calc(0.4rem + (100% - 0.8rem) * (var(--at, 0) + 0.5) / var(--n, 3));
   transform: translateX(-50%);
   z-index: 1;
   display: grid;
@@ -7592,6 +7954,35 @@ button:disabled > .haptic-switch {
   align-items: center;
   gap: 1.2rem;
 }
+/* a flag added within the week: a NEW pill on the card's top right corner, as a sticker */
+.flag-new {
+  position: absolute;
+  top: -1.5rem;
+  right: -1rem;
+  z-index: 1;
+  padding: 0.25rem 0.9rem 0.15rem;
+  border: 0.3rem solid var(--paper);
+  border-radius: 1.4rem;
+  background: var(--c);
+  color: #fff;
+  font: 700 1.5rem/1.2 var(--round);
+  letter-spacing: 0.06em;
+  box-shadow: 0.2rem 0.2rem 0 var(--shadow);
+  rotate: 8deg;
+  pointer-events: none;
+}
+/* (the same pill, smaller, on a card design just unlocked, in Your Deck: it rides with its card
+   when that is picked up, and goes when the card is tapped) */
+.flag-new.deck-new {
+  top: -0.8rem;
+  right: -0.9rem;
+  z-index: 5;
+  padding: 0.15rem 0.5rem 0.05rem;
+  border-width: 0.2rem;
+  font-size: 1rem;
+  box-shadow: 0.15rem 0.15rem 0 var(--shadow);
+  translate: var(--dx, 0px) var(--dy, 0px);
+}
 /* (the note under the flags, on which games count) */
 .flags-note {
   margin-top: 0.4rem;
@@ -7765,11 +8156,6 @@ button:disabled > .haptic-switch {
   display: grid;
   place-items: center;
 }
-.leader-hero .lb-hero-ava {
-  display: inline-grid;
-  vertical-align: middle;
-  margin-right: 0.4rem;
-}
 /* each player's place, before their avatar: lighter than the name, all one color, a set width so the avatars line up */
 .pb-rank {
   flex: none;
@@ -7880,7 +8266,7 @@ button.pb-row {
    (a tab, or Records / Solo / PvP), which marks it .entering. Pages are built
    ahead of time and kept, so without this they would play it unseen, or again
    part-way through a swipe. A page swiped in arrives as it is. */
-.tab-pane:not(.entering) :is(.leader-hero, .leader-list .board-row, .record-slot, .puzzle-hand .example-card, .pb-row, .friend-row, .mh-row, .watch-card) {
+.tab-pane:not(.entering) :is(.leader-list .board-row, .record-slot, .puzzle-hand .example-card, .pb-row, .friend-row, .mh-row, .watch-card) {
   animation: none;
 }
 
@@ -8051,8 +8437,7 @@ button.mt-player:active {
 .rules-box > .label,
 .corner b,
 .emote-bar-name,
-.summary.floating .result-title small,
-.leader-hero .stat-rate.streak-rate,
+.lead-rate.streak-rate,
 .board-row .rate .streak-num,
 .boxed > .box-label,
 .emote-box > .box-label {
@@ -8283,7 +8668,7 @@ button.mt-player:active {
   animation: none;
   will-change: auto;
 }
-:root.low-fps .tab-pane :is(.leader-hero, .leader-list .board-row, .record-slot, .puzzle-hand .example-card, .pb-row, .friend-row, .mh-row, .watch-card) {
+:root.low-fps .tab-pane :is(.leader-list .board-row, .record-slot, .puzzle-hand .example-card, .pb-row, .friend-row, .mh-row, .watch-card) {
   animation: none;
 }
 
@@ -9281,18 +9666,19 @@ button.deck-card:not(.selected):active {
   background: var(--skin-tint, transparent);
   pointer-events: none;
 }
-.face.front.skin > * {
-  position: relative;
-}
-.face.front.skin > *,
+.face.front.skin > :not(.grain),
+.face.front.skin > .grain::before,
+.face.front.skin > .grain::after,
 .face.front.skin::before {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
-/* (on a dark color the corners are drawn light) */
-.face.front.skin.inked > .corner {
-  color: var(--skin-ink);
-  --fill: var(--skin-ink);
+/* (its rank and suit are filled with its color; on a dark color their edge is drawn light) */
+.face.front.skin {
+  --card-2: var(--skin-tint);
+}
+.face.front.skin.inked {
+  --card-1: var(--skin-ink);
 }
 
 /* The view strips at the top of Aces and You: in the page, scrolling with it, on a green
@@ -9316,7 +9702,7 @@ button.deck-card:not(.selected):active {
 /* (its arrow under the view showing, pointing up at it, half over the card's edge) */
 .aces-tabs.top-tabs .aces-pointer {
   top: auto;
-  bottom: -0.45rem;
+  bottom: calc(-0.45rem - var(--pad-y) - var(--pad-shadow));
 }
 
 /* a patch's opening line, above its headings */
@@ -9385,6 +9771,12 @@ button.deck-card:not(.selected):active {
   animation: spectator-in-left 4s both;
 }
 /* the quick emotes under the standings, dropping down as at the end of a game */
+.tournament-standings {
+  isolation: isolate; /* keep the tucked drawer above the page background */
+}
+.tournament-standings .standings-card {
+  position: relative;
+}
 .cup-emote-anchor {
   display: flex;
   flex-direction: column;
@@ -9734,17 +10126,151 @@ button.deck-card:not(.selected):active {
 .rule-puzzle-result .tile-points {
   font-size: 3rem;
 }
-.rule-puzzle-result .ready-tile .tile-tally {
-  font: 600 1.2rem/1.2 var(--text);
-  opacity: 0.7;
+/* (what a tile's number is: in the panel's secondary text color, the fairway's own green, as
+   the note under the tiles is; not the tile's own color, which is its number's) */
+.rule-puzzle-result .ready-tile .who .name {
+  color: var(--fw);
 }
 .rule-puzzle-result .summary-main {
   gap: 0.6rem;
   padding-inline: 1rem;
   font-size: 2rem;
 }
+/* A player's Rule Puzzle level, under their scores: how far the next level is, over a bar
+   filled that far, with the level itself at the bar's end in sticker letters (as in Figma).
+   The bar is an outline; its filling is a pill of the panel's color in a white edge, a
+   little taller than the bar, so it stands proud of it. */
+.pz-level {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 1rem;
+  margin: 0.6rem 0.2rem 1rem;
+  color: var(--ct);
+}
+.pz-level-bar {
+  display: grid;
+  gap: 0.7rem;
+  padding-bottom: 0.9rem;
+}
+.pz-level-label {
+  margin: 0;
+  text-align: center;
+  font: 700 1.5rem/1.2 var(--text);
+}
+.pz-level-track {
+  --edge: 0.35rem; /* the bar's outline */
+  --proud: 0.35rem; /* how far the filling stands past it, all round */
+  --fill-h: calc(1.5rem + var(--proud) * 2);
+  position: relative;
+  box-sizing: border-box;
+  height: 1.5rem;
+  border: var(--edge) solid color-mix(in srgb, var(--c) 60%, var(--c2));
+  border-radius: 99rem;
+}
+/* (--pz-to: how full, 0 to 1. Never narrower than it is tall, so it is always a whole pill:
+   with no points yet it is a circle at the bar's start. `live` while points are played in:
+   it grows with a spring.) */
+.pz-level-fill {
+  position: absolute;
+  left: calc(-1 * (var(--edge) + var(--proud)));
+  top: 50%;
+  box-sizing: border-box;
+  height: var(--fill-h);
+  width: calc(var(--fill-h) + var(--pz-to, 0) * (100% + 2 * (var(--edge) + var(--proud)) - var(--fill-h)));
+  translate: 0 -50%;
+  border: 0.4rem solid var(--paper);
+  border-radius: 99rem;
+  background: var(--c);
+  box-shadow: 0.15rem 0.15rem 0 var(--shadow);
+}
+.pz-level-fill.live {
+  transition: width 0.5s cubic-bezier(0.34, 1.45, 0.5, 1);
+}
+/* the level: "level" over its number, yellow sticker letters, the number the bigger */
+.pz-level-badge {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  --fill: var(--c);
+  --stroke: var(--paper);
+  rotate: -3deg;
+}
+.pz-level-word {
+  font: 700 1.7rem/1 var(--round);
+  --sw: 0.5rem;
+}
+/* (the number overlaps the foot of the word, and is drawn over it; its numerals, each a sticker
+   of its own, stay on one line however little room there is: the number being left on a level
+   up is laid over the new one, out of the layout, where they stood one under another) */
+.pz-level-num {
+  position: relative;
+  z-index: 1;
+  white-space: nowrap;
+  margin-top: -0.15rem;
+  font: 700 4rem/0.95 var(--round);
+  --sw: 0.75rem;
+}
+/* (the level being left, while the new one comes in: in its place, over it) */
+.pz-level-num.old {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  translate: -50% 0;
+}
+/* A point on its way from the Earned tile to the bar (playPuzzleLevel, board.js): a small
+   sticker, laid over the panel; and what its landing throws up. */
+.rule-puzzle-result .summary-panel {
+  position: relative;
+}
+.pz-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.pz-orb,
+.pz-spark,
+.pz-ring {
+  position: absolute;
+  pointer-events: none;
+}
+.pz-orb > span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  min-width: 2.6rem;
+  height: 2.6rem;
+  padding: 0 0.5rem;
+  box-sizing: border-box;
+  border: 0.3rem solid var(--paper);
+  border-radius: 99rem;
+  background: var(--c);
+  color: var(--paper);
+  font: 700 1.4rem/1 var(--round);
+  box-shadow: 0.2rem 0.2rem 0 var(--shadow);
+  white-space: nowrap;
+}
+.pz-spark {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+}
+.pz-ring {
+  width: 7rem;
+  height: 7rem;
+  border: 0.5rem solid var(--p3);
+  border-radius: 50%;
+}
 .rules-in-play + p {
   margin-top: 0.8rem;
+}
+/* this puzzle's points, where the others have their percentage (its number jumps as they leave it) */
+.pz-earned .tile-points {
+  transform-origin: 50% 70%;
 }
 /* this puzzle: a check or a cross where the others have their percentage */
 .pz-verdict .tile-points {
@@ -9774,4 +10300,518 @@ button.st-status.st-watch {
 }
 button.st-status.st-watch:active {
   transform: scale(0.9);
+}
+
+/* The Tutorial's coach: a shade over the table with the lesson's part cut out of it, and its
+   bubble beside, joined by a line (see board.js, TUTOR_STEPS) */
+.tutor {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+.tutor[hidden] {
+  display: none;
+}
+/* (something to do on the table: the taps go through to it) */
+.tutor.pass {
+  pointer-events: none;
+}
+.tutor-dim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.tutor-shade {
+  fill: rgb(0 0 0 / 0.6);
+}
+.tutor-line {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 2 9;
+}
+.tutor-bubble {
+  position: absolute;
+  left: 50%;
+  width: min(36rem, calc(100% - 2.4rem));
+  padding: 1.4rem 1.6rem 1.2rem;
+  border-radius: 2rem;
+  background: var(--c);
+  color: #fff;
+  font: 700 1.6rem/1.35 var(--text);
+  text-align: center;
+  box-shadow: 0.3rem 0.3rem 0 var(--shadow);
+  transform: translateX(-50%);
+}
+/* (a new thing said is put in its place at once; the same one nudged as the table settles glides) */
+.tutor-bubble.glide {
+  transition: top 0.25s ease-out;
+}
+.tutor-bubble h3 {
+  margin: 0 0 0.5rem;
+  font-size: 2.1rem;
+}
+.tutor-bubble p {
+  margin: 0;
+}
+.tutor-bubble small {
+  display: block;
+  margin-top: 0.8rem;
+  font-size: 1.3rem;
+  opacity: 0.85;
+}
+/* What the cards are worth: cards as on the table (half size and a little under, see
+   .example-card), each with its points under it as a sticker numeral */
+.tutor-values {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0.8rem 0 1.2rem;
+}
+.tutor-values .tv {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.7rem;
+}
+.tutor-values .tv-cards {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.tutor-values .example-card {
+  width: 3.97rem;
+  height: 5.535rem;
+}
+.tutor-values .example-card > .card {
+  transform: scale(0.45);
+}
+/* (its rank is all such a small card says: set large, to be read at a glance) */
+.tutor-values .corner {
+  align-self: flex-start;
+  width: auto;
+  min-width: 2.2rem;
+}
+.tutor-values .corner + .corner {
+  align-self: flex-end;
+}
+:root[data-theme="focus"] .tutor-values .corner {
+  align-self: center;
+}
+.tutor-values .corner b {
+  font-size: 3.4rem;
+  letter-spacing: -0.14rem;
+}
+.tutor-values .marks.edge .corner b {
+  -webkit-text-stroke-width: 1.2rem;
+}
+:root[data-theme="focus"] .tutor-values .corner b {
+  font-size: 2.8rem;
+}
+/* (the number cards between the 3 and the 10) */
+.tutor-values .tv-dots {
+  font: 700 2rem/1 var(--round);
+  letter-spacing: 0.05rem;
+}
+/* the points: a deep shade of the bubble's color in a white edge, like a score on the table */
+.tutor-values .tv-pts {
+  display: flex;
+  align-items: center;
+  height: 2.6rem;
+  font: 700 2.6rem/1 var(--round);
+  --fill: color-mix(in srgb, var(--c) 50%, #000);
+  --stroke: #fff;
+  --sw: 0.6rem;
+  --shx: 0.2rem;
+  --shy: 0.2rem;
+}
+/* ("face value", under the 3 to 10: the same letters, smaller, one word over the other) */
+.tutor-values .tv-pts.words {
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.25rem;
+  height: auto;
+  margin-top: -0.3rem;
+  font-size: 1.7rem;
+  --sw: 0.45rem;
+}
+/* (the coach speaks for the prompt while it is up) */
+.board.tutoring .callout {
+  display: none;
+}
+
+/* ---------- Puzzle Race: a limited-time mode (board.js, renderRace; tabs.js, the waiting) ---------- */
+/* Its button in Start a Game, with a LIMITED TIME pill on its corner */
+.btn.race-mode {
+  position: relative;
+}
+/* (on its left corner) */
+.flag-new.race-limited {
+  top: -1rem;
+  right: auto;
+  left: 1.2rem;
+  padding: 0.2rem 0.8rem 0.1rem;
+  font-size: 1.15rem;
+  rotate: -4deg;
+}
+.btn.race-mode .badge {
+  right: -0.6rem;
+}
+/* (its pill: how many days it has left; or, before it is out, a padlock and the time to go) */
+.flag-new.race-limited {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+/* (the padlock: a plain glyph in the pill's own white) */
+.flag-new.race-limited > .ico {
+  flex: none;
+}
+/* (not out yet: there, but dimmed; pressed, it says how long there is to go) */
+/* (but for the pill, and the unseen switch over the button that plays its tap on an iPhone:
+   see .haptic-switch, which half shown lay over the button as a grey toggle) */
+.btn.race-mode.locked > :not(.race-limited, .haptic-switch) {
+  opacity: 0.5;
+}
+/* What a race says before it starts: that it is waiting, or counting down, and the count */
+.race-status {
+  margin: 0;
+  font: 700 2rem/1.2 var(--text);
+  color: var(--ct);
+}
+.race-count {
+  display: flex;
+  justify-content: center;
+  height: 7rem;
+  --fill: var(--c);
+  --stroke: var(--paper);
+}
+.race-count .stk {
+  font: 700 7rem/1 var(--round);
+  --sw: 1rem;
+}
+/* At the table: the race stands where the opponent's side would be (nobody is across the
+   table: a puzzle is one move, and PuzzleBot makes none), over that side, which is hidden. */
+.b-top {
+  position: relative;
+}
+.board.racing .b-top > .b-main,
+.board.racing .b-top > .b-side {
+  position: relative;
+  visibility: hidden;
+}
+/* Under its bar and its seconds' tag: everyone racing, in the middle of the room below the
+   tag's foot (the tag hangs deeper than the bar, and its depth is kept clear at the top) */
+.race-panel {
+  position: absolute;
+  inset: 0 0.8rem 0.4rem;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  padding-top: calc(env(safe-area-inset-top) + 10.8rem);
+}
+.race-panel[hidden] {
+  display: none;
+}
+/* Along its top, as the opponent's side of a table has them, and in their very places (over
+   the hidden rules bar and name tag, so as wide as they are on every screen): the mode's name
+   on a bar made as the rules bar is, and beside it the seconds left on a tag made as a
+   player's name tag is, with its deeper chin and the band along it. Both are square at the
+   top, running up under the notch (.b-top .tag pads them by the safe area), and rounded only
+   at the foot. */
+.b-top .tag.race-bar,
+.b-top .tag.race-time {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  width: auto;
+  visibility: visible;
+}
+.b-top .tag.race-bar[hidden],
+.b-top .tag.race-time[hidden] {
+  display: none;
+}
+.b-top .tag.race-bar {
+  padding-bottom: 0.8rem;
+}
+.race-bar > .tag-in {
+  justify-content: center;
+  padding: 0.8rem 1.4rem;
+  min-height: 0;
+}
+.race-time > .tag-in {
+  min-height: 0;
+  padding: 1.2rem 0.2rem 1rem;
+}
+/* (a wide screen: the race is as wide as what is on the table, a hand and the name tag beside it) */
+@media (min-width: 760px) {
+  .race-panel {
+    inset-inline: calc((100% - 42.4rem) / 2);
+  }
+}
+/* (what the numbers are, along the tag's chin: in white, as whose turn it is) */
+.race-time > .turn-label {
+  opacity: 1;
+  transform: none;
+  color: #fff;
+  mix-blend-mode: normal;
+}
+.race-title {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  font: 700 2rem/1 var(--text);
+  --fill: var(--c);
+  --stroke: var(--paper);
+}
+/* the clock: the seconds left as a name tag has a player's points (.score: the numerals big,
+   "seconds" under them where "pts" would be, a little smaller to fit the word) */
+.race-clock {
+  --fill: var(--c);
+  --stroke: var(--paper);
+}
+.race-clock .stk {
+  font-variant-numeric: tabular-nums;
+}
+.race-time .score .pts {
+  font-size: 1.5rem;
+  letter-spacing: -0.02rem;
+  --sw: 0.5rem;
+}
+/* (the last ten seconds: red, the word under the number too, and the number beating) */
+.race-time.clock-low .score .pts {
+  --fill: var(--p2);
+}
+.race-clock.low {
+  --fill: var(--p2);
+  animation: race-low 1s ease-in-out infinite;
+}
+/* (dark themes: red is the outline, round a dark fill of it, as a name tag's numerals are there) */
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) :is(.race-clock.low, .race-time.clock-low .score .pts) {
+  --fill: var(--p2b);
+  --stroke: var(--p2);
+}
+@keyframes race-low {
+  50% {
+    scale: 1.12;
+  }
+}
+/* Under the bar: everyone racing, in the middle of the room there is (the countdown stands
+   there before the start) */
+.race-standings {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+}
+.race-holder {
+  width: 100%;
+}
+.race-holder[hidden],
+.race-starting[hidden] {
+  display: none;
+}
+/* as a Watch card's players: floating, the avatar over the name, the points under in the
+   player's own color; whoever leads is first, at the top left; all of them centered */
+.race-players.wc-players {
+  justify-content: center;
+  gap: 0.8rem 0.6rem;
+}
+.race-cell .wc-who {
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.race-cell .wc-who b {
+  color: var(--fw-text);
+  text-align: center;
+}
+.race-cell.left {
+  opacity: 0.5;
+}
+/* (two racing: each has half the table, drawn big) */
+.race-players.n2 .wc-who b {
+  font-size: 2.2rem;
+}
+.race-players.n2 .wc-score {
+  font-size: 7.2rem;
+  --sw: 1rem;
+}
+.race-players.n2 .wc-score .pts {
+  font-size: 2.4rem;
+  --sw: 0.6rem;
+  margin-left: 0.4rem;
+}
+/* (more than three: a second row, so a little smaller still) */
+.race-players.n4 .wc-score,
+.race-players.n5 .wc-score {
+  font-size: 3.2rem;
+}
+/* Before the start: the countdown where the players will be */
+.race-starting {
+  display: grid;
+  justify-items: center;
+  gap: 0.2rem;
+  text-align: center;
+  color: var(--fw-text);
+}
+.race-starting .race-status {
+  color: var(--fw-text);
+}
+.race-starting .race-count {
+  height: 9rem;
+  align-items: center;
+}
+.race-starting .race-count .stk {
+  font-size: 9rem;
+  --sw: 1.2rem;
+}
+/* (under the count: "vs", then each rival's avatar by their name, or what is being waited for) */
+.race-who {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem 1rem;
+  font: 700 1.6rem/1.2 var(--text);
+  color: var(--fw);
+}
+.race-rival {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  --fill: var(--c2);
+  --stroke: var(--c);
+}
+.race-rival b {
+  color: var(--fw-text);
+}
+/* (and the table is not played at yet: its cards lie face down, nothing on it answers) */
+.board.race-waiting .b-mid,
+.board.race-waiting .b-bottom .b-main {
+  pointer-events: none;
+}
+.board.race-waiting .b-bottom .tag-score,
+.board.race-waiting .callout,
+.board.race-waiting .actionbar {
+  visibility: hidden;
+}
+/* The race's queue pill, in the blue of its button in Start a Game */
+.queue-pill.race {
+  border-color: var(--s5);
+  background: var(--s5b);
+  color: var(--s5t);
+  --c: var(--s5);
+  --c2: var(--s5b);
+  --ct: var(--s5t);
+}
+.queue-pill.race .queue-info {
+  --fill: var(--s5);
+}
+.queue-pill.race .side-act.queue-leave {
+  color: var(--s5t);
+  --fill: var(--s5);
+  --stroke: var(--paper);
+}
+/* What the puzzle just played earned, for a moment, before the next is dealt */
+.race-flash {
+  position: absolute;
+  left: 50%;
+  /* (in the open between the race and the piles, clear of your points, which its own fly up to; over anything that is moving there) */
+  top: 39.5%;
+  z-index: 95;
+  display: grid;
+  justify-items: center;
+  gap: 0.2rem;
+  padding: 0.8rem 2.2rem 1rem;
+  border: 0.4rem solid var(--c);
+  border-radius: 2.4rem;
+  background: var(--c2);
+  color: var(--ct);
+  box-shadow: 0.4rem 0.4rem 0 var(--shadow);
+  translate: -50% -50%;
+  pointer-events: none;
+  animation: race-flash 0.65s cubic-bezier(0.34, 1.5, 0.64, 1) both;
+}
+@keyframes race-flash {
+  from {
+    scale: 0.5;
+    opacity: 0;
+  }
+  35%,
+  80% {
+    scale: 1;
+    opacity: 1;
+  }
+  to {
+    scale: 0.9;
+    opacity: 0;
+  }
+}
+.race-flash-pts {
+  --fill: var(--c);
+  --stroke: var(--paper);
+}
+/* (the card then flies from there into your points, on a layer over everything: see playRacePoints) */
+.race-fx {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  pointer-events: none;
+}
+.race-flash.flying {
+  margin: 0;
+  animation: none;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+.race-flash-pts .stk {
+  font: 700 5rem/1 var(--round);
+  --sw: 0.8rem;
+}
+.race-flash-words {
+  font: 700 1.8rem/1.1 var(--text);
+}
+/* The race's result: everyone, in order, as a board's rows */
+.race-result .race-final {
+  margin-bottom: 1.2rem;
+}
+.race-result .race-final .board-row {
+  padding-block: 0.8rem;
+}
+/* (what a player says with an emote: a speech bubble in their own color beside their name,
+   its tail pointing back at it, as beside a name in a tournament's standings) */
+.race-result .race-final .race-say {
+  position: relative;
+  flex: none;
+  align-self: center;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.race-result .race-final .race-say .spectator-emote.cup-emote {
+  left: 1.4rem;
+}
+.race-result .race-first {
+  --c: var(--p3);
+  --c2: var(--p3b);
+  --ct: var(--p3t);
+  border-color: var(--p3);
+  background: var(--p3b);
+  color: var(--p3t);
+}
+@media (prefers-reduced-motion: reduce) {
+  .race-clock.low,
+  .race-flash {
+    animation: none;
+  }
 }

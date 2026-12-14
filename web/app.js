@@ -5,6 +5,10 @@
 const basePath = new URL(document.baseURI).pathname.replace(/\/$/, "");
 const appPath = (path = "/") => `${basePath}${path}`;
 const currentPath = () => location.pathname.slice(basePath.length) || "/";
+// An emote's picture, by a versioned URL (?v=content hash, which the server puts in
+// boot-data): new artwork shows at once instead of when the browser's copy runs out.
+const emoteVersions = bootData().emoteVersions || {};
+const emoteSrc = (id) => appPath(`/static/emotes/${id}.png${emoteVersions[id] ? `?v=${emoteVersions[id]}` : ""}`);
 const root = document.getElementById("app");
 const sheetRoot = document.getElementById("sheet");
 let catalog = [],
@@ -86,13 +90,17 @@ const emoteNames = {
   goodswap: "Good swap!",
   locked: "I'm locked",
   doyouknow: "Do you know?",
+  gtg: "gtg!",
+  goat: "GOAT",
+  shouldveknown: "I should've known",
+  study: "Study",
   // (a debug server's only: see DEBUG_EMOTES)
   freemmr: "Free MMR!",
 };
 // sayings only a debug server (launch.py --debug) offers, and takes
 const DEBUG_EMOTES = ["freemmr"];
 // these are said in words, as a speech bubble, rather than shown as a face
-const TEXT_EMOTES = ["luck", "thanks", "oops", "wow", "save", "ofc", "tempo", "ranked", "wellplayed", "rushing", "dragging", "isit", "gg", "brb", "goodswap", "locked", ...(document.documentElement.dataset?.debug !== undefined ? DEBUG_EMOTES : [])];
+const TEXT_EMOTES = ["luck", "thanks", "oops", "wow", "save", "ofc", "tempo", "ranked", "wellplayed", "rushing", "dragging", "isit", "gg", "brb", "goodswap", "locked", "gtg", ...(document.documentElement.dataset?.debug !== undefined ? DEBUG_EMOTES : [])];
 // faces kept out of sight for now: not offered on the bar or in Settings (one sent
 // from elsewhere still shows, by its name above)
 // (Heart, Pog cat, Croc screech, Poop and Do you know? are not hidden: they are flags' to unlock)
@@ -108,6 +116,59 @@ function emoteBar(kind) {
   return String(prefs[pref] ?? "")
     .split(",")
     .filter((id, i, list) => all.includes(id) && list.indexOf(id) === i && flagUnlocked("word", id));
+}
+/*
+ * Emote pictures are fetched and decoded before they are wanted: a face shown for the
+ * first time otherwise appears a moment after its bubble (or its place on the bar) does,
+ * while the picture is still on its way. Each is kept here once warmed, so the browser
+ * keeps it ready. The faces on your own bar are warmed as soon as the page is up; at a
+ * table, where anyone may send any of them, the rest follow a few at a time while
+ * nothing else is going on (a picture's address never changes, so this is once a device).
+ */
+const warmedEmotes = new Map();
+function warmEmotes(ids) {
+  if (typeof Image !== "function") return;
+  for (const id of ids) {
+    if (warmedEmotes.has(id) || !emoteNames[id] || TEXT_EMOTES.includes(id)) continue;
+    const picture = new Image();
+    picture.decoding = "async";
+    picture.src = emoteSrc(id);
+    warmedEmotes.set(id, picture);
+    picture.decode?.().catch(() => {});
+  }
+}
+// (the faces on your own bar: ready by the time a bar is first opened)
+if (typeof Image === "function") setTimeout(() => warmEmotes(emoteBar("faces")), 1500);
+let warmingAllEmotes = false;
+function warmAllEmotes() {
+  if (warmingAllEmotes || typeof Image !== "function") return;
+  warmingAllEmotes = true;
+  warmEmotes(emoteBar("faces"));
+  const rest = Object.keys(emoteNames).filter((id) => !TEXT_EMOTES.includes(id) && !warmedEmotes.has(id));
+  const later = typeof requestIdleCallback === "function" ? (run) => requestIdleCallback(run, { timeout: 2500 }) : (run) => setTimeout(run, 400);
+  const some = () => {
+    warmEmotes(rest.splice(0, 3));
+    if (rest.length) later(some);
+  };
+  later(some);
+}
+/**
+ * A drawer of quick emotes under a card (the results', a finished tournament's standings):
+ * opened or closed where it is, by its tab. Nothing else on the screen is drawn again for
+ * it: redrawing the whole of the results, or of a tournament's page, to turn one chevron
+ * made the drawer hitch, and start its drop again whenever anything else changed.
+ */
+function setEmoteDrawer(anchor, open) {
+  const tab = anchor?.querySelector?.(".emote-tab"),
+    menu = anchor?.querySelector?.(".emote-pop");
+  if (!tab || !menu) return false;
+  tab.setAttribute("aria-expanded", String(open));
+  tab.setAttribute("aria-label", `${open ? "Hide" : "Show"} quick emotes`);
+  tab.innerHTML = `${icon("text.bubble.fill", 22, { idle: false })}${glyph(open ? "chevron.up" : "chevron.down", 14)}`;
+  menu.classList.toggle("tucked", !open);
+  menu.classList.toggle("dropping", open); // (it drops down now, and is not dropped again by a redraw)
+  menu.toggleAttribute("inert", !open);
+  return true;
 }
 let activeEmotes = {},
   emoteSeen = {},
@@ -151,25 +212,51 @@ function syncEmotes(next) {
       continue;
     }
     const remaining = Math.max(0, Math.min(4000, item.remaining_ms));
-    activeEmotes[item.player] = { ...item, ends: Date.now() + remaining };
+    // (the table's word for the emote this player put up here a moment ago: it carries on
+    // from when it went up, not from when the table heard of it)
+    const sent = activeEmotes[item.player];
+    const ends = sent?.local && sent.id === item.id ? sent.ends : Date.now() + remaining;
+    activeEmotes[item.player] = { ...item, ends };
     emoteTimers[item.player] = setTimeout(() => {
       if (activeEmotes[item.player]?.sequence !== item.sequence) return;
       delete activeEmotes[item.player];
       document
         .querySelectorAll(`[data-emote-player='${item.player}']`)
         .forEach((element) => element.remove());
-    }, remaining);
+    }, Math.max(0, ends - Date.now()));
   }
 }
 async function sendEmote(id) {
   if (!state?.game && state?.status !== "waiting") return;
   const roomId = state.id;
+  // At a table your own emote is up the moment it is sent, not once the table has answered
+  // (a wait that grows with the connection): the table's word for it then takes its place,
+  // picking the bubble up where it had got to. (Not for a spectator, whose place in the
+  // rows the table gives; nor in a waiting room, which lists only what the table lists.)
+  const mine = state.game && !state.spectator && state.viewer != null && emoteNames[id] ? state.viewer : null;
+  const local = mine == null ? null : { player: mine, id, sequence: (emoteSeen[mine] || 0) + 0.5, ends: Date.now() + 4000, local: true };
+  if (local) {
+    clearTimeout(emoteTimers[mine]);
+    activeEmotes[mine] = local;
+    emoteTimers[mine] = setTimeout(() => {
+      if (activeEmotes[mine] !== local) return;
+      delete activeEmotes[mine];
+      document.querySelectorAll(`[data-emote-player='${mine}']`).forEach((element) => element.remove());
+    }, 4000);
+    if (typeof renderEmotes === "function" && board.el) renderEmotes();
+  }
   try {
     const next = await api(`/api/lobbies/${roomId}/emote`, "POST", {
       emote: id,
     });
     if (state?.id === roomId) accept(next);
   } catch (error) {
+    // (not sent after all: it comes down again)
+    if (local && activeEmotes[mine] === local) {
+      clearTimeout(emoteTimers[mine]);
+      delete activeEmotes[mine];
+      if (typeof renderEmotes === "function" && board.el && state?.id === roomId) renderEmotes();
+    }
     toast(error.message);
   }
 }
@@ -205,7 +292,7 @@ function closeLobbyEmotes() {
 function lobbyEmoteHtml(id, who, name, color, age, key, attrs = "") {
   if (!emoteNames[id] || !(age < 4000)) return "";
   attrs = `data-say="${e(key)}"${attrs && ` ${attrs}`}`;
-  const art = TEXT_EMOTES.includes(id) ? `<b class="spectator-say">${e(emoteNames[id])}</b>` : `<img src="${appPath(`/static/emotes/${id}.png`)}" alt="">`;
+  const art = TEXT_EMOTES.includes(id) ? `<b class="spectator-say">${e(emoteNames[id])}</b>` : `<img src="${emoteSrc(id)}" alt="">`;
   return `<span class="lobby-say" ${attrs}><span class="lobby-say-gap" aria-hidden="true">${who}</span><span class="spectator-emote from-left cup-emote ${color}" role="status" aria-label="${e(name)}: ${e(emoteNames[id])}" style="${sayStyle(key, age)}">${art}</span></span>`;
 }
 /**
@@ -721,10 +808,33 @@ function closeSocial() {
   socialSignature = "";
 }
 function queueLabel() {
-  const queue = presenceState.queue;
+  const queue = shownQueue();
   if (queue?.status === "waiting") return "In queue… tap to leave";
   if (queue?.status === "offer") return "Match found!";
   return ""; // how many are waiting shows as the count on the button's corner
+}
+// the two queues: Ranked (a rated series of five) and Quick Play (casual games, one after
+// another, nothing at stake); a player waits in one at a time
+const QUEUE_NAMES = { ranked: "Ranked", quick: "Quick Play", race: "Puzzle Race" };
+const QUICK_PLAY_SUB = "Casual games, nothing at stake";
+const RANKED_SUB = "Play a series, gain MMR!";
+/** Which queue the player is in, or has a match offered from: "Ranked" or "Quick Play". */
+function queueModeName(queue = presenceState.queue) {
+  return QUEUE_NAMES[queue?.mode] || "Ranked";
+}
+/** Whether the player is waiting in (or offered a match from) the given queue. */
+function queuedIn(mode) {
+  const queue = presenceState.queue;
+  return ["waiting", "offer"].includes(queue?.status) && (queue.mode || "ranked") === mode;
+}
+/** Start a Game's sub line while in a queue: which one, and how it stands ("Quick Play · Match found!"). */
+function queueStartLabel() {
+  const label = queueLabel();
+  return label ? `${queueModeName()} · ${label}` : "";
+}
+/** How many are waiting to play, in both queues together. */
+function queueWaiting() {
+  return (presenceState.queue_size || 0) + (presenceState.quick_queue_size || 0);
 }
 /** The count on a home button's corner (hidden at zero). */
 function setCount(id, count, label) {
@@ -735,24 +845,39 @@ function setCount(id, count, label) {
   badge.setAttribute("aria-label", label);
 }
 function renderHomeLive() {
+  // each queue's button says when you are in its queue, and what it is until then
   const sub = document.getElementById("queue-sub");
   if (sub) {
-    sub.textContent = queueLabel();
+    sub.textContent = queuedIn("ranked") ? queueLabel() : RANKED_SUB;
     sub.hidden = !sub.textContent;
   }
-  const waiting = presenceState.queue_size || 0;
-  // (on Play Ranked itself, on Start a Game while it is closed, and on the Play tab's icon)
-  for (const id of ["queue-count", "queue-count-start", "queue-count-tab"]) setCount(id, waiting, `${waiting} ${waiting === 1 ? "player" : "players"} in queue`);
+  const quickSub = document.getElementById("quick-sub");
+  if (quickSub) quickSub.textContent = queuedIn("quick") ? queueLabel() : QUICK_PLAY_SUB;
+  const ranked = presenceState.queue_size || 0;
+  const quick = presenceState.quick_queue_size || 0;
+  const waiting = queueWaiting();
+  // (each queue's count on its own button; both together on Start a Game while it is
+  // closed, and on the Play tab's icon)
+  setCount("queue-count", ranked, `${ranked} ${ranked === 1 ? "player" : "players"} in the Ranked queue`);
+  setCount("quick-count", quick, `${quick} ${quick === 1 ? "player" : "players"} waiting for Quick Play`);
+  for (const id of ["queue-count-start", "queue-count-tab"]) setCount(id, waiting, `${waiting} ${waiting === 1 ? "player" : "players"} in queue`);
   const open = presenceState.available_lobbies || 0;
   setCount("lobby-count", open, `${open} open ${open === 1 ? "table" : "tables"}`);
   // the same count on Spectate: games in play you could watch
   const watchable = presenceState.spectatable_games || 0;
   setCount("spectate-count", watchable, `${watchable} ${watchable === 1 ? "game" : "games"} to watch`);
+  // (how many are waiting for a Puzzle Race to start, on its button)
+  const racers = presenceState.race_waiting || 0;
+  setCount("race-count", racers, `${racers} ${racers === 1 ? "player" : "players"} waiting to race`);
+  // (and what is new on Aces since it was last looked at, on its tab)
+  if (typeof renderAcesNew === "function") renderAcesNew();
   renderStartLabel();
 }
 function renderQueueBanner() {
   const banner = document.getElementById("queue-banner");
-  const queue = presenceState.queue;
+  // (a match being accepted for the player shows as the queue still does: see quietOffer;
+  // and the queue for a Puzzle Race is drawn as the other two are: see tabs.js)
+  const queue = typeof raceWaiting === "function" && raceWaiting() ? { status: "waiting", mode: "race" } : shownQueue();
   const onBoard = page === "room" && !!state?.game;
   const offering = queue?.status === "offer";
   // at the table the waiting pill only drops in when its sparkle is tapped (an offer always shows)
@@ -1025,30 +1150,44 @@ window.addEventListener("resize", () => {
  */
 function queuePillHtml(queue, compact = false) {
   const offer = queue.status === "offer";
-  const leave = `<button type="button" class="act side-act queue-leave" data-queue-leave aria-label="Leave the Ranked queue"><span class="act-ico">${icon("rectangle.portrait.and.arrow.right", 24, { sw: 3.4 })}</span><span class="side-label">Leave</span></button>`;
+  const quick = queue.mode === "quick";
+  const race = queue.mode === "race";
+  const name = queueModeName(queue);
+  // (each queue's pill in the color of its button in Start a Game: Ranked's yellow, Quick Play's
+  // orange, the Puzzle Race's blue)
+  const color = quick ? "c-s4" : race ? "c-s5" : "c-p3";
+  const tint = quick ? " quick" : race ? " race" : "";
+  const leave = `<button type="button" class="act side-act queue-leave" ${race ? "data-race-leave" : "data-queue-leave"} aria-label="Leave the ${name} queue"><span class="act-ico">${icon("rectangle.portrait.and.arrow.right", 24, { sw: 3.4 })}</span><span class="side-label">Leave</span></button>`;
   if (offer && !compact) {
-    const style = `${e(matchLength(queue.lobby || { best_of: 5, series_mode: "points" }))}${queue.lobby?.house_rules ? " · House rules" : ""}`;
+    // (a Quick Play match: casual games for as long as you both like, rather than a series)
+    const length = quick ? "Casual games · nothing at stake" : matchLength(queue.lobby || { best_of: 5, series_mode: "points" });
+    const style = `${e(length)}${queue.lobby?.house_rules ? " · House rules" : ""}`;
     // Decline takes Leave's place (and keeps you in the queue); Accept hangs below the pill
     const decline = `<button type="button" class="act side-act queue-leave queue-decline" data-queue-reply="decline" aria-label="Decline this match and keep looking"><span class="act-ico">${icon("xmark.circle.fill", 24, { sw: 3.4 })}</span><span class="side-label">Decline</span></button>`;
-    // a sparkle either side of the words, the second one mirrored
-    const sparkle = (mirror) => icon("sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
+    // a sparkle either side of the words, the second one mirrored (Quick Play's are bolts)
+    const sparkle = (mirror) => icon(quick ? "bolt.fill" : "sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
     const accept = queue.accepted
-      ? `<button type="button" class="btn c-p3 queue-accept" disabled>${sparkle(false)}<span>Waiting for ${e(queue.opponent)}…</span>${sparkle(true)}</button>`
-      : `<button type="button" class="btn c-p3 queue-accept" data-queue-reply="accept">${sparkle(false)}<span>${padTag("y")}Accept</span>${sparkle(true)}</button>`;
-    return `<div class="queue-pill offer open" role="dialog" aria-label="Classic match found"><div class="queue-offer-row"><span class="queue-text"><b>Match found!</b><small>vs <span class="queue-who">${e(queue.opponent)}</span><br>${style}</small></span>${decline}</div>${accept}</div>`;
+      ? `<button type="button" class="btn ${color} queue-accept" disabled>${sparkle(false)}<span>Waiting for ${e(queue.opponent)}…</span>${sparkle(true)}</button>`
+      : `<button type="button" class="btn ${color} queue-accept" data-queue-reply="accept">${sparkle(false)}<span>${padTag("y")}Accept</span>${sparkle(true)}</button>`;
+    return `<div class="queue-pill offer open${tint}" role="dialog" aria-label="${quick ? "Quick Play" : "Classic"} match found"><div class="queue-offer-row"><span class="queue-text"><b>Match found!</b><small>vs <span class="queue-who">${e(queue.opponent)}</span><br>${style}</small></span>${decline}</div>${accept}</div>`;
   }
   const status = offer ? "Match found!" : "In queue";
-  return `<div class="queue-pill${offer ? " offer" : ""}"><span class="queue-info" role="status" aria-label="Ranked: ${status}"><span class="queue-text"><b>Ranked</b><small>${status}</small></span></span>${leave}</div>`;
+  return `<div class="queue-pill${offer ? " offer" : ""}${tint}"><span class="queue-info" role="status" aria-label="${name}: ${status}"><span class="queue-text"><b>${name}</b><small>${status}</small></span></span>${leave}</div>`;
 }
-async function joinQueue() {
+/** Join a queue: Ranked (the default) or Quick Play. In the other one already, this one takes its place. */
+async function joinQueue(mode = "ranked") {
+  // (one queue at a time: out of a Puzzle Race's, into this one)
+  if (typeof raceWaiting === "function" && raceWaiting()) await leaveRace();
   saveName(name());
   presenceState.queue = await api("/api/queue/join", "POST", {
     username: session.username,
     avatar: session.avatar,
+    mode,
   });
   hiddenQueueOffer = null;
   renderQueueBanner();
   renderSocial();
+  renderHomeLive();
 }
 /**
  * With "Join Ranked on open" on, opening the site's home page puts the
@@ -1062,6 +1201,48 @@ async function autoJoinQueue() {
     await joinQueue();
   } catch {}
 }
+/** Answer the match offered from the queue: accept it (entering the table once you both have), or decline. */
+async function answerQueueOffer(accept, offer = presenceState.queue.id) {
+  presenceState.queue = await api(`/api/queue/offers/${offer}/respond`, "POST", {
+    accept,
+    username: name(),
+    avatar: session.avatar,
+  });
+  if (presenceState.queue.status === "matched") await enterQueueMatch();
+}
+/**
+ * With "Auto-accept matches" on (as it is until turned off), a match found in either
+ * queue is accepted for a player in the menus with Golf in front of them. Someone at a
+ * table (playing Golfbot, on a puzzle, watching a game) is asked as ever: accepting
+ * would take them from it. Each offer is answered for once, so one that could not be
+ * accepted is left for its Accept button.
+ *
+ * Such a match is never put to the player: no "Match found!", no Accept, no "Waiting for
+ * …". The pill and Start a Game go on saying they are in the queue (quietOffer,
+ * shownQueue), and the table opens once the other player has accepted too. Should that
+ * player decline instead, they are simply still in the queue.
+ */
+let autoAccepted = null, // the offer last accepted this way
+  autoAcceptFailed = null; // one that could not be: it is shown, for its Accept button
+const inMenus = () => page !== "room";
+/** Whether `queue` holds a match that is accepted for the player, and so is not shown to them. */
+const quietOffer = (queue = presenceState.queue) => !!prefs.autoAccept && queue?.status === "offer" && inMenus() && queue.id !== autoAcceptFailed;
+/** The queue as the player is shown it: a match being accepted for them is still "In queue". */
+const shownQueue = (queue = presenceState.queue) => (quietOffer(queue) ? { ...queue, status: "waiting" } : queue);
+async function autoAcceptOffer() {
+  const queue = presenceState.queue;
+  if (!prefs.autoAccept || queue?.status !== "offer" || queue.accepted || queue.id === autoAccepted) return;
+  if (!inMenus() || document.visibilityState !== "visible") return;
+  autoAccepted = queue.id;
+  try {
+    await answerQueueOffer(true, queue.id);
+  } catch {
+    autoAcceptFailed = queue.id;
+  }
+  socialSignature = "";
+  renderQueueBanner();
+  renderSocial();
+}
 async function enterQueueMatch() {
   if (queueEntering) return;
   queueEntering = true;
@@ -1072,7 +1253,7 @@ async function enterQueueMatch() {
     closeSocial();
     renderQueueBanner();
     enterRoom(next);
-    toast("Classic match · 5 games, lowest total score.");
+    toast(next.quick ? "Quick Play · casual games, one after another. Leave whenever you like." : "Classic match · 5 games, lowest total score.");
   } finally {
     queueEntering = false;
   }
@@ -1174,6 +1355,7 @@ async function pollPresence() {
   presenceBusy = true;
   try {
     const queued = queueSizeSeen;
+    const quiet = quietOffer();
     presenceState = await api("/api/presence", "POST", {
       username: name(),
       avatar: session.avatar,
@@ -1186,14 +1368,21 @@ async function pollPresence() {
     if (session.account && presenceState.username && presenceState.username !== session.username)
       saveName(presenceState.username);
     renderQueueBanner();
+    if (typeof raceWindowTold === "function") raceWindowTold(presenceState.race_window);
     // a tournament match that is ready takes its players to their table
     await followTournament();
-    if (presenceState.queue?.notice) toast(presenceState.queue.notice);
+    // (a Puzzle Race waited for from before this page was opened, or one that has started)
+    if (typeof followRace === "function" && (raceWaiting() || (presenceState.race?.status !== "off" && page !== "room"))) await followRace(presenceState.race);
+    // (a match the player was never shown, called off or declined: they are still in the queue,
+    // as far as they knew they always were, so there is nothing to tell them)
+    const notice = presenceState.queue?.notice;
+    if (notice && !(quiet && presenceState.queue.status === "waiting")) toast(notice);
     if (
       presenceState.queue?.status === "matched" &&
       presenceState.queue.room_id !== session.room_id
     )
       await enterQueueMatch();
+    await autoAcceptOffer();
     if (
       presenceState.queue?.status === "offer" &&
       state &&
@@ -1321,6 +1510,8 @@ function prefsHtml() {
     `<button type="button" class="btn c-fw pref" data-theme-settings>${tilted("paintpalette.fill", 26)}<span class="grow">Theme</span><b class="pref-value on">${e(theme[1])}</b></button>`,
     row("contrastCards", "suit.diamond.fill", "High contrast cards", onOff(prefs.contrastCards), !!prefs.contrastCards),
     row("autoQueue", "sparkles", "Join Ranked on open", onOff(prefs.autoQueue), prefs.autoQueue),
+    // (a match found in a queue is accepted for you while you are in the menus)
+    row("autoAccept", "checkmark.seal.fill", "Auto-accept matches", onOff(prefs.autoAccept), prefs.autoAccept),
     row("confirm", "checkmark.circle.fill", "Confirm moves", onOff(prefs.confirm), prefs.confirm),
     // stored as hideTips (so existing choices carry over), shown the positive way round
     row("hideTips", "text.bubble.fill", "Show tooltips", onOff(!prefs.hideTips), !prefs.hideTips),
@@ -1476,7 +1667,8 @@ function howToPlayButton(puzzle = false, color = "c-p1") {
     : `<button type="button" class="btn ${color}" data-nav="rules">${tilted("list.bullet.clipboard.fill", 26)} How to play</button>`;
 }
 /**
- * What Settings offers: the pages, the preferences, the controller's buttons and the note
+ * What Settings offers: the pages (and the Tutorial, to play again: its button on the home
+ * screen goes once it is done), the preferences, the controller's buttons and the note
  * at the end. A table's menu (see gameMenuSheet) has its own actions and How to play above
  * the preferences and none of the other pages (pages: false): they are a tap away from the
  * home screen, and only crowd a menu opened in the middle of a game.
@@ -1488,6 +1680,7 @@ function settingsBodyHtml({ resume = true, pages = true } = {}) {
       <button type="button" class="btn c-p3" data-nav="history">${tilted("clock.arrow.circlepath", 26)} Match history</button>
       <button type="button" class="btn c-p2" data-nav="notifications">${tilted("bell.fill", 26)} Notifications</button>
       <button type="button" class="btn c-p4" data-nav="patches">${tilted("newspaper.fill", 26)} Patch notes</button>
+      <button type="button" class="btn c-s4" data-tutorial-start>${tilted("hand.tap.fill", 26)} ${(prefs.tutorial || 0) > 0 ? "Replay tutorial" : "Play tutorial"}</button>
       <a class="btn c-fw" href="privacy">${tilted("lock.fill", 26)} Privacy</a>
     </div>` : ""}
     ${prefsHtml()}
@@ -1611,7 +1804,7 @@ function emoteEditHtml() {
     const picked = on && emotePick?.[0] === kind && emotePick[1] === id;
     const name = emoteNames[id];
     const label = on ? `${name}${picked ? ", chosen" : ""}` : `Add ${name} to your bar`;
-    return `<span class="emote-item" data-emote-item="${kind}:${id}"><button type="button" class="emote-choice${kind === "words" ? " emote-word" : ""}" data-emote-pick="${kind}:${id}" ${on ? `aria-pressed="${picked}"` : ""} aria-label="${e(label)}">${kind === "words" ? e(name) : `<img src="${appPath(`/static/emotes/${id}.png`)}" alt="" draggable="false">`}</button>${picked ? `<button type="button" class="emote-remove" data-emote-drop="${kind}:${id}" aria-label="Take ${e(name)} off your bar">${icon("xmark.circle.fill", 26, { idle: false })}</button>` : ""}</span>`;
+    return `<span class="emote-item" data-emote-item="${kind}:${id}"><button type="button" class="emote-choice${kind === "words" ? " emote-word" : ""}" data-emote-pick="${kind}:${id}" ${on ? `aria-pressed="${picked}"` : ""} aria-label="${e(label)}">${kind === "words" ? e(name) : `<img src="${emoteSrc(id)}" alt="" draggable="false">`}</button>${picked ? `<button type="button" class="emote-remove" data-emote-drop="${kind}:${id}" aria-label="Take ${e(name)} off your bar">${icon("xmark.circle.fill", 26, { idle: false })}</button>` : ""}</span>`;
   };
   // (an emote a flag holds back shows once that flag is earned)
   const spareOf = (kind) => EMOTE_KINDS[kind][1].filter((id) => !emoteBar(kind).includes(id) && flagUnlocked("word", id));
@@ -2727,7 +2920,8 @@ function accept(next) {
     state?.game?.phase !== next.game?.phase ||
     state?.game?.decision_player !== next.game?.decision_player;
   // a game just finished and saved: any flag it earned is announced (see loadMyFlags)
-  const finished = state?.id === next.id && state.status === "playing" && ["round_over", "finished"].includes(next.status) && !next.spectator;
+  // (not a puzzle of a Puzzle Race: nothing of it is saved, and one ends every few seconds)
+  const finished = state?.id === next.id && state.status === "playing" && ["round_over", "finished"].includes(next.status) && !next.spectator && !next.puzzle?.race;
   state = next;
   if (finished && typeof loadMyFlags === "function") setTimeout(loadMyFlags, 700);
   // (and any record it changed hands)
@@ -3050,7 +3244,7 @@ function cardGallery() {
     Array.from({ length: 13 }, (_, i) => {
       const card = { rank: i + 1, label: labels[i + 1] || String(i + 1), suit };
       const tilt = HAND_TILT[0][(row * 13 + i) % 6];
-      return `<button type="button" class="slot gallery-slot is-face" style="--rot:${tilt}deg" aria-label="${e(cardName(card))}"><span class="shadow"></span><span class="card"><span class="card-flip">${faceHtml(card, true)}</span></span></button>`;
+      return `<button type="button" class="slot gallery-slot is-face" style="--rot:${tilt}deg" aria-label="${e(cardName(card))}"><span class="shadow"></span><span class="card"><span class="card-flip">${faceHtml(card)}</span></span></button>`;
     }),
   );
   show(
@@ -3311,13 +3505,14 @@ function matchMetaHtml(saved) {
     ...saved,
     names: saved.names.map((name, seat) => (saved.solo && seat === 1 ? "Golfbot" : name)),
   };
-  const status =
-    {
-      finished: "Completed",
-      in_progress: "In progress",
-      abandoned: "Abandoned",
-      interrupted: "Interrupted by server restart",
-    }[match.status] || match.status;
+  const status = match.voided
+    ? "Voided"
+    : {
+        finished: "Completed",
+        in_progress: "In progress",
+        abandoned: "Abandoned",
+        interrupted: "Interrupted by server restart",
+      }[match.status] || match.status;
   const ended = match.last_game_ended_at || Math.max(...match.rounds.map((game) => game.ended_at || 0)) || match.updated_at;
   return `<div class="meta"><span class="pill">${e(dateLabel(ended))}</span>${match.solo ? `<span class="pill">Vs Golfbot</span>` : ""}<span class="pill">${e(matchLength(match))}</span><span class="pill">${e(status)}</span><span class="pill">${e(match.patch || "Earlier patches")}</span></div>`;
 }
@@ -3739,7 +3934,7 @@ const RULE_EXAMPLES = {
 function exampleHand(cards) {
   return `<div class="example-hand" role="img" aria-label="${e(cards.map(value => value || "face down").join(", "))}">${cards.map(value => {
     const card = value ? {suit:value.slice(-1), label:value.slice(0,-1)} : null;
-    return `<span class="example-card${card ? " is-face" : ""}" aria-hidden="true"><span class="card"><span class="card-flip">${faceHtml(card, undefined, false)}</span></span></span>`;
+    return `<span class="example-card${card ? " is-face" : ""}" aria-hidden="true"><span class="card"><span class="card-flip">${faceHtml(card, false)}</span></span></span>`;
   }).join("")}</div>`;
 }
 const matchRuleExampleOpen = new Set();
@@ -3832,56 +4027,97 @@ onPrefsSaved = pushPrefs;
  * Solo (Practice streaks) and PVP (MMR): the leader's card up top, then every
  * player in a green row, styled like the Advanced stats ranking.
  */
-function leaderboardBody(tab, result) {
+function leaderboardBody(tab, result, moves = {}) {
   const solo = tab === "solo",
+    puzzles = tab === "puzzles",
     rows = result[tab] || [];
   // (you, signed in or not: your row has the star; a friend's, the friend mark; and
   // everyone's avatar by their name: a plain figure for the Guest row, which is many)
   const mine = myPlayerId();
   // what the board is ranked by: under the board, as on the Records tab
-  const intro = `<p class="hint dark leader-foot">${solo ? "Ranked by best solo streak against Golfbot · All time" : `Ranked by MMR, the rating from Ranked series${rows.some((row) => row.provisional) ? " (? = still settling)" : ""}`}${rows.some((row) => row.id?.startsWith("account:")) ? ". Tap a player for their full record." : ""}</p>`;
-  if (!rows.length)
-    return `<section class="panel c-fw leader-empty">${tilted(solo ? "flame.fill" : "trophy.fill", 52, { key: "leader-empty" })}<p>No ${solo ? "solo streaks" : "rated results"} yet.</p><p class="hint dark">${solo ? "Win games in a row against Golfbot to get on the board." : "Finish a Ranked series to get on the board."}</p></section>${intro}`;
-  const value = (row) => (solo ? row.best_streak : row.mmr);
+  const ranked = puzzles
+    ? "Ranked by Rule Puzzle level · All time"
+    : solo
+      ? "Ranked by best solo streak against Golfbot · All time"
+      : "Ranked by MMR, the rating from Ranked series";
+  const intro = `<p class="hint dark leader-foot">${ranked}${rows.some((row) => row.id?.startsWith("account:")) ? ". Tap a player for their full record." : ""}</p>`;
+  if (!rows.length) {
+    const [symbol, none, how] = puzzles
+      ? ["puzzlepiece.fill", "puzzle levels", "Play Puzzles and find the best moves to level up and get on the board."]
+      : solo
+        ? ["flame.fill", "solo streaks", "Win games in a row against Golfbot to get on the board."]
+        : ["trophy.fill", "rated results", "Finish a Ranked series to get on the board."];
+    return `<section class="panel c-fw leader-empty">${tilted(symbol, 52, { key: "leader-empty" })}<p>No ${none} yet.</p><p class="hint dark">${how}</p></section>${intro}`;
+  }
+  const value = (row) => (puzzles ? row.level : solo ? row.best_streak : row.mmr);
   const record = (row) => `${statNumber(row.wins)}–${statNumber(row.losses)}–${statNumber(row.draws)}`;
   // PVP: W–L–D counts series; the games inside them are counted apart
+  // (as a row shows a record: each number with what it counts, "12W–4L–1D")
+  const tally = (of) => `${statNumber(of.wins)}W–${statNumber(of.losses)}L–${statNumber(of.draws)}D`;
   const gameRecord = (row) => (row.games ? `${statNumber(row.games.wins)}–${statNumber(row.games.losses)}–${statNumber(row.games.draws)}` : "—");
-  const settling = (row) => (!solo && row.provisional ? "?" : "");
+  // Puzzles: how many they have played, and how often their move was the best one
+  const played = (row) => `${statNumber(row.puzzles)} ${row.puzzles === 1 ? "puzzle" : "puzzles"}`;
+  const share = (score) => (score == null ? "–" : `${Math.round(score)}%`);
   const who = (row) => `${nameMark(row.id, row.id === mine)}${e(row.label)}`;
   const leader = rows[0];
-  const tile = (text, label) => `<div><b>${text}</b><span>${label}</span></div>`;
   // (a signed-in player opens their profile; so does a debug server's demo player)
   const opens = (row) => row.id?.startsWith("account:") || row.id?.startsWith("demo:");
-  const says = (row, rank) => `${rank}. ${e(row.label)}, ${solo ? `best streak ${value(row)}` : `${value(row)} MMR`}, ${solo ? "" : "series "}${record(row)}${solo ? "" : `, games ${gameRecord(row)}`}`;
-  // Solo: the run on now is lit as it is at the table (renderStreak): out at zero, and on
-  // notice after a draw, since a second draw in a row ends it
-  const lit = (row) => (row.current_streak ?? 0) > 0 && row.draws_in_row !== 1;
-  // the leader's card is their row: a tap opens them as a row does, and the rows under it start at #2
-  const heroTag = opens(leader) ? "button" : "section";
-  const hero = `<${heroTag}${opens(leader) ? ` type="button" data-stats-player="${e(leader.id)}" aria-label="${says(leader, 1)}"` : ""} class="panel c-p3 stat-hero leader-hero${leader.id === mine ? " mine" : ""}">
-      <span class="leader-trophy">${tilted("trophy.fill", 48, { key: "leader-trophy" })}</span>
-      <div class="stat-rate${solo ? " streak-rate" : ""}">${solo ? icon("flame.fill", 44, { key: "leader-flame" }) : ""}${stickerText(String(value(leader)), { split: true, key: "leader-value" })}${solo ? `<span class="streak-now hero-now${lit(leader) ? " hot" : ""}">(${icon("flame.fill", 22, { idle: false })}<span class="streak-num">${statNumber(leader.current_streak ?? 0)}</span>)</span>` : stickerText("MMR", { cls: "pts", key: "leader-elo" })}</div>
-      <p><span class="lb-hero-ava">${icon(leader.avatar ? avatarIcon(leader.avatar) : "person.fill", 22, { idle: false })}</span><strong class="lb-who">${who(leader)}</strong> ${solo ? "· best streak" : "is on top"}</p>
-      <div class="stat-tiles">${tile(record(leader), solo ? "W–L–D" : "series W–L–D")}${solo ? tile(statNumber(leader.wins + leader.draws + leader.losses), "games") : tile(gameRecord(leader), "games W–L–D")}</div>${opens(leader) ? `<span class="leader-open">${glyph("chevron.right", 16)}</span>` : ""}
-    </${heroTag}>`;
+  const says = (row, rank) =>
+    puzzles
+      ? `${rank}. ${e(row.label)}, puzzle level ${value(row)}, ${played(row)}, best move ${share(row.best_score)}`
+      : `${rank}. ${e(row.label)}, ${solo ? `best streak ${value(row)}, currently ${row.current_streak ?? 0}` : `${value(row)} MMR`}, ${solo ? "" : "series "}${record(row)}${solo ? "" : `, games ${gameRecord(row)}`}`;
+  // what a player's row says under their name
+  const under = (row) =>
+    puzzles
+      ? `<small>${played(row)}</small><small>Best move ${share(row.best_score)}</small>`
+      : solo
+        ? `<small>${tally(row)}</small>`
+        : `<small>Series ${tally(row)}</small><small>Games ${row.games ? tally(row.games) : "—"}</small>`;
+  // The leader's row is a row like the rest (their place, their name, what is under it, and a
+  // tap opens them), but yellow, with a trophy where the others have their place, and what they
+  // lead with is big, in sticker numerals: the best streak beside its flame, the level beside its puzzle piece, or the MMR.
+  // What a player's row leads with, at its right end, big, in sticker numerals: in the row's own
+  // color (the leader's yellow, the others' green). A rating has its unit, "MMR", stacked under
+  // it, small (side by side they took room from the names); a level is written as it is on a
+  // puzzle's result ("level" over it: see puzzleLevelBadgeHtml); a best streak stands by its
+  // flame, in the flame's orange whoever's it is, over the run they are on now.
+  // (a rating still settling is not marked here, as it is on a profile: its "?" crowded the numbers)
+  const bigNumber = (row, key) => `<span class="lead-num">${stickerText(String(value(row)), { split: true, key })}</span>`;
+  const rateHtml = (row, rank, color) => {
+    const key = rank === 1 ? "leader-value" : `lb-value:${rank}`;
+    if (puzzles) return `<b class="rate lead-rate ${color}">${puzzleLevelBadgeHtml(value(row), { color })}</b>`;
+    if (!solo) return `<b class="rate lead-rate ${color}"><span class="lead-stack under">${bigNumber(row, key)}${stickerText("MMR", { cls: "pts", key: `${key}:unit` })}</span></b>`;
+    // (and under their record, small, the run they are on now, by a small flame of its own: "now: 🔥 3".
+    // The flame is lit as it is at the table: out at zero, and after a draw, since a second in a row ends it)
+    const lit = (row.current_streak ?? 0) > 0 && row.draws_in_row !== 1;
+    return `<b class="rate lead-rate ${color} streak-rate"><span class="streak-stack"><span class="streak-best">${rank === 1 ? icon("flame.fill", 30, { key: "leader-flame" }) : icon("flame.fill", 26, { idle: false })}${bigNumber(row, key)}</span><small class="streak-current${lit ? "" : " out"}" aria-hidden="true">now: ${icon("flame.fill", 13, { idle: false })}<span>${statNumber(row.current_streak ?? 0)}</span></small></span></b>`;
+  };
+  // How a player has moved on the board since it was last looked at (`moves`: see acesMoves in
+  // tabs.js): a small pill on the card's top right corner, over its border. "+1" up a place,
+  // "−2" down two, "NEW" for one who was not on it.
+  const moved = (row) => {
+    const move = moves[row.id];
+    if (move === "new") return [`<span class="rank-move new c-s4">NEW</span>`, ", new on the board"];
+    if (!move) return ["", ""];
+    const far = Math.abs(move);
+    return [`<span class="rank-move ${move > 0 ? "up c-fw" : "down c-p2"}">${move > 0 ? "+" : "−"}${far}</span>`, `, ${move > 0 ? "up" : "down"} ${far} ${far === 1 ? "place" : "places"}`];
+  };
+  const line = (row, rank, i, rate, look = "c-fw", place = stickerText(String(rank), { key: `lb-rank:${rank}` })) => {
+    const tag = opens(row) ? "button" : "div";
+    const attrs = opens(row) ? ` type="button" data-stats-player="${e(row.id)}"` : "";
+    const [pill, told] = moved(row);
+    return `<${tag}${attrs} class="list-item board-row ${look}${row.id === mine ? " mine" : ""}" style="--i:${i}" aria-label="${says(row, rank)}${told}">
+        ${pill}<span class="rank">${place}</span>
+        <div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(row.avatar ? avatarIcon(row.avatar) : "person.fill", 16, { idle: false })}</span><span class="lb-who">${who(row)}</span></strong>${under(row)}</div>
+        ${rate}${opens(row) ? glyph("chevron.right", 16) : ""}
+      </${tag}>`;
+  };
+  const first = line(leader, 1, 0, rateHtml(leader, 1, "c-p3"), "c-p3 leader-row", tilted("trophy.fill", 30, { key: "leader-trophy" }));
   const list = rows
     .slice(1)
-    .map((row, i) => {
-      const rank = i + 2;
-      const tag = opens(row) ? "button" : "div";
-      const attrs = opens(row) ? ` type="button" data-stats-player="${e(row.id)}"` : "";
-      // Solo: the best streak, then the run on now, small, in parentheses
-      const rate = solo
-        ? `${icon("flame.fill", 22, { idle: false })}<span class="streak-num">${statNumber(value(row))}</span><small class="streak-now${lit(row) ? " hot" : ""}">(${icon("flame.fill", 14, { idle: false })}<span class="streak-num">${statNumber(row.current_streak ?? 0)}</span>)</small>`
-        : `${statNumber(value(row))}${settling(row)}<small>MMR</small>`;
-      return `<${tag}${attrs} class="list-item board-row c-fw${row.id === mine ? " mine" : ""}" style="--i:${i}" aria-label="${says(row, rank)}">
-        <span class="rank">${stickerText(String(rank), { key: `lb-rank:${rank}` })}</span>
-        <div class="grow"><strong class="lb-name"><span class="lb-ava">${icon(row.avatar ? avatarIcon(row.avatar) : "person.fill", 16, { idle: false })}</span><span class="lb-who">${who(row)}</span></strong>${solo ? `<small>${record(row)}</small>` : `<small>Series ${record(row)}</small><small>Games ${gameRecord(row)}</small>`}</div>
-        <b class="rate">${rate}</b>${opens(row) ? glyph("chevron.right", 16) : ""}
-      </${tag}>`;
-    })
+    .map((row, i) => line(row, i + 2, i + 1, rateHtml(row, i + 2, "c-fw")))
     .join("");
-  return `${hero}<div class="list leader-list">${list}</div>`;
+  return `<div class="list leader-list">${first}${list}</div>`;
 }
 /** Time in games, as a number and its unit: hours once there's an hour of it, else minutes. */
 function timeParts(seconds) {
@@ -3895,15 +4131,17 @@ function timeParts(seconds) {
 }
 const timeLabel = (seconds) => timeParts(seconds).join(" ");
 /** Records: the all-time bests, one card each. */
-function recordsBody(records = {}, personal = {}) {
+function recordsBody(records = {}, personal = {}, fresh = []) {
   // (two columns of cards that each keep to their own height, as the Flags tab's do)
-  return hugColumns(recordCards(records, personal).map(({ html }) => html));
+  return hugColumns(recordCards(records, personal, { fresh }).map(({ html }) => html));
 }
 /**
  * Every record's card, with the record it shows (null while nobody holds it). Under
  * each record that a player can hold, the viewer's own best (their PR), when they have one.
  */
-function recordCards(records = {}, personal = {}, { link = true } = {}) {
+function recordCards(records = {}, personal = {}, { link = true, fresh = [] } = {}) {
+  // (`fresh`: the records with a new holder since Aces was last looked at; each has a NEW pill on its corner)
+  const changed = new Set(fresh.map((key) => records[key]).filter(Boolean));
   const mine = myPlayerId();
   const who = (record) => `${nameMark(record.id, !!record.id && record.id === mine)}${e(record.label)}`;
   const when = (at) => (at ? dateLabel(at, { month: "short", day: "numeric", year: "numeric" }) : "");
@@ -3924,7 +4162,7 @@ function recordCards(records = {}, personal = {}, { link = true } = {}) {
     const holder = link && record?.id && record.label ? record.id : null;
     const line = record?.id && record.label ? `<p class="record-holder">${icon(avatarIcon(record.avatar || (record.id === "bot:golfbot" ? "golfbot" : null)), 22, { idle: false })}<strong>${who(record)}</strong></p>` : "";
     const tag = holder ? "button" : "section";
-    return `<div class="record-slot ${color}" style="--i:${key}"><${tag}${holder ? ` type="button" data-stats-player="${e(holder)}" aria-label="${e(title)}: ${e(record.label)}'s profile"` : ""} class="panel ${color} record-card"><span class="record-ico">${tilted(symbol, 40, { key: `record:${key}` })}</span><h3>${title}</h3>${
+    return `<div class="record-slot ${color}" style="--i:${key}"><${tag}${holder ? ` type="button" data-stats-player="${e(holder)}" aria-label="${e(title)}: ${e(record.label)}'s profile"` : ""} class="panel ${color} record-card">${changed.has(record) ? `<span class="flag-new record-new c-s4">NEW</span>` : ""}<span class="record-ico">${tilted(symbol, 40, { key: `record:${key}` })}</span><h3>${title}</h3>${
       record
         ? `<div class="record-value"><span class="rv-num">${stickerText(String(value), { split: true, key: `record-v:${key}` })}</span>${unit ? stickerText(unit, { cls: "pts", key: `record-u:${key}` }) : ""}</div>${line}<p>${line ? detail.replace(/^<strong>[\s\S]*?<\/strong>\s*/, "") : detail}</p>`
         : `<p class="hint dark">${empty}</p>`
@@ -4148,8 +4386,10 @@ document.addEventListener("click", async (event) => {
       return;
     }
     if ("summaryEmotes" in data) {
+      // (opened where it is: the results are not drawn again for it)
       board.summaryEmotes = !board.summaryEmotes;
-      return renderSummary();
+      if (!setEmoteDrawer(button.closest(".summary-emote-anchor"), board.summaryEmotes)) renderSummary();
+      return;
     }
     if ("chartCycle" in data) {
       const views = chartViews();
@@ -4190,16 +4430,34 @@ document.addEventListener("click", async (event) => {
       return await sendEmote(data.emote);
     }
     if ("queueToggle" in data) {
-      if (presenceState.queue?.status === "waiting") {
+      // Play Ranked or Quick Play: in that queue already, it leaves; with a match found
+      // there, it shows the offer; otherwise it joins (leaving the other queue, if in it)
+      const mode = data.queueToggle || "ranked";
+      if (queuedIn(mode) && shownQueue().status === "waiting") {
         presenceState.queue = await api("/api/queue/leave", "POST");
+        renderHomeLive();
         return renderQueueBanner();
       }
-      if (presenceState.queue?.status === "offer") {
+      if (queuedIn(mode) && presenceState.queue.status === "offer") {
         hiddenQueueOffer = null;
         socialSignature = "";
         return renderSocial();
       }
-      return await joinQueue();
+      return await joinQueue(mode);
+    }
+    if ("quickRequeue" in data) {
+      // Quick Play, the opponent gone: back to the menu and straight into its queue
+      const epoch = tableEpoch;
+      if (!(await abandonExisting())) return;
+      if (epoch !== tableEpoch) return;
+      state = null;
+      home();
+      try {
+        await joinQueue("quick");
+      } catch (error) {
+        toast(error.message);
+      }
+      return;
     }
     if ("queueHide" in data) {
       hiddenQueueOffer = presenceState.queue.id;
@@ -4212,18 +4470,7 @@ document.addEventListener("click", async (event) => {
       try {
         if ("queueLeave" in data)
           presenceState.queue = await api("/api/queue/leave", "POST");
-        else {
-          presenceState.queue = await api(
-            `/api/queue/offers/${presenceState.queue.id}/respond`,
-            "POST",
-            {
-              accept: data.queueReply === "accept",
-              username: name(),
-              avatar: session.avatar,
-            },
-          );
-          if (presenceState.queue.status === "matched") await enterQueueMatch();
-        }
+        else await answerQueueOffer(data.queueReply === "accept");
         socialSignature = "";
         renderQueueBanner();
         renderSocial();
@@ -4650,7 +4897,7 @@ function route() {
   if (path === "/history") return historyPage();
   if (path === "/spectate" || path === "/watch") return home("watch");
   if (path === "/flags" || path === "/you") return home(path.slice(1));
-  const aces = path.match(/^\/aces(?:\/(records|solo|pvp))?$/);
+  const aces = path.match(/^\/aces(?:\/(records|solo|pvp|puzzles))?$/);
   if (aces) {
     acesView = aces[1] || "records";
     return home("aces");
@@ -4711,6 +4958,8 @@ function bootData() {
     ]);
     avatars = avatarInfo.avatars;
     if (boot.queue) presenceState.queue = boot.queue;
+    // (the Puzzle Race, a limited-time mode: when it is released, and when it goes)
+    if (typeof raceWindowTold === "function") raceWindowTold(session.race_window);
     try {
       // signed in, the account's saved display name wins; otherwise this device's
       if (session.account?.display_name) saveName(session.account.display_name);
