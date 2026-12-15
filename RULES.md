@@ -1,6 +1,6 @@
 # Golf rules
 
-The single source of truth for Golf. Match creation defaults to **House rules**: enable every optional rule below except **Beggars Will be Choosers** and **Fantastic 4**. Those two stay off. **All in red/black** and **Suited rows** are included in House rules. The preset and random first-player setting are locked. Turn House rules off to customize; in custom solo games, rules remain editable until the second opening flip. Multiplayer rules stay fixed after creation. The Rules page and hover help read the first paragraph under each marked rule below. A rule's **sub rules** are shown under it in the app as stickers of their own, so that paragraph does not repeat them.
+The single source of truth for Golf. Match creation defaults to **House rules**: enable every optional rule below except **Hold 'em**, **Tricky straights**, **Beggars Will be Choosers** and **Fantastic 4**. Those four stay off. **All in red/black** and **Suited rows** are included in House rules. The preset and random first-player setting are locked. Turn House rules off to customize; in custom solo games, rules remain editable until the second opening flip. Multiplayer rules stay fixed after creation. The How to Play page and hover help read the first paragraph under each marked rule below. A rule's **sub rules** are shown under it in the app as stickers of their own, so that paragraph does not repeat them.
 
 **Match length:** choose a single game; Best of 3, 5, or 9 (first to 2, 3, or 5 wins); a fixed 3-, 5-, or 9-game series (lowest total points wins, equal totals draw); or **Continuous**. Fixed series play every scheduled game, including after a player builds a lead. Continuous has no win target; ready up until someone leaves. After everyone leaves, most game wins decides Continuous; lower total points breaks a tie. Equal wins and points means no winner. Completed games count in stats; unfinished games do not. In solo, leaving closes Golfbot's seat too.
 
@@ -135,6 +135,53 @@ Six cards of one color (♦♥ red, ♣♠ black). Final hand only, once per pla
 
 Sub rules: All red: every opponent's final score ×2. All black: your final score ÷2.
 
+### Socialism
+<!-- rule: socialism -->
+
+After the opening flips, the player with the highest score showing swaps one of their face-up cards with one of the lowest-scoring player's face-up cards. It has to be made. A tie at either end: no swap.
+
+### Capitalism
+<!-- rule: capitalism -->
+
+After the opening flips, the player with the lowest score showing peeks at one face-down card in any hand, without showing anyone. It has to be made. A tie for lowest: no peek.
+
+### Colorblind
+<!-- rule: colorblind -->
+
+A hand holding all four suits: -4 points.
+
+### Interlocking 10s
+<!-- rule: interlocking_tens -->
+
+A face-up column of two 10s locks any one card on the table in place (any hand, or the top of the discard pile; not the go-fish pile), straight away. It has to be used. Nothing moves a locked card for the rest of the game: no swap, bonus swap, trade, burn or rearranging. A locked discard is free again once a card is discarded on top of it.
+
+### Peeking 9s
+<!-- rule: peeking_nines -->
+
+A face-up column of two 9s lets you peek at any two face-down cards on the table, without showing anyone, straight away. It has to be used.
+
+### Burn a card
+<!-- rule: burn_card -->
+
+Once your score showing reaches 30 or more, you burn one card from any hand, straight away, once per game: it leaves the game, and its place is left empty. An empty place counts as a face-up card worth 0 that matches nothing; a swap can fill it with a new card. A hand of face-up cards and empty places has gone out.
+
+### V3
+<!-- rule: v3 -->
+
+A V of three cards of one rank: each of them is worth 0.
+
+### Royal rows
+<!-- rule: royal_rows -->
+
+A row holding a King, a Queen and a Jack, one of each, in any order: each red card in it adds 2 to every opponent's score, and each black card takes 2 off yours.
+
+### V-Color
+<!-- rule: v_color -->
+
+A V of three cards of one color moves its lowest card's base points: a red V adds them to every opponent's score, a black V takes them off yours.
+
+Sub rules: Red V. Black V.
+
 ## Shared conventions
 
 - Both Vs count: **top-left + bottom-middle + top-right**, or **bottom-left + top-middle + bottom-right**.
@@ -144,7 +191,8 @@ Sub rules: All red: every opponent's final score ×2. All black: your final scor
 - Visible totals exclude hidden cards and final divisions. The effects panel also shows a provisional total after divisions proven by visible cards; it is not an evaluation of hidden cards or win chance.
 - The ripped 5 is the first uncanceled 5 in the opposite row from left to right. The 5 of diamonds rips one even when it is already in a column pair; no other card can be canceled twice.
 - Beggars compares Golf point values, guesses ranks only, and includes the newly revealed card when finding the lowest visible card. A guess cannot be passed; a miss simply continues the reveal. A guesser may save their guess for the rest of the game, and it is then made for them each time without asking. The acting player continues their original turn after a trade.
-- Four-of-a-kind rearrangements keep the newly revealed physical card as the turn's replacement target. Initial opening flips do not activate interactive abilities. Final scoring reveals activate only unused J-J/Q-Q bonuses; they do not earn Angel numbers, 4 of a Kind, Beggars, or Poisoned Card.
+- Four-of-a-kind rearrangements keep the newly revealed physical card as the turn's replacement target. Initial opening flips do not activate interactive abilities. Final scoring reveals activate only unused J-J/Q-Q bonuses; they do not earn Angel numbers, 4 of a Kind, Beggars, Poisoned Card, Interlocking 10s, Peeking 9s or Burn a card.
+- Abilities earned at once (Fantastic 4 first, then a lock, a peek, a burn, in that order, the player whose turn it is first) are each used before play goes on, by whoever earned them. A burned card's empty place is in no pattern, column pair or V, and cannot be picked for a swap, bonus swap, trade, lock or burn; only a swap into it fills it.
 - A bonus swap carries visibility into a hand; the go-fish pile stays face down and the discard pile face up. Unused pairs created by a bonus may earn another bonus. Empty piles have no card to select.
 - V2 keeps the approved **V total of 10** interpretation from the merged game, rather than three cards each worth 10.
 
@@ -168,10 +216,6 @@ Deal each player four additional cards they may inspect. Before a turn, ask for 
 
 Each card may be inspected once and marked as seen; showing it to opponents is optional. Claiming an ability reveals its cards for the game. Incorrect claims have no specified penalty. Reveal everything for final scoring.
 
-### Socialism
-
-After dealing the next game, the previous worst-scoring player may swap one of their two revealed cards with one of the previous best-scoring opponent's two revealed cards.
-
 ### Field Goal
 
 A player finishing within 3 points of an opponent may try a paper-football field goal from 3 ft. Success changes their score to the opponent's, creating a tie.
@@ -182,4 +226,4 @@ After Angel 777, one die subtracts twice its result; two dice subtract their sum
 
 ### Unfinished ideas
 
-Colorblind starts with a hand containing all four suits, but its effect is unspecified. Other ideas include a single immovable card, turning cards face down again, and inspecting an opponent's hidden card.
+Ideas include a single immovable card, turning cards face down again, and inspecting an opponent's hidden card.

@@ -34,6 +34,17 @@ class Card:
     def red(self):
         return self.suit in "HD"
 
+    @property
+    def burned(self):
+        """The empty place a burned card leaves (see BURNED): no card at all."""
+        return self.rank == 0
+
+
+# What is left in a hand where a card was burned (Burn a card): no card, no suit, worth
+# nothing, and counted as face up. It matches nothing, makes no pattern, and is never moved
+# anywhere but replaced, by a swap into its place.
+BURNED = Card(0, "-")
+
 
 @dataclass
 class Slot:
@@ -56,6 +67,15 @@ class Rules:
     poisoned_card: bool = False
     suited_rows: bool = False
     all_in_color: bool = False
+    socialism: bool = False
+    capitalism: bool = False
+    colorblind: bool = False
+    interlocking_tens: bool = False
+    peeking_nines: bool = False
+    burn_card: bool = False
+    v3: bool = False
+    royal_rows: bool = False
+    v_color: bool = False
     # J-J / Q-Q limited to one of its two pairs: "J" (Jacks only) or "Q" (Queens only), as
     # Rule Draft deals them as two rules of their own; empty, both (everywhere else)
     royal_only: str = ""
@@ -74,7 +94,21 @@ RULE_OPTIONS = [
     ("poisoned_card", "Poisoned Card"),
     ("suited_rows", "Suited rows"),
     ("all_in_color", "All in red/black"),
+    ("socialism", "Socialism"),
+    ("capitalism", "Capitalism"),
+    ("colorblind", "Colorblind"),
+    ("interlocking_tens", "Interlocking 10s"),
+    ("peeking_nines", "Peeking 9s"),
+    ("burn_card", "Burn a card"),
+    ("v3", "V3"),
+    ("royal_rows", "Royal rows"),
+    ("v_color", "V-Color"),
 ]
+# the rules that grant a player something to do (a swap, a lock, a peek, a burn) rather
+# than change a score: see GolfGame._offer_abilities
+ABILITY_RULES = ("socialism", "capitalism", "interlocking_tens", "peeking_nines", "burn_card")
+ABILITY_PHASES = ("socialism", "peek", "lock", "burn")  # (what each such ability's turn is called)
+BURN_AT = 30  # Burn a card: the score showing that earns a player their one burn
 
 # the parts each rule's activations are broken into in the stats ("rule:part"
 # keys); a rule not listed here has none
@@ -88,6 +122,7 @@ SUBRULE_OPTIONS = {
     "four_kind": [("moved", "Moved into columns"), ("kept", "Left in place")],
     "suited_rows": [("red", "Red row"), ("black", "Black row")],
     "all_in_color": [("red", "All red"), ("black", "All black")],
+    "v_color": [("red", "Red V"), ("black", "Black V")],
 }
 
 # 666, 777, 888 and 999 were four rules before they became Angel numbers; saved
@@ -207,6 +242,20 @@ class GolfGame:
         # player's guess saved for the rest of the game ("save choice and don't show again")
         self.beggar_leader = None
         self.saved_guess = [None] * self.player_count
+        # The newer rules' abilities (see _offer_abilities): the one being used, as {"kind":
+        # "socialism", "peek", "lock" or "burn", "player", "left": picks still to make,
+        # "rule", "resume": the phase play goes back to, "finish": whether the turn then
+        # finishes}; those earned with it, waiting their turn; the places locked by
+        # Interlocking 10s ((player, index), or ("discard", None) for the top discard); the
+        # face-down cards each player has peeked at; the column pairs of 10s and 9s that
+        # have earned theirs; and who has had their burn
+        self.ability = None
+        self.ability_queue = []
+        self.locked = set()
+        self.peeked = [set() for _ in range(self.player_count)]
+        self.used_columns = set()
+        self.burns_used = set()
+        self.burned_cards = []  # (the cards burned: out of the game, kept here only to be counted)
         self.message = "Select one of your cards and Flip. Reveal two to start."
         self.last_move = "Reveal two cards each to start."
         if self.one_move:
@@ -303,7 +352,8 @@ class GolfGame:
     def _beggar_highest(self):
         """Each player's highest face-up card (base points; -3 with none face up), and the
         players who show the highest of them all."""
-        highest = [max((slot.card.base_points for slot in layout if slot.visible), default=-3) for layout in self.players]
+        highest = [max((slot.card.base_points for slot in layout if slot.visible and not slot.card.burned), default=-3)
+                   for layout in self.players]
         return highest, [p for p, value in enumerate(highest) if value == max(highest)]
 
     def _track_beggar_leader(self):
@@ -369,7 +419,7 @@ class GolfGame:
         self._settle()
         self.message = ("Swap the revealed card with your draw, or Discard the draw."
                         if self.held_card else "Swap with the discard, Draw, or End turn.")
-        self._offer_four(self.phase)
+        self._offer_four(self.phase) or self._offer_abilities(self.phase)
 
     def opening_reveal(self, player, index):
         if (self.phase != "setup" or player not in range(self.player_count) or index not in range(6)
@@ -390,6 +440,7 @@ class GolfGame:
             # first; tied there, nobody does until one of them is alone at the top)
             self._track_beggar_leader()
             self.message = "Your turn: Flip your card, Draw, or Swap with the discard."
+            self._deal_abilities()
         else:
             self.message = "Both players reveal two cards before play starts."
 
@@ -429,6 +480,8 @@ class GolfGame:
             return self.guess_pending["player"]
         if self.phase == "arrange":
             return self.arrange_pending["player"]
+        if self.phase in ABILITY_PHASES:
+            return self.ability["player"]
         return self.current
 
     def submit_guess(self, rank=None, save=False, saved_guess=False):
@@ -464,8 +517,9 @@ class GolfGame:
         if self.guess_pending is None:
             return [], []
         player = self.guess_pending["player"]
-        own = [(player, i) for i, slot in enumerate(self.players[player]) if slot.visible]
-        other = [(self.current, i) for i, slot in enumerate(self.players[self.current]) if slot.visible]
+        own = [(player, i) for i, slot in enumerate(self.players[player]) if slot.visible and self.movable((player, i))]
+        other = [(self.current, i) for i, slot in enumerate(self.players[self.current])
+                 if slot.visible and self.movable((self.current, i))]
         if not own or not other:
             return [], []
         highest = max(self.table_slot(ref).card.base_points for ref in own)
@@ -490,7 +544,7 @@ class GolfGame:
         self.phase = self.guess_pending["resume"]
         self.guess_pending = None
         self.message = "Continue: Swap with the discard, Draw, or End turn." if self.phase == "revealed" else "Continue: Swap the revealed card with your draw, or Discard."
-        self._offer_four(self.phase)
+        self._offer_four(self.phase) or self._offer_abilities(self.phase)
 
     def arrangement_plan(self, player, rank, columns):
         if len(columns) != 2 or len(set(columns)) != 2 or any(c not in range(3) for c in columns):
@@ -510,6 +564,10 @@ class GolfGame:
                     for i, slot in zip(destinations + remaining, ordered + leftover):
                         plan[i] = Slot(slot.card, slot.visible)
                     moves = sum(old.card != plan[i].card for i, old in enumerate(layout))
+                    # (a locked card, or a burned card's empty place, stays where it is)
+                    if any(plan[i].card != old.card for i, old in enumerate(layout)
+                           if old.card.burned or (player, i) in self._locked()):
+                        continue
                     if moves < movement:
                         best, movement = plan, moves
         return best
@@ -518,7 +576,7 @@ class GolfGame:
         if not self.rules.four_kind:
             return False
         for player in self.players_from(self.current):
-            counts = Counter(slot.card.rank for slot in self.players[player] if slot.visible)
+            counts = Counter(slot.card.rank for slot in self.players[player] if slot.visible and not slot.card.burned)
             for rank, count in counts.items():
                 if count >= 4 and rank not in self.four_offered[player]:
                     if not any(self.arrangement_plan(player, rank, cols) for cols in combinations(range(3), 2)):
@@ -551,15 +609,193 @@ class GolfGame:
         self._settle()
         if self._offer_four(self.phase, pending["finish"]):
             return
+        if self._offer_abilities(self.phase, pending["finish"]):
+            return
         if pending["finish"]:
             self._finish_turn()
         else:
             self.message = "Continue: Swap, Draw, or End turn." if self.phase == "revealed" else "Continue: Swap or Discard."
 
+    # ---------- the newer rules' abilities: a swap, a lock, a peek, a burn ----------
+    ABILITY_MESSAGES = {
+        "socialism": "Socialism: swap one of your face-up cards for one of the lowest scorer's.",
+        "peek": "Peek at a face-down card: only you will see it.",
+        "lock": "Interlocking 10s: lock any card in place.",
+        "burn": "Burn a card: take any card in a hand out of the game.",
+    }
+
+    def _deal_abilities(self):
+        """Once the opening flips are in: Socialism's swap for the highest score showing (with
+        the lowest), and Capitalism's peek for the lowest; none for a tie at that end."""
+        if getattr(self, "puzzle", False) or not (self.rules.socialism or self.rules.capitalism):
+            return
+        scores = [self.score(p, visible_only=True) for p in range(self.player_count)]
+        highs = [p for p, score in enumerate(scores) if score == max(scores)]
+        lows = [p for p, score in enumerate(scores) if score == min(scores)]
+        queue = self._ability_queue()
+        if self.rules.socialism and len(highs) == 1 and len(lows) == 1 and highs != lows:
+            queue.append({"kind": "socialism", "player": highs[0], "target": lows[0], "left": 1, "rule": "socialism"})
+        if self.rules.capitalism and len(lows) == 1:
+            queue.append({"kind": "peek", "player": lows[0], "left": 1, "rule": "capitalism"})
+        self._next_ability(self.phase, False)
+
+    def _ability_queue(self):
+        if not hasattr(self, "ability_queue"):
+            self.ability, self.ability_queue = None, []  # (a game saved before these rules)
+            self.peeked = [set() for _ in range(self.player_count)]
+            self.used_columns, self.burns_used = set(), set()
+        return self.ability_queue
+
+    def _earned_abilities(self):
+        """What the cards now earn, each once (never at the final reveal): a lock for each
+        face-up column of two 10s, two peeks for each of two 9s, and a burn for a score
+        showing of BURN_AT or more; the player whose turn it is first."""
+        self._ability_queue()
+        if self.scoring_reveal or getattr(self, "puzzle", False):
+            return []
+        found = []
+        for player in self.players_from(self.current):
+            layout = self.players[player]
+            for rank, kind, rule in ((10, "lock", "interlocking_tens"), (9, "peek", "peeking_nines")):
+                if not getattr(self.rules, rule):
+                    continue
+                for column in range(3):
+                    top, bottom = layout[column], layout[column + 3]
+                    if top.visible and bottom.visible and top.card.rank == bottom.card.rank == rank:
+                        pair = frozenset((top.card, bottom.card))
+                        if pair not in self.used_columns:
+                            self.used_columns.add(pair)
+                            found.append({"kind": kind, "player": player, "left": 2 if kind == "peek" else 1, "rule": rule})
+            if (self.rules.burn_card and player not in self.burns_used
+                    and self.score(player, visible_only=True) >= BURN_AT):
+                self.burns_used.add(player)
+                found.append({"kind": "burn", "player": player, "left": 1, "rule": "burn_card"})
+        return found
+
+    def _offer_abilities(self, resume, finish=False):
+        """Hand out the abilities the cards have just earned, one at a time: True while one is
+        waiting to be used (play goes back to `resume` once they all have been, and the turn
+        finishes then if `finish`)."""
+        self._ability_queue().extend(self._earned_abilities())
+        return self._next_ability(resume, finish)
+
+    def _next_ability(self, resume, finish):
+        while self.ability_queue:
+            ability = self.ability_queue.pop(0)
+            ability.setdefault("resume", resume)
+            ability.setdefault("finish", finish)
+            if not any(self.ability_refs(ability)):
+                continue  # (nothing it could be used on: a peek with no card face down)
+            self.ability = ability
+            self.phase = ability["kind"]
+            self.message = self.ABILITY_MESSAGES[ability["kind"]]
+            self.activated_rules[ability["player"]].add(ability["rule"])
+            return True
+        return False
+
+    def ability_refs(self, ability=None):
+        """What the ability in use can pick: for Socialism, (its holder's face-up cards, the
+        lowest scorer's); for a lock, peek or burn, ([the cards it can pick], [])."""
+        ability = ability or self.ability
+        if not ability:
+            return [], []
+        player, kind = ability["player"], ability["kind"]
+        hands = [(p, i) for p in range(self.player_count) for i in range(6)]
+        if kind == "socialism":
+            up = lambda p: [(p, i) for i, slot in enumerate(self.players[p]) if slot.visible and self.movable((p, i))]
+            own, other = up(player), up(ability["target"])
+            return (own, other) if own and other else ([], [])
+        if kind == "lock":
+            refs = [ref for ref in hands if self.movable(ref)]
+            if self.discard_pile and ("discard", None) not in self._locked():
+                refs.append(("discard", None))
+            return refs, []
+        if kind == "peek":
+            seen = self.peeked[player]
+            return [(p, i) for p, i in hands if not self.players[p][i].visible
+                    and (self.players[p][i].card is None or self.players[p][i].card not in seen)], []
+        # (a burn: any card in a hand, or the top discard, which brings back the one under it)
+        return [ref for ref in hands if self.movable(ref)] + ([("discard", None)] if self.movable(("discard", None)) else []), []
+
+    def use_ability(self, first, second=None):
+        """Use the ability in play on `first` (and, for Socialism's swap, `second`)."""
+        ability = self.ability
+        if self.phase not in ABILITY_PHASES or not ability:
+            raise ValueError("There is nothing to use right now.")
+        kind, player = ability["kind"], ability["player"]
+        who = f"Player {player + 1}"
+        if kind == "socialism":
+            own, other = self.ability_refs()
+            if not ((first in own and second in other) or (second in own and first in other)):
+                raise ValueError("Pick one of your face-up cards and one of theirs.")
+            a, b = self.table_slot(first), self.table_slot(second)
+            self._put_slot(first, b)
+            self._put_slot(second, a)
+            self.last_move = f"{who} used Socialism to swap a card."
+        else:
+            if first not in self.ability_refs()[0]:
+                raise ValueError("Pick one of the cards that are lit.")
+            owner, index = first
+            if kind == "lock":
+                self._locked().add(first)
+                self.last_move = f"{who} locked a card in place."
+            elif kind == "peek":
+                self.peeked[player].add(self.players[owner][index].card)
+                self.last_move = f"{who} peeked at a face-down card."
+            else:
+                self.burn(first)
+                self.last_move = f"{who} burned the top discard." if owner == "discard" else f"{who} burned a card."
+            ability["left"] -= 1
+            if ability["left"] > 0 and any(self.ability_refs()):
+                return  # (another to pick: a second peek)
+        self._ability_done()
+
+    def burn(self, ref):
+        """Take the card at `ref` (in a hand, or the top discard) out of the game: a hand is left
+        an empty place; the discard pile, the card under it on top again."""
+        owner, index = ref
+        self._ability_queue()
+        if not hasattr(self, "burned_cards"):
+            self.burned_cards = []
+        if owner == "discard":
+            if not self.discard_pile:
+                raise ValueError("There is no discard to burn.")
+            # (whose design the card under it wears is not known any more: it wears the table's)
+            self.burned_cards.append(self.discard_pile.pop())
+            self.discard_owner = None
+        else:
+            card = self.players[owner][index].card
+            if card.burned:
+                raise ValueError("That card is already burned.")
+            for seen in self.peeked:
+                seen.discard(card)
+            self.burned_cards.append(card)
+            self.players[owner][index] = Slot(BURNED, True)
+        # (for the table to show it burning: where, and how many burns there have been)
+        self.last_burn = {"ref": list(ref), "count": (getattr(self, "last_burn", None) or {}).get("count", 0) + 1}
+
+    def _ability_done(self):
+        ability, self.ability = self.ability, None
+        resume, finish = ability["resume"], ability["finish"]
+        self.phase = resume
+        self._settle()
+        # (what it changed may earn more: a column of 10s swapped together, a score of 30)
+        if self._offer_abilities(resume, finish):
+            return
+        if finish:
+            self._finish_turn()
+        elif resume == "bonus":
+            self.message = "Bonus swap! Select any TWO table cards, then Swap."
+        else:
+            self.message = {"revealed": "Continue: Swap with the discard, Draw, or End turn.",
+                            "drawn_revealed": "Continue: Swap the revealed card with your draw, or Discard.",
+                            "drawn": "Swap your draw with a face-up card, Flip a hidden card, or Discard."}.get(
+                resume, "Your turn: Flip your card, Draw, or Swap with the discard.")
+
     def _draw(self):
         if not self.draw_pile and getattr(self, "puzzle", False):
             raise ValueError("The deck is empty.")
-        if not self.draw_pile:
+        if not self.draw_pile and self.discard_pile:
             top = self.discard_pile[-1]
             self.draw_pile = self.discard_pile[:-1]
             self.rng.shuffle(self.draw_pile)
@@ -587,7 +823,12 @@ class GolfGame:
             indexes = [self.flipped]
         else:
             indexes = []
-        return list(indexes)
+        locked = self._locked()
+        # (taking the discard: there has to be one, and it must not be locked in place)
+        if not self.held_card and (not self.discard_pile or ("discard", None) in locked):
+            return []
+        # (a locked card stays where it is; a burned card's empty place can be filled)
+        return [i for i in indexes if (self.current, i) not in locked]
 
     def swap(self, index, source=None):
         expected = "held" if self.held_card else "discard"
@@ -597,11 +838,21 @@ class GolfGame:
         outgoing = self.players[self.current][index].card
         self.players[self.current][index] = Slot(incoming, True)
         self.held_card = None
-        self.discard_pile.append(outgoing)
-        self.discard_owner = self.current
         who = f"Player {self.current + 1}"
-        self.last_move = f"{who} swapped {outgoing.label}{outgoing.suit} for {incoming.label}{incoming.suit}."
+        if outgoing.burned:
+            # (a burned card's empty place filled: nothing comes out of it to be discarded)
+            self.last_move = f"{who} filled an empty place with {incoming.label}{incoming.suit}."
+        else:
+            self._to_discard(outgoing)
+            self.last_move = f"{who} swapped {outgoing.label}{outgoing.suit} for {incoming.label}{incoming.suit}."
         self._finish_turn()
+
+    def _to_discard(self, card):
+        """A card onto the discard pile, by the player whose turn it is; a lock on the card it
+        covers is gone (Interlocking 10s)."""
+        self.discard_pile.append(card)
+        self.discard_owner = self.current
+        self._locked().discard(("discard", None))
 
     def preview(self, index=None, refs=None):
         """A copy of the table as it would stand once a swap (or a table trade) is played.
@@ -636,8 +887,7 @@ class GolfGame:
         if self.phase not in ("drawn", "drawn_revealed"):
             raise ValueError("Draw a card before discarding it.")
         card = self.held_card
-        self.discard_pile.append(card)
-        self.discard_owner = self.current
+        self._to_discard(card)
         self.held_card = None
         who = f"Player {self.current + 1}"
         self.last_move = f"{who} discarded {card.label}{card.suit}."
@@ -673,6 +923,8 @@ class GolfGame:
         self._settle()
         if self._offer_four(self.phase, finish=True):
             return
+        if self._offer_abilities(self.phase, finish=True):
+            return
         self.flipped = None
         self._collect_bonuses()
         if self.bonus_remaining:
@@ -689,6 +941,28 @@ class GolfGame:
         if self.discard_pile:
             refs.append(("discard", None))
         return refs
+
+    def _locked(self):
+        if not hasattr(self, "locked"):
+            self.locked = set()  # (a game saved before Interlocking 10s)
+        return self.locked
+
+    def movable(self, ref):
+        """Whether a table card can be moved (swapped, traded, burned): not one locked in
+        place, nor a burned card's empty place."""
+        owner, index = ref
+        if ref in self._locked():
+            return False
+        if owner == "draw":
+            return bool(self.draw_pile)
+        if owner == "discard":
+            return bool(self.discard_pile)
+        card = self.players[owner][index].card
+        return card is None or not card.burned
+
+    def movable_refs(self):
+        """The table cards a bonus swap can pick: every one there is but the locked and the burned."""
+        return [ref for ref in self.table_refs() if self.movable(ref)]
 
     def table_slot(self, ref):
         if ref not in self.table_refs():
@@ -714,6 +988,8 @@ class GolfGame:
     def bonus_swap(self, first, second):
         if self.phase != "bonus" or first == second:
             raise ValueError("Select two different table cards for the bonus swap.")
+        if not (self.movable(first) and self.movable(second)):
+            raise ValueError("A locked card, or an empty place, can't be swapped.")
         a, b = self.table_slot(first), self.table_slot(second)
         self._put_slot(first, b)
         self._put_slot(second, a)
@@ -725,6 +1001,8 @@ class GolfGame:
             self._resolve_scoring_reveal()
             return
         if self._offer_four("bonus", finish=True):
+            return
+        if self._offer_abilities("bonus", finish=True):
             return
         self._collect_bonuses()
         if self.bonus_remaining:
@@ -821,6 +1099,11 @@ class GolfGame:
                 return
 
     def _opponent_step(self):
+        if self.phase in ABILITY_PHASES:
+            # (any of them, whoever's: a pick at random, of what it can pick)
+            own, other = self.ability_refs()
+            self.use_ability(self.rng.choice(own), self.rng.choice(other) if other else None)
+            return
         if self.phase == "guess":
             # A rank guess uses no knowledge of the selected hidden card.
             self.submit_guess(self.rng.randrange(1, 14))
@@ -847,7 +1130,7 @@ class GolfGame:
         if self.current != 1:
             return
         if self.phase == "bonus":
-            public = [ref for ref in self.table_refs() if self.table_slot(ref).visible]
+            public = [ref for ref in self.movable_refs() if self.table_slot(ref).visible]
             best_pair, best_value = None, float("inf")
             for first, second in combinations(public, 2):
                 a, b = self.table_slot(first), self.table_slot(second)

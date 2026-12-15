@@ -12,7 +12,7 @@ import random
 from time import monotonic
 
 from bot import observation, public_position
-from game import Card
+from game import ABILITY_PHASES, Card
 
 HIDDEN = 4.5  # what a face-down card is guessed to cost (a deck averages ~5.5; pairs bring it down)
 
@@ -27,6 +27,7 @@ def deal_world(public, rng):
     world = public_position(public)
     seen = Counter(slot.card for hand in public.players for slot in hand if slot.visible)
     seen.update(public.discard_pile)
+    seen.update(getattr(public, "burned_cards", ()))  # (out of the game)
     if public.held_card:
         seen[public.held_card] += 1
     unseen = []
@@ -97,6 +98,19 @@ def step(game, rng):
     if phase == "guess":
         game.submit_guess(rng.randint(1, 13))  # (a guess must be made: one at random)
         return
+    if phase in ABILITY_PHASES:
+        own, other = game.ability_refs()
+        points = lambda ref: game.table_slot(ref).card.base_points if game.table_slot(ref).visible else HIDDEN
+        if phase == "socialism":
+            # (your costliest card showing for their cheapest)
+            game.use_ability(max(own, key=points), min(other, key=points))
+        elif phase == "burn":
+            # (your own costliest card showing, else theirs that costs them least)
+            mine = [ref for ref in own if ref[0] == me and game.table_slot(ref).visible]
+            game.use_ability(max(mine, key=points) if mine else min(own, key=points))
+        else:
+            game.use_ability(rng.choice(own))  # (a lock or a peek: anywhere will do)
+        return
     if phase == "guess_trade":
         own, other = game.guess_trade_targets()
         game.guess_trade(own[0], other[0])
@@ -129,19 +143,22 @@ def step(game, rng):
             return True
         return leading(game, me, hand(layout, (index, card)))
     if phase == "choose":
-        top = game.discard_pile[-1]
-        index, gain = best_swap(game, me, top, range(6))
+        targets = game.targets()  # (none: no discard, or a locked one)
+        top = game.discard_pile[-1] if targets else None
+        index, gain = best_swap(game, me, top, targets) if targets else (None, 0)
         if gain >= 2 and safe(index, top):
             game.swap(index)
         elif game.draw_pile or len(game.discard_pile) > 1:
             game.draw()
+        elif hidden:
+            game.reveal(rng.choice(hidden))
         else:
-            game.reveal(rng.choice(hidden)) if hidden else game.swap(index)
+            game.swap(index) if targets else game.draw()
         return
     if phase == "drawn":
         card = game.held_card
-        index, gain = best_swap(game, me, card, range(6))
-        if gain >= 1 and safe(index, card):
+        index, gain = best_swap(game, me, card, game.targets() or range(6))
+        if gain >= 1 and safe(index, card) and index in game.targets():
             game.swap(index)
         elif len(hidden) > 1 or (hidden and leading(game, me)):
             game.reveal(rng.choice(hidden))
@@ -150,7 +167,7 @@ def step(game, rng):
         return
     if phase == "revealed":
         index = game.flipped
-        if best_swap(game, me, game.discard_pile[-1], [index])[1] >= 1:
+        if game.targets() and best_swap(game, me, game.discard_pile[-1], [index])[1] >= 1:
             game.swap(index)
         elif column(layout, index % 3) > 6 and (game.draw_pile or len(game.discard_pile) > 1):
             game.draw()
@@ -159,7 +176,7 @@ def step(game, rng):
         return
     if phase == "drawn_revealed":
         index = game.flipped
-        if best_swap(game, me, game.held_card, [index])[1] >= 1:
+        if game.targets() and best_swap(game, me, game.held_card, [index])[1] >= 1:
             game.swap(index)
         else:
             game.discard()

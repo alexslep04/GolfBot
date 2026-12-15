@@ -86,7 +86,13 @@ ART = {
     # (the bucks look out to the right, antlers up, their necks running off the bottom left)
     'melanistic-buck': (-6.3, 4.7),
     'whitetail-buck': (-6.3, 4.7),
+    # (the Ace of Clubs' golf club, as the mock-up places it: placed on the card itself)
+    'golf-club': (0, 0),
 }
+# a picture drawn in a card's own colors (its ink and its paper, as the export has them, swapped for each
+# color the card comes in: FACES), written once for each as card-art-<name>-<color>.png; the club is
+# the Ace of Clubs': the black card's colors, and the blue the clubs are with high contrast cards
+ART_COLORS = {'golf-club': (('#333333', '#E8E8E8'), ('black', 'black-dark', 'black-night', 'blue', 'blue-dark', 'blue-night'))}
 ONLY_ART = sys.argv[1:]  # pictures named on the command line: only those are drawn, the faces left as they are
 ART_INSET, ART_RADIUS = 3, 13  # the cut: a unit under the border's inner edge, whichever way that wanders
 
@@ -121,9 +127,13 @@ def rim_svg(border, width, height):
     return re.sub(r'<rect [^>]*rx="16"[^>]*/>', '', svg)
 
 
-def art_svg(name, width, height, units):
-    """A picture in its place on the face, cut to the inside of the card."""
+def art_svg(name, width, height, units, colors=None):
+    """A picture in its place on the face, cut to the inside of the card (`colors`: the card's
+    border and paper, for the picture's own ink and paper: see ART_COLORS)."""
     svg = Path(__file__).with_name('card-art').joinpath(f'{name}.svg').read_text()
+    if colors:
+        (ink, paper), (border, card) = ART_COLORS[name][0], colors
+        svg = svg.replace(ink, '#INK#').replace(paper, card).replace('#INK#', border)
     x, y = ART[name]
     cut = MARGIN + ART_INSET
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" preserveAspectRatio="none" viewBox="0 0 {units[0]} {units[1]}" fill="none">'
@@ -171,9 +181,12 @@ def main():
             rim = shrink(draw(rim_svg(border, width * OVER, height * OVER), width * OVER, height * OVER), width, height)
             Image.fromarray(rim.round().astype('uint8'), 'RGBA').save(ASSETS / f'card-rim-{name}.png', optimize=True)
         for name in (ONLY_ART or ART):
-            art = shrink(draw(art_svg(name, width * OVER, height * OVER, units), width * OVER, height * OVER), width, height)
-            Image.fromarray(art.round().astype('uint8'), 'RGBA').save(ASSETS / f'card-art-{name}.png', optimize=True)
-            print('wrote', f'card-art-{name}.png')
+            for color in (ART_COLORS[name][1] if name in ART_COLORS else (None,)):
+                colors = FACES[color][::-1] if color else None  # (the card's border, then its paper)
+                art = shrink(draw(art_svg(name, width * OVER, height * OVER, units, colors), width * OVER, height * OVER), width, height)
+                out = f'card-art-{name}-{color}.png' if color else f'card-art-{name}.png'
+                Image.fromarray(art.round().astype('uint8'), 'RGBA').save(ASSETS / out, optimize=True)
+                print('wrote', out)
         if ONLY_ART:
             browser.close()
             return

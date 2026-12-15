@@ -224,6 +224,20 @@ class FlagTests(unittest.TestCase):
         # (a game left open for hours counts for half an hour at most; pass & play not at all)
         self.assertEqual(flags.standing([match([timed(0, 99999)], local=True)], 'account:me')["Good Sport"], (None, 0))
 
+    def test_fifty_hours_of_play_earn_the_ace_of_clubs(self):
+        name = "Ace of Clubs"
+        self.assertEqual(flags.FLAGS[name][0], "Play 50 hours of Golf.")
+        self.assertEqual(flags.FLAGS[name][3], ('card', 'club-ac'))
+        self.assertEqual(flags.FLAG_CARDS['club-ac'], name)
+        # games of 20 minutes: 150 of them are 50 hours, against people and Golfbot alike
+        games = [{'started_at': i * 3600, 'ended_at': i * 3600 + 1200} for i in range(150)]
+        self.assertEqual(flags.standing([match(games[:75]), match(games[75:], (ME, BOT), solo=True)], 'account:me')[name],
+                         (149 * 3600 + 1200, 1))
+        self.assertEqual(flags.standing([match(games[:75])], 'account:me')[name], (None, 0.5))
+        # (a game left open for hours counts for half an hour at most, as Most hours played counts it)
+        self.assertEqual(flags.standing([match([{'started_at': 0, 'ended_at': 99999}])], 'account:me')[name], (None, 0.01))
+        self.assertEqual(flags.unlocked([name], 'card'), ['club-ac'])
+
     def test_running_out_of_time_or_keeping_golfbot_waiting_earns_give_me_a_min(self):
         brb = "Give me a min"
         self.assertEqual(flags.FLAGS[brb][3], ('emote', 'brb'))
@@ -590,7 +604,9 @@ class FlagServerTests(unittest.TestCase):
 
     def test_a_flags_emote_is_sent_only_once_it_is_earned(self):
         path = f'/api/lobbies/{self.id}/emote'
-        self.assertEqual(self.host.get('/api/flags').json(), {'earned': [], 'emotes': [], 'themes': [], 'cards': [],
+        mine = self.host.get('/api/flags').json()
+        self.assertRegex(mine.pop('puzzle_card'), r'^puzzle-')  # (which card is theirs, earned or not)
+        self.assertEqual(mine, {'earned': [], 'emotes': [], 'themes': [], 'cards': [],
                                                               'progress': {name: 0 for name in flags.FLAGS},
                                                               'share': {name: 0 for name in flags.FLAGS}, 'unclaimed': []})
         self.assertEqual(self.host.post(path, json={'emote': 'rushing'}).status_code, 403)
@@ -742,6 +758,43 @@ class WatchingAndPuzzleFlagTests(unittest.TestCase):
         self.assertEqual(found, {'solver': {'count': 7, 'at': 1010, 'label': 'Ann', 'reached': 1010}})
         self.assertEqual(scores.streaks(8, 'solver')['solver']['reached'], None)
         self.assertEqual(flags.FLAGS[flags.DAILY_GRIND][3], ('emote', 'pencil'))
+
+    def test_puzzle_master_is_first_or_tied_first_on_three_daily_puzzles(self):
+        from datetime import date, timedelta
+        import puzzle
+        from match_history import MatchHistory
+        scores = puzzle.PuzzleScores(MatchHistory())
+        first = date(2026, 12, 1)
+        finish = lambda day, who, margin: scores.finish(first + timedelta(days=day), who, who.title(), None, margin, now=day)
+        finish(0, 'ann', -5); finish(0, 'bo', -3)   # Ann first
+        finish(1, 'ann', -2); finish(1, 'bo', -2)   # tied first: both
+        finish(2, 'ann', 1); finish(2, 'bo', -4)    # Bo first
+        finish(3, 'ann', -6)                        # Ann alone: first
+        finish(4, 'ann', -9)                        # today's: not over, so not counted
+        today = first + timedelta(days=4)
+        days = scores.top_days(today)
+        self.assertEqual(days['ann'], [first, first + timedelta(days=1), first + timedelta(days=3)])
+        self.assertEqual(days['bo'], [first + timedelta(days=1), first + timedelta(days=2)])
+        self.assertEqual(scores.top_days(today, 'bo'), {'bo': days['bo']})
+        # a better margin the same day takes first place from whoever had it
+        finish(2, 'ann', -7)
+        self.assertNotIn(first + timedelta(days=2), scores.top_days(today)['bo'])
+        name = flags.PUZZLE_MASTER
+        self.assertEqual(flags.FLAGS[name][0], "Get or tie for first place on the Daily Puzzle on 3 different days.")
+        self.assertEqual(flags.FLAGS[name][3], ('card', 'puzzle'))
+
+    def test_the_puzzle_card_is_one_card_of_each_players_own(self):
+        cards = flags.PUZZLE_CARDS
+        self.assertEqual(len(cards), 39)  # (A to 10 of each suit, but the 5 of diamonds)
+        self.assertNotIn('5D', cards)
+        self.assertFalse([card for card in cards if card[:-1] in ('J', 'Q', 'K')])
+        # the same card for a player always; different players spread over them all
+        self.assertEqual(flags.puzzle_design('account:ann'), flags.puzzle_design('account:ann'))
+        picked = {flags.puzzle_design(f'account:{n}') for n in range(400)}
+        self.assertEqual(picked, set(flags.CARD_SETS['puzzle']))
+        # earned, it unlocks that one card alone
+        self.assertEqual(flags.unlocked([flags.PUZZLE_MASTER], 'card', 'account:ann'), [flags.puzzle_design('account:ann')])
+        self.assertEqual(flags.FLAG_CARDS[flags.puzzle_design('account:ann')], flags.PUZZLE_MASTER)
 
     def test_the_longest_daily_puzzle_streak_is_a_record(self):
         from records import build_records, personal_records

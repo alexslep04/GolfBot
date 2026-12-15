@@ -950,11 +950,18 @@ class MatchTests(unittest.TestCase):
                     args['columns'] = rng.choice(public['legal']['arrange']) if public['legal']['arrange'] else None
                 elif phase == 'bonus':
                     action = 'swap'
-                    args['refs'] = [list(ref) for ref in rng.sample(game.table_refs(), 2)]
+                    args['refs'] = [list(ref) for ref in rng.sample(game.movable_refs(), 2)]
+                elif phase == 'socialism':
+                    action = 'swap'
+                    args['refs'] = [list(rng.choice(public['legal']['trade'][0])), list(rng.choice(public['legal']['trade'][1]))]
+                elif phase in ('peek', 'lock', 'burn'):
+                    action = 'pick'
+                    args['refs'] = [list(rng.choice(public['legal']['pick']))]
                 else:
                     self.fail(f'Unexpected phase {phase}')
                 apply_move(room, token, Move(action=action, version=room.version, **args))
-                cards = [slot.card for hand in game.players for slot in hand] + game.draw_pile + game.discard_pile
+                cards = ([slot.card for hand in game.players for slot in hand if not slot.card.burned]
+                         + game.draw_pile + game.discard_pile + game.burned_cards)
                 if game.held_card:
                     cards.append(game.held_card)
                 self.assertEqual(len(cards), 52)

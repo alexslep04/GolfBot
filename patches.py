@@ -1,8 +1,33 @@
 """Release labels stored with results; older unlabelled games stay unlabelled."""
-PATCH_VERSION = "1.6.0"
+PATCH_VERSION = "1.6.1"
 
 PATCH_NOTES = [{
     "version": PATCH_VERSION,
+    "rules": {"revisions": [], "additions": []},
+    "sections": [
+        {"title": "9 New Rules!", "notes": [
+            "Socialism: after the opening flips, the highest score swaps one of their face-up cards with one of the lowest score's",
+            "Capitalism: after the opening flips, the lowest score peeks at any one face-down card",
+            "Colorblind: a hand with all four suits takes 4 points off",
+            "Interlocking 10s: a column of 10s locks any card in place for the rest of the game, the top discard included",
+            "Peeking 9s: a column of 9s lets you peek at any two face-down cards",
+            "Burn a card: reach 30 points and burn any card out of the game, leaving an empty place (burn the top discard to bring back the one under it)",
+            "V3: a V of three of the same rank is worth 0",
+            "Royal rows: a King, Queen and Jack in a row adds 2 to your opponent's score for each red card and takes 2 off yours for each black one",
+            "V-Color: a V all of one color moves its lowest card's points, onto your opponent's score if it's red or off yours if it's black",
+            "Turn them on in custom games, and read up on them on the How to Play page",
+        ]},
+        {"title": "Rule Changes", "notes": [
+            "Hold 'em and Tricky straights are no longer House rules. They're still there for custom games",
+            "Beggars Will be Choosers: you have to guess now, a tie for highest goes to whoever showed it first, and you can save your guess for the rest of the game",
+        ]},
+        {"title": "Coming Soon", "notes": [
+            "Rule Draft, a new limited-time mode: draft your rules, two at a time, before every game",
+        ]},
+    ],
+    "changes": [],
+}, {
+    "version": "1.6.0",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "New Flags and Custom Cards (super proud of these)!", "notes": [

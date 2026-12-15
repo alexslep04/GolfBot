@@ -6,7 +6,7 @@ from itertools import combinations, product
 import random
 from time import monotonic
 
-from game import Card, Slot
+from game import ABILITY_PHASES, Card, Slot
 
 
 def public_position(game):
@@ -30,6 +30,16 @@ def public_position(game):
     position.guess_pending = dict(game.guess_pending) if game.guess_pending else None
     position.saved_guess = list(getattr(game, "saved_guess", None) or [None] * game.player_count)
     position.arrange_pending = dict(game.arrange_pending) if game.arrange_pending else None
+    # (the newer rules' abilities: what is in use and waiting, what is locked, what each player
+    # has peeked at, and what has been earned already; copied so a search never touches the game's)
+    game._ability_queue()
+    position.ability = dict(game.ability) if game.ability else None
+    position.ability_queue = [dict(ability) for ability in game.ability_queue]
+    position.locked = set(game._locked())
+    position.peeked = [set(seen) for seen in game.peeked]
+    position.used_columns = set(game.used_columns)
+    position.burns_used = set(game.burns_used)
+    position.burned_cards = list(getattr(game, "burned_cards", []))
     position.rules = copy(game.rules)
     position.rng = random.Random(0)
     return position
@@ -48,6 +58,7 @@ def observation(game):
         [sorted(ranks) for ranks in game.angels_earned],
         sorted(game.used_bonus_cards, key=repr),
         [sorted(ranks) for ranks in game.four_offered], game.guess_pending, game.arrange_pending,
+        getattr(game, "ability", None), sorted(getattr(game, "locked", ()), key=repr),
     ))
 
 
@@ -57,6 +68,7 @@ def sample_positions(game, count):
     rng = random.Random(sha256(observation(public).encode()).digest())
     known = {slot.card for hand in public.players for slot in hand if slot.visible}
     known.update(public.discard_pile)
+    known.update(public.burned_cards)
     if public.held_card:
         known.add(public.held_card)
     unseen = [Card(rank, suit) for suit in "SHDC" for rank in range(1, 14)
@@ -89,7 +101,10 @@ def legal_actions(game):
         return [("arrange", None)] + [("arrange", cols) for cols in combinations(range(3), 2)
                 if game.arrangement_plan(pending["player"], pending["rank"], cols)]
     if phase == "bonus":
-        return [("bonus", a, b) for a, b in combinations(game.table_refs(), 2)]
+        return [("bonus", a, b) for a, b in combinations(game.movable_refs(), 2)]
+    if phase in ABILITY_PHASES:
+        own, other = game.ability_refs()
+        return [("ability", a, b) for a, b in product(own, other)] if other else [("ability", ref) for ref in own]
     actions = [("swap", index) for index in game.targets()]
     if phase in ("choose", "drawn"):
         actions += [("flip", i) for i, slot in enumerate(game.players[game.current]) if not slot.visible]
@@ -106,7 +121,8 @@ def play_action(game, action):
     kind, *args = action
     methods = {"swap": game.swap, "flip": game.reveal, "draw": game.draw,
                "end": game.end_turn, "discard": game.discard, "guess": game.submit_guess,
-               "trade": game.guess_trade, "arrange": game.arrange_four, "bonus": game.bonus_swap}
+               "trade": game.guess_trade, "arrange": game.arrange_four, "bonus": game.bonus_swap,
+               "ability": game.use_ability}
     methods[kind](*args)
     game._public_targets = tuple(game.targets())
 
@@ -235,7 +251,7 @@ def choose_action(game):
 def fallback_action(actions):
     """A fast, legal public-information move when search is busy or fails."""
     actions = list(actions)
-    for kind in ("discard", "end", "arrange", "guess", "flip", "draw", "swap", "trade", "bonus"):
+    for kind in ("discard", "end", "arrange", "guess", "flip", "draw", "swap", "trade", "bonus", "ability"):
         for action in actions:
             if action[0] == kind:
                 return action

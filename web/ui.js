@@ -349,13 +349,16 @@ const prefs = {
   alerts: false, // notifications at all (the Notifications page's main switch)
   turnAlerts: true, // with it: a notification (and a buzz) when it's your turn while Golf is in the background
   queueAlerts: true, // with it: a notification when someone joins the Ranked queue
+  casualAlerts: true, // with it: a notification when someone joins Quick Play, Rule Draft or a Puzzle Rush
   recordAlerts: true, // with it: a notification when you take a record, or lose one
   inviteAlerts: true, // with it: a notification when a friend invites you to their table
   dropAlerts: true, // with it: a notification when a new Ranked split starts, or a limited-time mode comes out
   theme: "golf", // the look of the whole game: see THEMES
   contrastCards: false, // four-color suits: orange diamonds and blue clubs
   reduceMotion: false, // no idle drift on the stickers, and screens change without sliding or springing
-  puzzleIntroHidden: "", // the day ("2026-11-27") the sheet before the Daily Puzzle was hidden for ("Hide for today")
+  puzzleIntroHidden: "", // the day ("2026-11-27") the sheet before the Daily Puzzle was hidden for ("Don't show again today")
+  raceIntroHidden: false, // the sheet before Puzzle Rush, saying what it is: "Don't show again"
+  draftIntroHidden: false, // the sheet before Rule Draft, saying what it is: "Don't show again"
   showOdds: true, // spectating: each player's chance of winning under their points
   patchSeen: "", // the newest patch whose notes this player has been shown
   // the emotes on this player's bar, in order; any of each kind (Settings > Emotes)
@@ -379,7 +382,11 @@ const THEMES = [
 // has earned which, the server's flags.py). What this device last heard it has
 // unlocked is kept, so a theme earned shows from the first page on.
 // ("word" is any emote a flag holds back, a saying or a face)
-const FLAG_LOCKED = { word: ["rushing", "dragging", "isit", "gg", "brb", "save", "ranked", "giveheart", "pogcat", "poop", "crocscreech", "goodswap", "locked", "doyouknow", "gtg", "goat", "shouldveknown", "study", "popcorn", "tv", "crystalball", "pencil"], theme: ["poker", "pool", "focus", "night"], card: ["ripped-5d", "goose-qs", "goose-qc", "goose-qh", "goose-qd", "raccoon-js", "raccoon-jc", "raccoon-jh", "raccoon-jd", "buck-ks", "buck-kc", "buck-kh", "buck-kd"] };
+// Puzzle Master's puzzle card: a design for each card it may be (every card but the faces and the
+// 5 of diamonds); a player's own is one of them, the server's pick (myFlags.puzzle_card)
+const PUZZLE_CARDS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10"].flatMap((rank) => ["S", "H", "D", "C"].map((suit) => rank + suit)).filter((card) => card !== "5D");
+const PUZZLE_SKINS = PUZZLE_CARDS.map((card) => `puzzle-${card.toLowerCase()}`);
+const FLAG_LOCKED = { word: ["rushing", "dragging", "isit", "gg", "brb", "save", "ranked", "giveheart", "pogcat", "poop", "crocscreech", "goodswap", "locked", "doyouknow", "gtg", "goat", "shouldveknown", "study", "popcorn", "tv", "crystalball", "pencil"], theme: ["poker", "pool", "focus", "night"], card: ["ripped-5d", "goose-qs", "goose-qc", "goose-qh", "goose-qd", "raccoon-js", "raccoon-jc", "raccoon-jh", "raccoon-jd", "buck-ks", "buck-kc", "buck-kh", "buck-kd", "club-ac", ...PUZZLE_SKINS] };
 let myFlags = { earned: [], emotes: [], themes: [], cards: [], progress: {}, share: {}, unclaimed: [] };
 try {
   myFlags = { ...myFlags, ...JSON.parse(localStorage.getItem("golf-flags") || "{}") };
@@ -432,7 +439,7 @@ function applyPrefs() {
 }
 // Settings that belong to this device alone (notifications need its own
 // permission), so they are never saved to or taken from an account.
-const DEVICE_PREFS = ["alerts", "turnAlerts", "queueAlerts", "recordAlerts", "inviteAlerts", "dropAlerts"];
+const DEVICE_PREFS = ["alerts", "turnAlerts", "queueAlerts", "casualAlerts", "recordAlerts", "inviteAlerts", "dropAlerts"];
 let onPrefsSaved = null; // app.js: save the change to a signed-in account too
 function storePrefs() {
   try {

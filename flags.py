@@ -10,6 +10,7 @@ Some flags unlock an emote, a theme, or a custom card for Your Deck.
 How near a player is to each flag is worked out the same way, as a fraction.
 """
 import re
+from hashlib import sha256
 
 GAME_TIME_CAP = 30 * 60  # (one game counts for at most this long: as records.py times them)
 
@@ -55,15 +56,27 @@ def solo_run(games):
 GOOD_SPORT_SECONDS = 5 * 60  # Good Sport: time spent playing
 
 
+def played_for(need):
+    """A test of a player's games, oldest first (see solo_run): when they had added up to
+    `need` seconds of play (each game as long as it took, up to GAME_TIME_CAP, as Most hours
+    played counts them), or None; and how far along they are."""
+    def test(games):
+        total = 0
+        for ended_at, _, seconds in games:
+            total += seconds
+            if total >= need:
+                return ended_at, 1
+        return None, total / need
+    return test
+
+
 def time_spent(games):
     """When a player's games, oldest first (see solo_run), had added up to
     GOOD_SPORT_SECONDS of play, or None; and how far along they are."""
-    total = 0
-    for ended_at, _, seconds in games:
-        total += seconds
-        if total >= GOOD_SPORT_SECONDS:
-            return ended_at, 1
-    return None, total / GOOD_SPORT_SECONDS
+    return played_for(GOOD_SPORT_SECONDS)(games)
+
+
+ACE_OF_CLUBS_HOURS = 50  # Ace of Clubs: hours of Golf played
 
 
 BLACK_HANDS = 10  # Black out!: hands with black suited rows, all in black
@@ -214,6 +227,8 @@ BEST_MOVES_RUN = 10  # Called it: Rule Puzzles in a row answered with the best m
 DAILY_GRIND = "Daily grind"
 DAILY_RUN = 7  # Daily grind: days in a row with the Daily Puzzle finished
 TUTORIAL_LOSS = "Golfbot knows best"
+PUZZLE_MASTER = "Puzzle Master"
+PUZZLE_TOP_DAYS = 3  # Puzzle Master: days finished first (or tied first) on the Daily Puzzle
 RULE_PUZZLE_STUDY = "Study session"
 RULE_PUZZLE_STUDY_LEVEL = 10
 
@@ -352,6 +367,11 @@ FLAGS[CALLED_IT] = (
     f"Find the best move in {BEST_MOVES_RUN} Rule Puzzles in a row.", "milestone", None, ("emote", "crystalball"))
 FLAGS[DAILY_GRIND] = (
     f"Finish the Daily Puzzle {DAILY_RUN} days in a row.", "milestone", None, ("emote", "pencil"))
+FLAGS["Ace of Clubs"] = (
+    f"Play {ACE_OF_CLUBS_HOURS} hours of Golf.", "career", played_for(ACE_OF_CLUBS_HOURS * 3600), ("card", "club-ac"))
+FLAGS[PUZZLE_MASTER] = (
+    f"Get or tie for first place on the Daily Puzzle on {PUZZLE_TOP_DAYS} different days.", "milestone", None,
+    ("card", "puzzle"))
 FLAGS["Early bird"] = (
     "Finish a game between 5am and 8am.",
     "any", lambda game, seat: (((game.get("local_hours") or [])[seat:seat + 1] or [None])[0]) in MORNING_HOURS,
@@ -364,7 +384,21 @@ FLAGS["A buck or two"] = (
     "pvp count", king_two, ("card", "buck"), BUCKS)
 COUNTED = ("count", "pvp count", "match count")  # the scopes counted up to a number of games
 # a flag's card may be several, unlocked together: its name here, the designs it stands for
-CARD_SETS = {"goose": ("goose-qs", "goose-qc", "goose-qh", "goose-qd"),
+# Puzzle Master's puzzle card: one card a player's own, picked for them (see puzzle_design) from
+# every card but the faces and the 5 of diamonds (the ripped 5's): a design for each of those
+PUZZLE_CARDS = tuple(f"{rank}{suit}" for suit in "SHDC" for rank in ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10")
+                     if f"{rank}{suit}" != "5D")
+
+
+def puzzle_design(player):
+    """The card a player's puzzle card is (its design's id, "puzzle-7h"): the same one always,
+    picked by their player id, and different from player to player."""
+    card = PUZZLE_CARDS[int.from_bytes(sha256(f"puzzle-card:{player}".encode()).digest()[:8], "big") % len(PUZZLE_CARDS)]
+    return f"puzzle-{card.lower()}"
+
+
+CARD_SETS = {"puzzle": tuple(f"puzzle-{card.lower()}" for card in PUZZLE_CARDS),
+             "goose": ("goose-qs", "goose-qc", "goose-qh", "goose-qd"),
              "raccoon": ("raccoon-js", "raccoon-jc", "raccoon-jh", "raccoon-jd"),
              "buck": ("buck-ks", "buck-kc", "buck-kh", "buck-kd")}
 # a flag's emote, or theme, is for those who have earned it
@@ -488,10 +522,12 @@ def everyone_earned(results):
     return {player: names for player, names in found.items() if names}
 
 
-def unlocked(names, kind):
+def unlocked(names, kind, player=None):
     which = [FLAGS[name][3][1] for name in names if name in FLAGS and FLAGS[name][3][0] == kind]
-    if kind == "card":  # (one flag's card may be a set of them)
-        which = [design for one in which for design in CARD_SETS.get(one, (one,))]
+    if kind == "card":  # (one flag's card may be a set of them; the puzzle card, the one that is the player's own)
+        which = [design for one in which
+                 for design in ((puzzle_design(player),) if one == "puzzle" and player else () if one == "puzzle"
+                                else CARD_SETS.get(one, (one,)))]
     return sorted(which)
 
 

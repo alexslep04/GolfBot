@@ -226,7 +226,8 @@ test('guest sign-in choice retains the table while starting sign-in',async()=>{
 });
 
 test('every selectable rule has examples, hidden by default, with only necessary cards',()=>{
-  const h=harness();const examples=h.run('RULE_EXAMPLES');assert.equal(Object.keys(examples).length,13);
+  const h=harness();const examples=h.run('RULE_EXAMPLES');assert.equal(Object.keys(examples).length,22);
+  assert.equal(examples.v3[0][1].filter(Boolean).length,3);assert.equal(examples.colorblind[0][1].filter(Boolean).length,6);
   assert.equal(examples.royal_pairs[0][1].filter(Boolean).length,2);
   assert.equal(examples.roman_fives[0][1].filter(Boolean).length,3);
   assert.equal(examples.all_in_color[0][1].filter(Boolean).length,6);
@@ -335,12 +336,13 @@ test('a table\'s menu has its actions, How to play and the preferences, and none
   // (Settings on the home screen keeps every page)
   const home=h.run('page="home";settingsBodyHtml()');
   for(const kept of [/data-nav="rules"[^>]*>[^]*?How to play/,/Match history/,/data-nav="notifications"/,/Patch notes/,/href="privacy"/]) assert.match(home,kept);
-  // ...and, under Patch notes, the Tutorial to play again (its button on the home screen goes once it is done);
-  // a table's menu has none
-  assert.match(home,/Patch notes<\/button>\s*<button type="button" class="btn c-s4" data-tutorial-start>[^]*?Play tutorial<\/button>/);
+  // ...but not the Tutorial: that is on How to Play, under what the cards are worth, to play (again)
+  assert.doesNotMatch(home,/data-tutorial-start/);
+  h.run('rulesPage()');
+  const howTo=h.run('document.title');assert.equal(howTo,'How to Play · Golf');
+  assert.match(h.run('tutorialAgainButton()'),/data-tutorial-start>[^]*?Play tutorial<\/button>/);
   h.run('prefs.tutorial=100');
-  assert.match(h.run('settingsBodyHtml()'),/Patch notes<\/button>\s*<button type="button" class="btn c-s4" data-tutorial-start>[^]*?Replay tutorial<\/button>/);
-  assert.doesNotMatch(h.run('settingsBodyHtml({pages:false})'),/data-tutorial-start/);
+  assert.match(h.run('tutorialAgainButton()'),/data-tutorial-start>[^]*?Replay tutorial<\/button>/);
   h.run('prefs.tutorial=0');
 });
 
@@ -1470,11 +1472,11 @@ test('a flag is new for a week: still to do it heads the list, and it wears a NE
   const html=h.run('flagsPaneHtml()');
   const cards=[...html.matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)]
     .sort((a,b)=>Number(a[1])-Number(b[1]));
-  assert.deepEqual(cards.slice(-13).map(card=>card[2]),["I should&#39;ve known","Tutorial complete","Golfbot knows best","On the bracket","Silly Goose","Front row seat","Binge watcher","Called it","Daily grind","Early bird","Masked Bandit","A buck or two","Study session"]);
+  assert.deepEqual(cards.slice(-15).map(card=>card[2]),["I should&#39;ve known","Tutorial complete","Golfbot knows best","On the bracket","Silly Goose","Front row seat","Binge watcher","Called it","Daily grind","Early bird","Masked Bandit","A buck or two","Ace of Clubs","Puzzle Master","Study session"]);
   // (with none of them earned, they close the list in their own order, whatever their progress)
   h.run('myFlags.earned=[];myFlags.progress={"Study session":90,"Good Sport":10}');
   const open=[...h.run('flagsPaneHtml()').matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)].sort((a,b)=>Number(a[1])-Number(b[1])).map(card=>card[2]);
-  assert.deepEqual(open.slice(-13),["I should&#39;ve known","Tutorial complete","Golfbot knows best","Study session","On the bracket","Silly Goose","Front row seat","Binge watcher","Called it","Daily grind","Early bird","Masked Bandit","A buck or two"]);assert.equal(open[0],'Good Sport');
+  assert.deepEqual(open.slice(-15),["I should&#39;ve known","Tutorial complete","Golfbot knows best","Study session","On the bracket","Silly Goose","Front row seat","Binge watcher","Called it","Daily grind","Early bird","Masked Bandit","A buck or two","Ace of Clubs","Puzzle Master"]);assert.equal(open[0],'Good Sport');
   // Silly Goose: its card, face down until it is earned, with what it unlocks named (four cards, not one)
   const goose=h.run('flagsPaneHtml()');
   assert.match(goose,/<h3>Silly Goose<\/h3><span class="flag-art f-card">[^]*?<\/span><p class="record-note flag-kind">4 Queen Card Skins<\/p><p>Finish 20 PvP games with a Queen in your final hand without activating Q-Q\.<\/p>/);
@@ -1486,7 +1488,7 @@ test('a flag is new for a week: still to do it heads the list, and it wears a NE
   assert.match(h.run('flagsPaneHtml()'),/<h3>Silly Goose<\/h3><span class="flag-art f-card open">[^]*?class="face front red suit-H pictured"><span class="art goose"><\/span><span class="marks edge">/);
   assert.equal(h.run('equippedSkin("QH").id'),'goose-qh');
   for(const id of ['goose-qs','goose-qc','goose-qh','goose-qd']) assert.equal(h.run(`flagUnlocked("card","${id}")`),true);
-  assert.deepEqual([...h.run('CARD_SKINS.filter((skin)=>skin.art).map((skin)=>skin.card+":"+skin.art)')],['QS:canada-goose','QC:canada-goose','QH:goose','QD:goose','JS:raccoon','JC:raccoon','JH:cinnamon-raccoon','JD:cinnamon-raccoon','KS:melanistic-buck','KC:melanistic-buck','KH:whitetail-buck','KD:whitetail-buck']);
+  assert.deepEqual([...h.run('CARD_SKINS.filter((skin)=>skin.art).map((skin)=>skin.card+":"+skin.art)')],['QS:canada-goose','QC:canada-goose','QH:goose','QD:goose','JS:raccoon','JC:raccoon','JH:cinnamon-raccoon','JD:cinnamon-raccoon','KS:melanistic-buck','KC:melanistic-buck','KH:whitetail-buck','KD:whitetail-buck','AC:golf-club']);
   h.run('deckChoices={};myFlags.earned=[];myFlags.cards=[]');
   // Masked Bandit: the Jacks as raccoons, the same way (four cards, face down until it is earned; J-J alone counts)
   const bandit=h.run('flagsPaneHtml()');
@@ -1502,11 +1504,12 @@ test('a flag is new for a week: still to do it heads the list, and it wears a NE
   h.run('deckChoices={};myFlags.earned=[];myFlags.cards=[]');
   // Your Deck: a design not yet unlocked waits in its suit's box face down, under a lock (never its picture)
   { const deck=h.run('deckHtml()');
-    assert.equal((deck.match(/class="example-card deck-card deck-locked"/g)||[]).length,13);
+    // (the Ace of Clubs too; and no puzzle card, which is shown only once the server has said which is yours)
+    assert.equal((deck.match(/class="example-card deck-card deck-locked"/g)||[]).length,14);
     assert.match(deck,/aria-label="A locked King of spades: earn the A buck or two flag"><span class="card"><span class="card-flip"><span class="face front"><\/span><span class="face back"><\/span><\/span><\/span>[^]*?<span class="deck-name">Locked<\/span>/);
-    assert.doesNotMatch(deck,/class="art (melanistic-buck|whitetail-buck|raccoon|cinnamon-raccoon|goose|canada-goose)"/);
+    assert.doesNotMatch(deck,/class="art (melanistic-buck|whitetail-buck|raccoon|cinnamon-raccoon|goose|canada-goose|golf-club)"/);
     h.run('myFlags.earned=["A buck or two"];myFlags.cards=["buck-kc","buck-kd","buck-kh","buck-ks"]');
-    assert.equal((h.run('deckHtml()').match(/deck-locked"/g)||[]).length,9);
+    assert.equal((h.run('deckHtml()').match(/deck-locked"/g)||[]).length,10);
     h.run('myFlags.earned=[];myFlags.cards=[]'); }
   // the emote editor: each emote a flag still holds back waits in the Unequipped box, under a lock, and can't be picked
   { const edit=h.run('emoteEditHtml()');
@@ -2462,6 +2465,163 @@ test("The Tutorial's coach steps through the flips, the pair (the one move it ta
   h.run('state.tutorial=false');assert.equal(h.run('tutorStep()'),null);
 });
 
+test('Once the Tutorial\'s game is over, the house rules are offered before its results, and taught a move each',()=>{
+  const h=harness();
+  h.run('accept=()=>{}'); // (what the server sends back is not the point here)
+  const hand=(up,label='7')=>[0,1,2,3,4,5].map((i)=>({visible:up.includes(i),card:up.includes(i)?{label,suit:'H'}:null}));
+  const set=(more,game={})=>h.run(`state=${JSON.stringify({id:'t',tutorial:true,status:'playing',viewer:0,names:['Me','Golfbot'],history:[],...more,game:{phase:'choose',turns:0,decision_player:0,current:0,discard:{label:'J',suit:'H'},held:null,players:[hand([0,1,4]),hand([0,4])],legal:{flip:[],swap:[0,1,2,3,4,5],trade:[[],[]]},...game}})}`);
+  // the game over: offered (once the moment the results wait for is past), with the results held back for the answer
+  set({status:'finished',tutorial_offer:true},{phase:'over'});
+  h.run('board.summaryHold={key:"x",until:performance.now()+60000}');
+  assert.equal(h.run('tutorStep()'),null);
+  h.run('board.summaryHold.until=0');
+  const offer=h.run('tutorStep()');
+  assert.equal(offer.title,'Learn the house rules?');assert.equal(offer.label,undefined);assert.equal(offer.kind,'choice');assert.equal(offer.quit,true);assert.equal(offer.link,undefined);assert.equal(h.run('tutorStepDone(tutorStep(),state.game)'),false);
+  // its answers: in to the first lesson, or (a plain link) past them to the results
+  h.run('tutor.shownAt=-1e9;onTutorTap({target:{closest:()=>null}})');assert.equal(h.run('tutor.step'),0); // (a tap beside them is no answer)
+  h.run('tutor.shownAt=-1e9;onTutorTap({target:{closest:()=>({dataset:{tutorAct:"learn"}})}})');
+  const sent=()=>h.requests.filter((r)=>/tutorial-lesson/.test(r.url)).map((r)=>JSON.parse(r.options.body).lesson);
+  assert.deepEqual(sent(),[0]);
+  // a lesson: the rule over the cards it is about, then the one move that brings it into play (no other is let through)
+  set({tutorial_lesson:{index:0,count:13,rule:'royal_pairs',move:3,setup:[0,3]}});
+  let step=h.run('tutorStep()');
+  assert.equal(step.label,'House Rule 1 of 13');assert.equal(step.title,'J-J / Q-Q bonus swap');assert.equal(step.door,true);assert.equal(step.link,undefined);
+  h.run('tutor.shownAt=-1e9;onTutorTap()');
+  step=h.run('tutorStep()');assert.equal(step.kind,'do');
+  assert.equal(h.run('tutorTakes("swap",{index:2})'),false);assert.equal(h.run('tutorTakes("flip",{index:3})'),false);
+  assert.equal(h.run('tutorTakes("swap",{index:3})'),true);
+  // what it takes after (the bonus swap), and what it did; tapped away, on to the next lesson
+  set({tutorial_lesson:{index:0,count:13,rule:'royal_pairs',move:3,setup:[0,3]}},{phase:'bonus'});
+  assert.match(h.run('tutorStep().text(state.game)'),/bonus swap/);
+  set({tutorial_lesson:{index:0,count:13,rule:'royal_pairs',move:3,setup:[0,3]}},{phase:'choose',current:1,decision_player:1,turns:1});
+  step=h.run('tutorStep()');assert.equal(step.foot,'Tap anywhere for the next rule');
+  h.run('tutor.going=false;tutor.shownAt=-1e9;onTutorTap()');assert.deepEqual(sent(),[0,1]);
+  // (skipped from any lesson: out of them, to the results)
+  // (the leave door on a lesson's card: out to the results, the lesson kept to come back to)
+  h.run('tutor.going=false;tutor.shownAt=-1e9;onTutorTap({target:{closest:()=>({dataset:{tutorAct:"pause"}})}})');assert.deepEqual(sent(),[0,1,null]);
+  assert.equal(JSON.parse(h.requests.filter((r)=>/tutorial-lesson/.test(r.url)).at(-1).options.body).pause,true);
+  // the last lesson's last word goes to the results, and has no skip
+  set({tutorial_lesson:{index:12,count:13,rule:'all_in_color',move:5,setup:[0,1,2,3,4,5]}},{phase:'choose',current:1,decision_player:1,turns:1});
+  h.run('tutorStep();tutor.step=tutor.steps.length-1');
+  step=h.run('tutorStep()');assert.match(step.foot,/every house rule/);assert.equal(step.door,true);
+  h.run('tutor.going=false;tutor.shownAt=-1e9;onTutorTap()');assert.deepEqual(sent(),[0,1,null,null]);
+  // every rule has its lesson, and no line the coach says of one is over 175 characters
+  const rules=h.run('Object.keys(LESSONS)');assert.equal(rules.length,13);
+  for(const [i,rule] of rules.entries()){
+    set({tutorial_lesson:{index:i,count:13,rule,move:rule==='beggars'?null:2,setup:[0]}});
+    for(const [n,text] of h.run(`lessonSteps(state.tutorial_lesson).map((s)=>s.text?.(state.game) ?? "")`).entries())
+      assert.ok(text.length<=175,`${rule} ${n}: ${text}`);
+  }
+  // Beggars: Golfbot flips (let go once read), you guess in its dialog (the coach steps aside), and trade
+  set({tutorial_lesson:{index:8,count:13,rule:'beggars',move:null,setup:[0]}},{current:1,decision_player:1});
+  const holds=()=>h.requests.filter((r)=>/tutorial-hold/.test(r.url)).map((r)=>JSON.parse(r.options.body).hold);
+  h.run('tutorStep();tutor.shownAt=-1e9;onTutorTap()');h.run('tutorStep();tutor.shownAt=-1e9;onTutorTap()');
+  assert.equal(JSON.stringify(holds()),'[false]');assert.equal(h.run('tutorStep().kind'),'wait');
+  set({tutorial_lesson:{index:8,count:13,rule:'beggars',move:null,setup:[0]}},{phase:'guess',current:1,decision_player:0});
+  assert.equal(h.run('tutorStep().modal'),true);
+  set({tutorial_lesson:{index:8,count:13,rule:'beggars',move:null,setup:[0]}},{phase:'guess_trade',current:1,decision_player:0});
+  assert.match(h.run('tutorStep().text(state.game)'),/^Right!/);
+  set({tutorial_lesson:{index:8,count:13,rule:'beggars',move:null,setup:[0]}},{phase:'choose',current:0,decision_player:0,last_guess:{correct:false}});
+  assert.match(h.run('tutorStep().text(state.game)'),/^Not this time/);
+  // the results, once the offer is answered or the lessons are done
+  set({status:'finished',tutorial_offer:false},{phase:'over'});assert.equal(h.run('tutorStep()'),null);
+});
+
+test('with tooltips off, a bonus move (a swap, trade, peek, lock or burn) still says what to do',()=>{
+  const h=harness();
+  const hand=()=>[0,1,2,3,4,5].map(()=>({visible:false,card:null}));
+  const set=(game)=>h.run(`state=${JSON.stringify({id:'t',status:'playing',viewer:0,names:['Me','Golfbot'],rules:{},game:{phase:'choose',turns:2,decision_player:0,current:0,discard:null,held:null,players:[hand(),hand()],legal:{flip:[],swap:[],trade:[[],[]],pick:[]},...game}})}`);
+  h.run('prefs.hideTips=true;globalThis.__bonus=null;document.documentElement.classList.toggle=(name,on)=>{if(name==="bonus-move")globalThis.__bonus=on;}');
+  set({});assert.equal(h.run('promptText()[0]'),null); // (an ordinary turn: no prompt)
+  assert.equal(h.run('globalThis.__bonus'),false);
+  for(const [phase,words] of [['lock',/lock it in place/],['burn',/burn it/],['peek',/peek/],['socialism',/Swap a card/],['bonus',/Bonus swap/],['guess_trade',/Trade/]]){
+    set({phase,ability:{kind:phase,player:0,left:1}});
+    assert.match(h.run('promptText()[0]'),words,phase);
+    assert.equal(h.run('globalThis.__bonus'),true,phase);
+  }
+  // (someone else's bonus move: whose turn it is, as ever)
+  set({phase:'lock',decision_player:1,ability:{kind:'lock',player:1,left:1}});
+  assert.match(h.run('promptText()[0]'),/Golfbot is locking a card/);
+  h.run('prefs.hideTips=false');
+});
+
+test('before a limited-time mode, a sheet says what it is, with Play and "Don\'t show again"',()=>{
+  const h=harness();
+  h.run('raceWin={open:true,opens_in:0,closes_in:3*86400,days:7};raceWinAt=performance.now()');
+  assert.equal(h.run('ltmIntroWanted("race")'),true);assert.equal(h.run('ltmIntroWanted("draft")'),true);assert.equal(h.run('ltmIntroWanted("ranked")'),false);
+  h.run('ltmIntroSheet("race")');
+  const sheet=h.nodes.get('sheet').innerHTML;
+  assert.match(sheet,/<h2>Puzzle Rush<\/h2>/);assert.match(sheet,/one minute/);
+  assert.match(sheet,/data-ltm-play="race">[^]*Play Puzzle Rush!/);
+  assert.match(sheet,/data-ltm-intro-skip="race"[^>]*>[^]*Don't show again<\/span><b class="pref-value">Off/);
+  h.run('ltmIntroSheet("draft")');
+  assert.match(h.nodes.get('sheet').innerHTML,/Play Rule Draft!/);assert.match(h.nodes.get('sheet').innerHTML,/six rules, two at a time/);
+  // switched off, it is not shown before that mode again (the other's still is)
+  h.run('setPref("raceIntroHidden",true)');assert.equal(h.run('ltmIntroWanted("race")'),false);assert.equal(h.run('ltmIntroWanted("draft")'),true);
+  assert.match(h.run('ltmIntroToggle("race")'),/Don't show again<\/span><b class="pref-value on">On/);
+  h.run('setPref("raceIntroHidden",false)');
+  // not out yet: the same sheet, with how long to go, and no Play (nor a switch) until it is
+  h.run('raceWin={open:false,opens_in:2*3600+5*60,closes_in:9*86400,days:7};raceWinAt=performance.now()');
+  h.run('ltmIntroSheet("race")');
+  const locked=h.nodes.get('sheet').innerHTML;
+  assert.match(locked,/<h2>Puzzle Rush<\/h2>/);assert.match(locked,/disabled>[^]*Unlocks in 2 hrs</);
+  assert.equal(h.run('ltmUnlockShort(20*60)'),'20 mins');assert.equal(h.run('ltmUnlockShort(30)'),'a minute');assert.equal(h.run('ltmUnlockShort(3600)'),'1 hr');
+  assert.doesNotMatch(locked,/data-ltm-play|data-ltm-intro-skip/);
+  // (the Daily Puzzle's says so for today)
+  assert.match(h.run('puzzleIntroToggle()'),/Don't show again today/);
+});
+
+test('someone joining Quick Play, Rule Draft or a Puzzle Rush: a switch of its own, and a toast with Golf open',()=>{
+  const h=harness();
+  // (its own switch on the Notifications page, and its own kind on the subscription)
+  h.run('prefs.alerts=true;prefs.casualAlerts=true');
+  assert.match(h.run('alertsHtml()'),/data-pref="casualAlerts"[^>]*>[^]*Someone joins Quick Play or an LTM/);
+  assert.equal(h.run('alertsWanted(prefs).casual'),true);
+  h.run('prefs.casualAlerts=false');assert.equal(h.run('alertsWanted(prefs).casual'),false);
+  assert.equal(h.run('DEVICE_PREFS.includes("casualAlerts")'),true);
+  // with Golf open: a toast when one of the casual queues grows
+  h.run('prefs.casualAlerts=true;presenceState.queue={status:"off"};page="home";document.visibilityState="visible";globalThis.__toasts=[];toast=(text)=>__toasts.push(text)');
+  h.run('casualJoinedToast({quick:0,draft:0,race:0},{quick:1,draft:0,race:0})');
+  assert.deepEqual(h.run('JSON.stringify(__toasts)'),JSON.stringify(['Someone joined Quick Play. Tap Quick Play to play them.']));
+  h.run('casualJoinedToast({quick:1,draft:0,race:0},{quick:1,draft:0,race:2})');
+  assert.match(h.run('__toasts.at(-1)'),/Puzzle Rush/);
+  // (not while in a queue yourself, nor with the switch off)
+  h.run('presenceState.queue={status:"waiting",mode:"ranked"};casualJoinedToast({quick:0},{quick:1})');assert.equal(h.run('__toasts.length'),2);
+  h.run('presenceState.queue={status:"off"};prefs.casualAlerts=false;casualJoinedToast({quick:0},{quick:1})');assert.equal(h.run('__toasts.length'),2);
+  h.run('prefs.alerts=false;prefs.casualAlerts=true');
+});
+
+test('Puzzle Master\'s puzzle card: one card of your own, shown and worn alone, cut into puzzle pieces',()=>{
+  const h=harness();
+  assert.equal(h.run('PUZZLE_CARDS.length'),39);assert.equal(h.run('PUZZLE_CARDS.includes("5D")'),false);
+  assert.equal(h.run('PUZZLE_CARDS.some((card) => /^[JQK]/.test(card))'),false);
+  // the server says which card is yours: Your Deck offers that one alone (locked until the flag is earned)
+  h.run('myFlags.puzzle_card="puzzle-7h";myFlags.cards=[]');
+  assert.equal(h.run('deckOffers(cardSkin("puzzle-7h"))'),true);assert.equal(h.run('deckOffers(cardSkin("puzzle-7s"))'),false);
+  assert.equal(h.run('deckOffers(cardSkin("raccoon-js"))'),true);
+  assert.equal(h.run('flagUnlocked("card","puzzle-7h")'),false);
+  h.run('myFlags.cards=["puzzle-7h"]');assert.equal(h.run('flagUnlocked("card","puzzle-7h")'),true);
+  assert.equal(h.run('JSON.stringify(unlockedSkins())'),'["puzzle-7h"]');
+  // its flag's card is yours
+  assert.equal(h.run('FLAGS.find((flag) => flag.name === "Puzzle Master").skin'),'puzzle-7h');
+  // worn, the card is drawn cut into puzzle pieces, its rank and suit on it as ever
+  const face=h.run('faceHtml({label:"7",suit:"H"}, cardSkin("puzzle-7h"))');
+  assert.match(face,/class="face front red suit-H puzzle"/);assert.match(face,/<span class="marks">/);
+});
+
+test('Ace of Clubs: 50 hours of Golf unlocks the Ace of Clubs with the golf club across it, in the card\'s own colors',()=>{
+  const h=harness();
+  const flag=h.run('JSON.stringify(FLAGS.find((flag) => flag.name === "Ace of Clubs"))');
+  assert.deepEqual(JSON.parse(flag),{name:'Ace of Clubs',atEnd:true,added:'2026-12-15',reward:'card',skin:'club-ac',rewardName:'Ace of Clubs Card Skin',detail:'Play 50 hours of Golf.'});
+  assert.equal(h.run('FLAG_LOCKED.card.includes("club-ac")'),true);
+  assert.match(h.run('faceHtml({label:"A",suit:"C"}, cardSkin("club-ac"))'),/class="face front suit-C pictured"><span class="art golf-club"><\/span>/);
+  // (one picture for each color the card comes in: black, on the light and dark themes, and the high contrast blue)
+  const fs=require('fs'),path=require('path');const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  for(const color of ['black','black-dark','black-night','blue','blue-dark','blue-night']){
+    assert.match(sheet,new RegExp(`card-art-golf-club-${color}\\.png`));assert.equal(fs.existsSync(path.join(__dirname,'assets',`card-art-golf-club-${color}.png`)),true);
+  }
+});
+
 test('an emote picture is asked for by its versioned URL, so new artwork replaces the browser\'s copy at once',()=>{
   const h=harness();
   // no version known (a page without boot-data): the plain URL, as before
@@ -3073,7 +3233,7 @@ test('Rule Draft has a button of its own in Start a Game, locked until it is out
   h.run('startOpen=true;presenceState.queue={status:"off"};presenceState.draft_queue_size=2');
   h.run('draftWindowTold({open:true,opens_in:0,closes_in:3*86400+5,days:7})');
   const html=h.run('startGameHtml()');
-  assert.match(html,/class="btn c-s6 race-mode draft-mode start-mode" data-queue-toggle="draft">[^]*?Rule Draft<span class="sub" id="draft-sub">Draft your rules, then play<\/span>[^]*?data-draft-pill><span>4 days left<\/span>/);
+  assert.match(html,/class="btn c-s5 race-mode draft-mode start-mode" data-queue-toggle="draft">[^]*?Rule Draft<span class="sub" id="draft-sub">Draft your rules, then play<\/span>[^]*?data-draft-pill><span>4 days left<\/span>/);
   assert.equal(h.run('queueWaiting()'),2);
   // (before it is out: there, but locked, with the time to go)
   h.run('draftWindowTold({open:false,opens_in:3700,closes_in:3700+7*86400,days:7})');
@@ -3085,9 +3245,11 @@ test('Rule Draft has a button of its own in Start a Game, locked until it is out
   h.run('draftWindowTold({open:false,opens_in:0,closes_in:0,days:7,released:false})');
   assert.doesNotMatch(h.run('startGameHtml()'),/Rule Draft/);
   // its pill: Quick Play's, in lavender, naming the mode
-  assert.match(h.run('queuePillHtml({status:"waiting",mode:"draft"})'),/^<div class="queue-pill quick draft">[^]*<b>Rule Draft<\/b>/);
+  // (a limited-time mode's pill: Puzzle Rush's, in its dark blue; never the draft's own overlay class)
+  assert.match(h.run('queuePillHtml({status:"waiting",mode:"draft"})'),/^<div class="queue-pill race">[^]*<b>Rule Draft<\/b>/);
+  assert.doesNotMatch(h.run('queuePillHtml({status:"waiting",mode:"draft"})'),/\bdraft\b"/);
   const offer=h.run('queuePillHtml({status:"offer",mode:"draft",opponent:"Bo",accepted:false,lobby:{best_of:null,series_mode:"points",house_rules:false}})');
-  assert.match(offer,/aria-label="Rule Draft match found"/);assert.match(offer,/Casual games · rules drafted/);assert.match(offer,/class="btn c-s6 queue-accept"/);
+  assert.match(offer,/aria-label="Rule Draft match found"/);assert.match(offer,/Casual games · rules drafted/);assert.match(offer,/class="btn c-s5 queue-accept"/);
 });
 
 test('the draft: two rules to keep one of, your picks under them, your opponent\'s over them, smaller',()=>{

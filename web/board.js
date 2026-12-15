@@ -29,6 +29,15 @@ const RULE_ICON = {
   poisoned_card: "flag.pattern.checkered",
   suited_rows: "rectangle.split.1x2.fill",
   all_in_color: "circle.lefthalf.filled",
+  socialism: "person.2.fill",
+  capitalism: "dollarsign.circle.fill",
+  colorblind: "drop.fill",
+  interlocking_tens: "lock.fill",
+  peeking_nines: "eye.fill",
+  burn_card: "flame.fill",
+  v3: "triangle.circle.fill",
+  royal_rows: "rectangle.split.3x1.fill",
+  v_color: "chevron.down",
 };
 // Rules with more than one way to trigger get a sticker per variant, drawn from
 // one visual family so they read as siblings: [symbol, what it means].
@@ -65,6 +74,10 @@ const RULE_VARIANTS = {
     ["suit.heart.fill", "All red: opponents ×2"],
     ["suit.spade.fill", "All black: your score ÷2"],
   ],
+  v_color: [
+    ["suit.diamond.fill", "Red V: adds to opponents"],
+    ["suit.club.fill", "Black V: subtracts from you"],
+  ],
 };
 // The server describes active effects as text; this maps each back to its rule.
 const EFFECT_RULE = [
@@ -78,6 +91,10 @@ const EFFECT_RULE = [
   [/All in/, "all_in_color"],
   [/Poisoned/, "poisoned_card"],
   [/King-Queen/, "king_queen"],
+  [/^V3\b/, "v3"],
+  [/oyal row/, "royal_rows"],
+  [/(Red|Black|red) V\b/, "v_color"],
+  [/Colorblind/, "colorblind"],
 ];
 const HAND_TILT = [
   [-0.6, 0.6, -0.4, -0.8, -0.4, 0.5],
@@ -373,6 +390,11 @@ const CARD_SKINS = [
   { id: "buck-kc", card: "KC", name: "Melanistic Buck", art: "melanistic-buck" },
   { id: "buck-kh", card: "KH", name: "Whitetail Buck", art: "whitetail-buck" },
   { id: "buck-kd", card: "KD", name: "Whitetail Buck", art: "whitetail-buck" },
+  // the Ace of Clubs with the logo's golf club laid across it (Ace of Clubs, the flag, to unlock)
+  { id: "club-ac", card: "AC", name: "Golf Club", art: "golf-club" },
+  // the card cut into puzzle pieces (Puzzle Master's to unlock): one for each card it may be,
+  // of which a player's own is the one shown and worn (see PUZZLE_CARDS in ui.js)
+  ...PUZZLE_CARDS.map((card) => ({ id: `puzzle-${card.toLowerCase()}`, card, name: "Puzzle", puzzle: true })),
   ...(document.documentElement.dataset?.debug !== undefined
   ? [
       // a card in a color of its own: `tint` its face, `ink` its corners on a dark one
@@ -465,9 +487,10 @@ function faceHtml(card, skin = null) {
   const corner = `<span class="corner"><b${lined ? ' class="lined"' : ""}>${e(card.label)}${lined ? rankLineHtml() : ""}</b>${icon(SUIT_ICON[card.suit], 15.5, { idle: false, sw: 4 })}</span>`;
   // (your own design for this card, from Your Deck: `skin` false for the ordinary face, or a design to show)
   let worn = skin === false ? null : skin || equippedSkin(card.label + card.suit);
-  // the Ripped design: the card torn across the middle
+  // the Ripped design: the card torn across the middle; the Puzzle design: the card cut into puzzle pieces
   const ripped = worn?.ripped ? " ripped" : "";
-  if (ripped) worn = null;
+  const puzzle = worn?.puzzle ? " puzzle" : "";
+  if (ripped || puzzle) worn = null;
   // (its two halves are drawn apart, so they can tear open as it turns over: motion.js, tearOpen)
   const halves = ripped ? `<span class="rip-half top"></span><span class="rip-half bottom"></span>` : "";
   // (a custom card is its color: the face tinted, inside its drawn border; or its picture,
@@ -475,7 +498,7 @@ function faceHtml(card, skin = null) {
   const pictured = !!worn?.art;
   const custom = pictured ? " pictured" : worn ? ` skin${worn.ink ? " inked" : ""}" style="--skin-tint:${worn.tint}${worn.ink ? `;--skin-ink:${worn.ink}` : ""}` : "";
   const art = pictured ? `<span class="art ${worn.art}"></span>` : "";
-  return `<span class="face front${red ? " red" : ""} suit-${card.suit}${ripped}${custom}">${halves}${art}<span class="marks edge">${corner}${corner}</span><span class="marks">${corner}${corner}</span><span class="rim"></span><span class="grain"></span></span><span class="face back"></span>`;
+  return `<span class="face front${red ? " red" : ""} suit-${card.suit}${ripped}${puzzle}${custom}">${halves}${art}<span class="marks edge">${corner}${corner}</span><span class="marks">${corner}${corner}</span><span class="rim"></span><span class="grain"></span></span><span class="face back"></span>`;
 }
 /**
  * The line a 6 and a 9 stand on: a bar with the stickers' rough edge (roughened as the
@@ -651,7 +674,7 @@ function mountBoard() {
     <div class="layer" data-emote-layer></div>
     <div class="layer" data-summary></div>
     <div class="layer" data-modal></div>
-    <div class="draft" data-draft hidden></div>
+    <div class="draft-overlay" data-draft hidden></div>
     <div class="tutor" data-tutor hidden><svg class="tutor-dim" aria-hidden="true"><defs><mask id="tutor-mask" maskUnits="userSpaceOnUse"><rect data-mask-all fill="#fff"/><g data-holes fill="#000"></g></mask></defs><rect data-shade class="tutor-shade" mask="url(#tutor-mask)"/><path data-line class="tutor-line" d=""/></svg><div class="tutor-bubble panel c-fw" role="status" aria-live="polite"></div></div>
   </div>`;
   if (board.slide) cancelAnimationFrame(board.slide.frame);
@@ -744,17 +767,24 @@ function boardView() {
   // (a Puzzle Rush that has not started: every card lies face down, and the puzzle's own are
   // turned over as the countdown ends)
   const down = typeof raceNotYet === "function" && raceNotYet(state.puzzle?.race);
+  // (a burned card's empty place: "B"; a face-down card you have peeked at: its face, marked peeked)
   const hand = (player) =>
-    g.players[player].map((slot) => ({
-      key: slot.visible && !down ? cardKey(slot.card) : "X",
-      card: slot.card,
-      skin: tableSkin(slot.visible && !down && slot.card, player),
-    }));
+    g.players[player].map((slot) => {
+      const peeked = !slot.visible && !down && slot.peeked ? slot.peeked : null;
+      return {
+        key: slot.burned ? "B" : slot.visible && !down ? cardKey(slot.card) : peeked ? cardKey(peeked) : "X",
+        card: slot.card || peeked,
+        skin: tableSkin(slot.visible && !down && slot.card, player),
+        locked: !!slot.locked,
+        burned: !!slot.burned,
+        peeked: !!peeked,
+      };
+    });
   const table = {};
   for (const player of [me, opp])
     if (player != null) hand(player).forEach((slot, i) => (table[`${player}:${i}`] = slot));
   // (the top discard in the design of whoever is looking; a card in the hand, its holder's)
-  table["discard:"] = { key: g.discard ? cardKey(g.discard) : "", card: g.discard, skin: tableSkin(g.discard, null) };
+  table["discard:"] = { key: g.discard ? cardKey(g.discard) : "", card: g.discard, skin: tableSkin(g.discard, null), locked: !!g.discard_locked };
   table["held:"] = { key: g.held ? cardKey(g.held) : "", card: g.held, skin: tableSkin(g.held, g.current) };
   table["draw:"] = { key: g.draw_count > 0 ? "X" : "", card: null };
   table["under:"] = { key: g.draw_count > 1 ? "X" : "", card: null };
@@ -765,13 +795,23 @@ function applySlot(slot, entry, ref) {
   // (drawn again when the card changes, or the design it wears does)
   const skin = entry.skin?.id || "";
   if (slot.dataset.key !== key || (slot.dataset.skin || "") !== skin) {
+    // (a card burned away, Burn a card: it burns up where it lay before its empty place shows)
+    if (key === "B" && slot.dataset.key && slot.dataset.key !== "B") burnCard(slot);
     slot.dataset.key = key;
     slot.dataset.skin = skin;
     slot.querySelector(".card-flip").innerHTML = faceHtml(entry.card, entry.skin || false);
   }
-  const faceUp = key !== "" && key !== "X";
+  const faceUp = key !== "" && key !== "X" && key !== "B";
   slot.classList.toggle("is-face", faceUp);
   slot.classList.toggle("empty", key === "");
+  // (the newer rules' marks: a card locked in place, a burned card's empty place (its dashed
+  // outline), a card you have peeked at; the lock and the eye are stickers on the slot, the
+  // lock over the card's middle and the eye over its corner)
+  slot.classList.toggle("locked", !!entry.locked);
+  slot.classList.toggle("burned", !!entry.burned);
+  slot.classList.toggle("peeked", !!entry.peeked);
+  slotBadge(slot, "slot-lock", "lock.fill", !!entry.locked, 30);
+  slotBadge(slot, "slot-peek", "eye.fill", !!entry.peeked);
   if (ref[0] === "under") {
     slot.setAttribute("aria-hidden", "true");
     slot.tabIndex = -1;
@@ -791,8 +831,131 @@ function applySlot(slot, entry, ref) {
         ? `Discard pile, ${entry.card ? cardName(entry.card) : "empty"}`
         : ref[0] === "held"
           ? `Drawn card, ${entry.card ? cardName(entry.card) : "none"}`
-          : `${owner} ${faceUp ? cardName(entry.card) : "face-down card"}, row ${Math.floor(ref[1] / 3) + 1}, column ${(ref[1] % 3) + 1}`,
+          : `${owner} ${entry.burned ? "empty place (a card was burned)" : entry.peeked ? `face-down card you peeked at, ${cardName(entry.card)}` : faceUp ? cardName(entry.card) : "face-down card"}, row ${Math.floor(ref[1] / 3) + 1}, column ${(ref[1] % 3) + 1}${entry.locked ? ", locked" : ""}`,
   );
+}
+/* ---------- a card burning (Burn a card) ----------
+   The card as it lay is copied over its slot and burns away: a fire caught at one spot
+   spreads out across it through a noise texture, so its front is ragged. Drawn as the rest
+   of Golf is, in flat colors with an ink line: the burning edge is a band of yellow, then
+   the flame's orange, then a thin line of the cards' ink. What is eaten away is cut out of the copy by a mask, drawn frame by
+   frame (small, and stretched over the card); the edge is drawn the same way over it. */
+const BURN_MS = 1250,
+  BURN_W = 84,
+  BURN_H = 118,
+  BURN_EDGE = 0.1; // (how deep the glowing edge is, in the field's 0 to 1)
+/** Where the fire reaches when: 0 (first) to 1 (last) for each of the mask's points. */
+function burnField(w, h) {
+  // value noise: a grid of random values, eased between, three octaves of it
+  const grid = (cells) => {
+    const values = Array.from({ length: (cells + 2) * (cells + 2) }, () => Math.random());
+    return (x, y) => {
+      const gx = (x / w) * cells, gy = (y / h) * cells;
+      const x0 = Math.floor(gx), y0 = Math.floor(gy);
+      const fx = gx - x0, fy = gy - y0;
+      const ease = (t) => t * t * (3 - 2 * t);
+      const at = (i, j) => values[(j + 0) * (cells + 2) + i];
+      const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * ease(fx);
+      const bottom = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * ease(fx);
+      return top + (bottom - top) * ease(fy);
+    };
+  };
+  const octaves = [[grid(3), 0.55], [grid(6), 0.3], [grid(12), 0.15]];
+  // (caught a little way in from the edge, somewhere different each time)
+  const cx = w * (0.25 + Math.random() * 0.5), cy = h * (0.25 + Math.random() * 0.5);
+  const far = Math.max(...[[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => Math.hypot(x - cx, y - cy)));
+  const field = new Float32Array(w * h);
+  let low = Infinity, high = -Infinity;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const noise = octaves.reduce((sum, [at, weight]) => sum + at(x, y) * weight, 0);
+      const value = (Math.hypot(x - cx, y - cy) / far) * 0.6 + noise * 0.4;
+      field[y * w + x] = value;
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+  for (let i = 0; i < field.length; i++) field[i] = (field[i] - low) / (high - low);
+  return field;
+}
+/** Burn the card lying in this slot away (it is copied: the slot itself moves on at once). */
+function burnCard(slot) {
+  const card = slot.querySelector(":scope > .card");
+  if (!card || reducedMotion.matches || typeof document.createElement("canvas").getContext !== "function") return;
+  const ghost = card.cloneNode(true);
+  ghost.classList.add("burner");
+  // (lying as it lay, face up or face down, and burning that way: the slot itself turns to its
+  // empty place at once, and may be set turning over as it does, which the copy must not follow)
+  const faceUp = slot.classList.contains("is-face");
+  ghost.classList.toggle("is-face", faceUp);
+  ghost.querySelector(".card-flip")?.style.setProperty("--face", faceUp ? "0deg" : "180deg");
+  ghost.setAttribute("aria-hidden", "true");
+  const mask = document.createElement("canvas"),
+    glow = document.createElement("canvas");
+  mask.width = glow.width = BURN_W;
+  mask.height = glow.height = BURN_H;
+  glow.className = "burn-glow";
+  ghost.append(glow);
+  slot.append(ghost);
+  slot.classList.add("burning");
+  const maskCtx = mask.getContext("2d"),
+    glowCtx = glow.getContext("2d");
+  if (!maskCtx || !glowCtx) return finish();
+  const field = burnField(BURN_W, BURN_H);
+  const maskImage = maskCtx.createImageData(BURN_W, BURN_H),
+    glowImage = glowCtx.createImageData(BURN_W, BURN_H);
+  // the edge's flat bands, from the fire's front back into the card: yellow, the flame's
+  // orange (the game's own --flame), and a thin ink line where the card is still whole
+  const flame = cssColor("--flame", [255, 138, 61]);
+  const BANDS = [
+    [0.34, [255, 214, 107, 255]],
+    [0.78, [...flame, 255]],
+    [1, [51, 33, 24, 255]],
+  ];
+  const colorAt = (k) => BANDS.find(([upTo]) => k <= upTo)[1];
+  const start = performance.now();
+  function finish() {
+    ghost.remove();
+    slot.classList.remove("burning");
+  }
+  const frame = (now) => {
+    if (!ghost.isConnected) return slot.classList.remove("burning");
+    const t = Math.min(1, (now - start) / BURN_MS);
+    // (catching slowly, then taking hold: the front sweeps from before the first point to past the last)
+    const front = -BURN_EDGE + (1 + 2 * BURN_EDGE) * (t * t * (1.6 - 0.6 * t));
+    const m = maskImage.data,
+      g = glowImage.data;
+    for (let i = 0; i < field.length; i++) {
+      const d = field[i] - front; // (below 0: burned away; 0 to BURN_EDGE: burning; beyond: not yet)
+      m[i * 4 + 3] = d <= 0 ? 0 : 255;
+      if (d > 0 && d < BURN_EDGE) {
+        const [r, gr, b, a] = colorAt(d / BURN_EDGE);
+        g[i * 4] = r;
+        g[i * 4 + 1] = gr;
+        g[i * 4 + 2] = b;
+        g[i * 4 + 3] = a;
+      } else g[i * 4 + 3] = 0;
+    }
+    maskCtx.putImageData(maskImage, 0, 0);
+    glowCtx.putImageData(glowImage, 0, 0);
+    const url = `url(${mask.toDataURL()})`;
+    ghost.style.maskImage = ghost.style.webkitMaskImage = url;
+    ghost.style.setProperty("--burn", String(t));
+    if (t < 1) requestAnimationFrame(frame);
+    else finish();
+  };
+  requestAnimationFrame(frame);
+}
+/** A theme color, as [r, g, b] (`fallback` where it can't be read). */
+function cssColor(name, fallback) {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const hex = /^#([0-9a-f]{6})$/i.exec(value);
+  return hex ? [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)) : fallback;
+}
+/** A sticker on a slot, over its card (`on`), or none. */
+function slotBadge(slot, cls, symbol, on, size = 22) {
+  const badge = slot.querySelector(`:scope > .${cls}`);
+  if (on && !badge) slot.insertAdjacentHTML("beforeend", `<span class="slot-badge ${cls}" aria-hidden="true">${icon(symbol, size, { idle: false })}</span>`);
+  else if (!on && badge) badge.remove();
 }
 
 /* ---------- rendering ---------- */
@@ -810,6 +973,12 @@ function renderBoard() {
   if (stale(board.staged)) cancelStaged(false);
   if (stale(board.carry)) cancelCarry(false);
   tellTableDeck();
+  // (the top discard burned away, Burn a card: it burns where it lay, the one under it showing
+  // through as it goes; a burn not seen happen, at a table come back to, is not shown again)
+  const burn = state.game?.last_burn;
+  if (burn && board.burnSeen?.id === state.id && burn.count > board.burnSeen.count && burn.ref[0] === "discard")
+    burnCard(slotFor(["discard", null]));
+  board.burnSeen = { id: state.id, count: burn?.count || 0 };
   const view = boardView();
   syncCards(board.view, view);
   board.view = view;
@@ -1197,6 +1366,7 @@ function effectStickers(effect) {
     add(rule, /Incoming|opponent/.test(effect) ? 0 : 1);
   else if (rule === "suited_rows") add(rule, /Incoming|opponents/.test(effect) ? 0 : 1);
   else if (rule === "all_in_color") add(rule, /red/.test(effect) ? 0 : 1);
+  else if (rule === "v_color") add(rule, /Red|red/.test(effect) ? 0 : 1);
   else if (rule === "angel_numbers") add(rule, Number(effect.match(/Angel (\d)/)[1]) - 6);
   else add(rule);
   return found;
@@ -1584,10 +1754,20 @@ function renderTags() {
   tellForced();
 }
 
+/**
+ * The moves a rule hands you on top of a turn (a bonus swap, a Beggars trade, Socialism's
+ * swap, a peek, a lock, a burn): what to do is always said for these, with tooltips off too,
+ * as they come up seldom and work unlike a turn.
+ */
+const BONUS_PHASES = ["bonus", "guess_trade", "socialism", "peek", "lock", "burn"];
+const bonusMove = () => state?.status === "playing" && BONUS_PHASES.includes(state.game?.phase) && myTurn();
 function promptText() {
   const [text, side] = promptFor();
-  // with tooltips hidden, your own prompts go; whose turn it is stays
-  if (prefs.hideTips && side === "me" && state.status === "playing")
+  const bonus = bonusMove();
+  // (the labels naming a move while it is dragged, too: see .no-tips in style.css)
+  document.documentElement.classList.toggle("bonus-move", bonus);
+  // with tooltips hidden, your own prompts go (but for a bonus move's); whose turn it is stays
+  if (prefs.hideTips && side === "me" && state.status === "playing" && !bonus)
     return [state.game.final_turn && ownTurn() ? "Final turn" : null, "me"];
   return [text, side];
 }
@@ -1615,6 +1795,11 @@ function promptFor() {
       g.current === me ? "me" : "opp",
     ];
   }
+  // (someone else using an ability the cards earned them)
+  if (g.decision_player !== me && g.ability) {
+    const who = state.names[g.decision_player];
+    return [`${final}${who} ${{ socialism: "is swapping a card (Socialism)", peek: "is peeking at a card", lock: "is locking a card", burn: "is burning a card" }[g.ability.kind]}…`, "opp"];
+  }
   if (g.decision_player !== me)
     return [`${final}${state.names[g.decision_player]}'s turn`, "opp"];
   return [
@@ -1628,6 +1813,10 @@ function promptFor() {
         guess: "Guess the hidden card",
         guess_trade: "Correct! Trade the highlighted cards",
         arrange: "Arrange your four of a kind",
+        socialism: "Socialism! Swap a card with theirs",
+        peek: `Tap a face-down card to peek${g.ability?.left > 1 ? ` (${g.ability.left} left)` : ""}`,
+        lock: "Tap any card to lock it in place",
+        burn: "Tap any card in a hand to burn it",
       }[g.phase] || "Your turn"),
     "me",
   ];
@@ -1746,7 +1935,7 @@ function renderChrome() {
     `${queue?.status}:${queue?.mode}`,
     () =>
       queue && ["waiting", "offer"].includes(queue.status)
-        ? `<button type="button" class="icon-btn queue${queue.mode === "quick" ? " quick" : queue.mode === "draft" ? " draft" : ""}" ${queue.status === "offer" ? "data-queue-view" : "data-queue-peek"} aria-label="Show the ${queueModeName(queue)} queue">${icon(queue.mode === "quick" ? "bolt.fill" : queue.mode === "draft" ? "rectangle.stack.fill" : "sparkles", 22)}</button>`
+        ? `<button type="button" class="icon-btn queue${queue.mode === "quick" ? " quick" : queue.mode === "draft" ? " race" : ""}" ${queue.status === "offer" ? "data-queue-view" : "data-queue-peek"} aria-label="Show the ${queueModeName(queue)} queue">${icon(queue.mode === "quick" ? "bolt.fill" : queue.mode === "draft" ? "rectangle.stack.fill" : "sparkles", 22)}</button>`
         : "",
   );
   const bar = board.el.querySelector("[data-actionbar]");
@@ -3000,6 +3189,12 @@ function renderSummary() {
     }, wait + 10);
     return;
   }
+  // (the Tutorial's game over: its house rules are offered first, and the results wait for the answer)
+  if (state.tutorial && state.tutorial_offer && !state.spectator) {
+    patch("summary", holder, "", "");
+    renderTutor();
+    return;
+  }
   settleLifted();
   // a spectator has no seat: every result is told by name
   const viewer = state.spectator || state.local ? -1 : state.viewer;
@@ -3248,8 +3443,9 @@ function movesFrom(source) {
     return moves;
   }
   if (legal.trade[0].length) {
+    const label = g.phase === "socialism" ? "swap" : "trade";
     for (const [from, to] of [legal.trade, [legal.trade[1], legal.trade[0]]])
-      if (hasRef(from, source)) for (const ref of to) swap(source, ref, "trade");
+      if (hasRef(from, source)) for (const ref of to) swap(source, ref, label);
     return moves;
   }
   const place = (index, ref, label) =>
@@ -3395,7 +3591,7 @@ function paintSelection() {
     slot.classList.toggle(
       "can-act",
       !slot.classList.contains("empty") &&
-        (canFlip(ref) || movesFrom(ref).length > 0),
+        (canFlip(ref) || movesFrom(ref).length > 0 || hasRef(state.game?.legal?.pick || [], ref)),
     );
   });
   const staged = board.staged,
@@ -3794,6 +3990,8 @@ function dragNote(drag, text) {
     note.className = "drag-note";
     document.body.appendChild(note);
   }
+  // (in your own color, as your prompt is: the table's, which this note, on the page, is outside of)
+  note.style.setProperty("--note", getComputedStyle(board.el).getPropertyValue("--p1"));
   note.textContent = text;
   const rect = drag.slot.querySelector(".card").getBoundingClientRect();
   note.style.left = `${rect.left + rect.width / 2}px`;
@@ -3935,6 +4133,13 @@ function tapSlot(ref, slot) {
   }
   board.lastTap = { ref, time: performance.now() };
   if (!myTurn()) return popSlot(slot, 0.3); // not your turn: a nudge, no selection
+  // (a lock, a peek or a burn: one tap on a card that is lit uses it there)
+  const picks = state.game.legal.pick || [];
+  if (picks.length) {
+    if (hasRef(picks, ref) && !busy) move("pick", { refs: [ref] });
+    else popSlot(slot, 0.3);
+    return;
+  }
   const pinned = pinnedCard();
   if (pinned) {
     // the flipped card keeps the selection: other cards can only receive it
@@ -4258,7 +4463,7 @@ window.addEventListener?.("resize", () => renderPuzzleTip());
    talks. Once the last step is tapped away the Tutorial is done (see tutorReached) and the
    game goes on as any game against Golfbot (the table's deal is the server's, the same
    every time). */
-const tutor = { key: "", step: 0, turns: null, spot: null, scene: "", shownAt: 0, top: null, track: 0 };
+const tutor = { key: "", step: 0, turns: null, spot: null, scene: "", shownAt: 0, top: null, track: 0, steps: [], base: false, going: false, cache: null };
 const CARD_POINTS = { A: 1, 2: -2, J: 10, Q: 10, K: 0 };
 const cardPoints = (card) => (card.label in CARD_POINTS ? CARD_POINTS[card.label] : Number(card.label));
 const RANK_WORD = { A: "an Ace", J: "a Jack", Q: "a Queen", K: "a King", 8: "an 8" };
@@ -4377,6 +4582,227 @@ const TUTOR_STEPS = [
   { kind: "wait", spot: tutorBotTurn, text: () => "Golfbot's turn.", done: tutorMyTurn },
   { title: "That's the game", last: true, text: () => "The game ends once someone has all six cards face up. Everyone else gets one more turn, then every card is revealed and the lowest score wins. Finish this one. Good luck!" },
 ];
+/* ---------- the house rules, after the Tutorial's game ----------
+   Once the Tutorial's game is over, before its results, the coach offers the house rules: a
+   lesson for each (the server's TUTORIAL_LESSONS), at a table dealt so that its rule is one
+   move away. Each shows the cards it is about, has you make the move that brings the rule
+   into play (no other is let through), and says what that did. Taking them up is encouraged,
+   never needed: Quit leaves the table, as the results' own Quit would; "Skip the house rules"
+   at any lesson brings up the game's results as they would have come; so does the last lesson. */
+const OFFER_STEPS = [
+  {
+    kind: "choice",
+    title: "Learn the house rules?",
+    text: () => `Most games are played with house rules: extra ways to score, swap and steal. Learn all ${houseRuleCount()} with one quick move each.`,
+    buttons: [["learn", "c-p1", "Learn 'em!", "list.bullet.clipboard.fill"]],
+    // (the way past them: Quit, as the results have it, a sticker over its word beside the way in)
+    quit: true,
+  },
+];
+/** How many House rules there are (the lessons teach those alone: see the server's TUTORIAL_LESSONS). */
+const houseRuleCount = () => Object.values((typeof matchOptions === "object" && matchOptions?.house_rules) || {}).filter(Boolean).length || 9;
+const lessonCard = (index) => slotFor([state.viewer, index]);
+const lessonCards = (indexes) => indexes.map(lessonCard);
+const lessonOpp = (index) => slotFor([1 - state.viewer, index]);
+const myScoreTag = () => tutorEl('[data-score-for="me"]');
+const botScoreTag = () => tutorEl('[data-score-for="opp"]');
+const botHand = () => tutorEl('[data-hand="opp"]');
+/* What the coach says of each rule: what it is (`intro`, over the cards the lesson is
+   about), the move (`move`, over the discard and where it goes), any more it takes (`then`:
+   steps as TUTOR_STEPS has them), and what it did (`result`, over `resultSpot`). */
+const LESSONS = {
+  royal_pairs: {
+    title: "J-J / Q-Q bonus swap",
+    intro: "Make a face-up pair of Jacks or Queens in a column, and you earn a bonus swap: any two cards on the table trade places.",
+    move: "The discard is a Jack, like the one in your top row. Drag it onto the card below your Jack to make the pair.",
+    then: [
+      {
+        kind: "do",
+        phases: ["bonus"],
+        // (Golfbot's King first: the bubble goes under it, clear of your pair of Jacks and the 7)
+        spot: () => [lessonOpp(0), lessonCard(4), ...lessonCards([0, 3]), ...tutorActionButtons()],
+        text: () => "Your Jacks earned a bonus swap! Tap any two cards on the table, yours or Golfbot's, to swap them. Try your 7 and Golfbot's King.",
+        done: (g) => g.phase !== "bonus",
+      },
+    ],
+    result: () => "Each Jack or Queen earns a swap once a game, and a pair of Queens works the same way.",
+    resultSpot: () => [tutorHand(), botHand()],
+  },
+  angel_numbers: {
+    title: "Angel numbers",
+    intro: "A face-up row of three 6s, 7s, 8s or 9s earns its number for the rest of the game. You have two 6s in your top row.",
+    move: "Drag the 6 from the discard onto the face-down card in your top row.",
+    result: () => "666! Golfbot's final score will be multiplied by 6. 888 multiplies it by 8, and 777 or 999 divide your own by 7 or 9.",
+    resultSpot: () => [...lessonCards([0, 1, 2]), botScoreTag()],
+  },
+  king_queen: {
+    title: "King-Queen column",
+    intro: "A King and a Queen in one column score by color: 5 points if they match, 15 if they don't. (Otherwise they'd be 10.)",
+    move: "The discard is the Queen of spades, black like your King. Drag it onto the card below your King.",
+    result: () => "Two black cards: that column is worth 5. A red Queen would have made it 15.",
+    resultSpot: () => [...lessonCards([0, 3]), myScoreTag()],
+  },
+  holdem: {
+    title: "Hold 'em",
+    intro: "Five of your cards that make a poker hand (a flush, a straight, a full house or four of a kind) take 5 points off your score. You have four hearts showing.",
+    move: "Drag the 7 of hearts onto your face-down card below the 2.",
+    result: () => "Five hearts make a flush: 5 points off. It counts once per hand.",
+    resultSpot: () => [tutorHand(), myScoreTag()],
+  },
+  v10: {
+    title: "V10 engine",
+    intro: "A V is both top corners and the bottom middle (or the other way up). A 10, a Jack and a Queen on a V divide your final score by 5.",
+    move: "Drag the Queen onto your face-down top-right card to finish the V.",
+    result: () => "10, Jack and Queen on a V: your final score will be divided by 5, rounded up.",
+    resultSpot: () => [...lessonCards([0, 4, 2]), myScoreTag()],
+  },
+  tricky_straights: {
+    title: "Tricky straights",
+    intro: "Three ranks in order across a row move the last card's points. Going up, they're added to Golfbot's score. Going down, they come off yours.",
+    move: "Drag the 5 onto your face-down top-right card to make 3-4-5.",
+    result: () => "3-4-5 goes up, so the 5's points are added to Golfbot's score. 5-4-3 would have taken 3 off yours.",
+    resultSpot: () => [...lessonCards([0, 1, 2]), botScoreTag()],
+  },
+  ripped_five: {
+    title: "The ripped 5",
+    intro: "The 5 of diamonds cancels out itself and a 5 in your other row, in any column.",
+    move: "Drag the 5 of diamonds onto your face-down top-left card. Your 5 of clubs is in the row below.",
+    result: () => "Both 5s are worth 0 now, though they're not in the same column.",
+    resultSpot: () => [...lessonCards([0, 4]), myScoreTag()],
+  },
+  roman_fives: {
+    title: "V2",
+    intro: "A V whose cards add up to exactly 10 halves your final score. Your 8 and 4 are on a V already.",
+    move: "Drag the 2 onto your face-down top-right card: 8 + 4 − 2 makes 10.",
+    result: () => "That V adds up to 10, so your final score will be halved. Both Vs at 10 divide it by 4.",
+    resultSpot: () => [...lessonCards([0, 4, 2]), myScoreTag()],
+  },
+  beggars: {
+    title: "Beggars Will be Choosers",
+    intro: "Before a card is flipped, whoever shows the highest card has to guess its rank. Your Queen is the highest card showing.",
+    then: [
+      // (Golfbot, held since the lesson was dealt, is let go once this is tapped away)
+      { spot: () => [lessonOpp(2)], text: () => "It's Golfbot's turn, and it's about to flip this card. We peeked: it's a King.", after: () => tutorHold(false) },
+      { kind: "wait", spot: () => [botHand()], text: () => "Golfbot's turn.", done: (g) => g.decision_player === state.viewer },
+      { kind: "do", phases: ["guess"], modal: true, done: (g) => g.phase !== "guess" },
+      {
+        kind: "do",
+        phases: ["guess_trade"],
+        spot: () => [lessonCard(0), lessonOpp(3), ...tutorActionButtons()],
+        text: () => "Right! Now your highest card trades places with Golfbot's lowest: tap your Queen and Golfbot's 2.",
+        done: (g) => g.phase !== "guess_trade",
+      },
+      { kind: "wait", spot: tutorBotTurn, text: () => "Golfbot's turn goes on.", done: tutorMyTurn },
+    ],
+    result: (g) =>
+      g.last_guess?.correct
+        ? "Your Queen went to Golfbot, and its 2 came to you. A wrong guess just lets the card flip."
+        : `Not this time: it was a King. A right guess trades your highest card for Golfbot's lowest.`,
+    resultSpot: () => [tutorHand(), botHand()],
+  },
+  four_kind: {
+    title: "Fantastic 4",
+    intro: "Get four of a kind face up, and you can move them into two columns, where they cancel out. You have three 9s showing.",
+    move: "Drag the 9 onto your face-down top-right card.",
+    then: [{ kind: "do", phases: ["arrange"], modal: true, done: (g) => g.phase !== "arrange" }],
+    result: (g) =>
+      [0, 1, 2].filter((i) => g.players[state.viewer][i].card?.label === "9" && g.players[state.viewer][i + 3].card?.label === "9").length === 2
+        ? "Your four 9s fill two columns now, so they're all worth 0."
+        : "You kept your layout. In two columns, all four 9s would have been worth 0.",
+    resultSpot: () => [tutorHand(), myScoreTag()],
+  },
+  poisoned_card: {
+    title: "Poisoned card",
+    intro: "The first player to get all six cards face up takes 1 extra point. You have one card left face down.",
+    move: "Drag the 2 onto your last face-down card.",
+    result: () => "All six are up, so you took the poisoned point: +1. Going out first still ends the game, so it's often worth it.",
+    resultSpot: () => [tutorHand(), myScoreTag()],
+  },
+  suited_rows: {
+    title: "Suited rows",
+    intro: "A row of one suit moves its middle card's points. Hearts or diamonds: added to Golfbot's score. Clubs or spades: taken off yours.",
+    move: "Drag the 8 of hearts into the middle of your top row.",
+    result: () => "A row of hearts: its middle 8 is added to Golfbot's score. A row of spades would have taken 8 off yours.",
+    resultSpot: () => [...lessonCards([0, 1, 2]), botScoreTag()],
+  },
+  all_in_color: {
+    title: "All in red/black",
+    intro: "End the game with all six cards one color. All black halves your final score; all red doubles Golfbot's. Five of yours are black.",
+    move: "Drag the 3 of spades onto your last face-down card.",
+    result: () => "All six black: your final score will be halved.",
+    resultSpot: () => [tutorHand(), myScoreTag()],
+  },
+};
+/** A house-rule lesson's steps (see LESSONS): the rule, the move, what more it takes, and what it did. */
+function lessonSteps(lesson) {
+  const coach = LESSONS[lesson.rule];
+  if (!coach) return [];
+  const label = `House Rule ${lesson.index + 1} of ${lesson.count}`;
+  const last = lesson.index + 1 >= lesson.count;
+  const intro = {
+    label,
+    title: coach.title,
+    text: () => coach.intro,
+    spot: () => [...lessonCards(lesson.setup), ...(lesson.move == null ? [] : [tutorDiscardPile()])],
+    door: true,
+  };
+  const move =
+    lesson.move == null
+      ? []
+      : [
+          {
+            kind: "do",
+            phases: ["choose"],
+            label,
+            door: true,
+            spot: () => [tutorDiscardPile(), lessonCard(lesson.move)],
+            text: () => `${coach.move}${confirmNote()}`,
+            must: (g, action, extra) => action === "swap" && !g.held && extra?.index === lesson.move,
+            right: (g, staged) => staged.action === "swap" && !g.held && staged.extra?.index === lesson.move,
+            done: (g) => g.phase !== "choose" || tutorTurnPassed(g),
+          },
+        ];
+  const result = {
+    label,
+    text: coach.result,
+    spot: coach.resultSpot,
+    door: true,
+    foot: last ? "That's every house rule! Tap anywhere for your results" : "Tap anywhere for the next rule",
+    next: true,
+    after: () => lessonGo(last ? null : lesson.index + 1),
+  };
+  return [intro, ...move, ...(coach.then || []).map((step) => ({ label, door: true, ...step })), result];
+}
+/**
+ * What the coach is doing at this table: the Tutorial's lessons (`base`), its offer of the
+ * house rules once the game is over (after the moment its results wait for), or a house-rule
+ * lesson; with its key (a step reached is kept by it) and its steps. `on`: showing now.
+ */
+function tutorPlan() {
+  const g = state?.game;
+  if (!state?.tutorial || state.spectator || !g) return null;
+  const lesson = state.tutorial_lesson;
+  if (lesson) {
+    const key = `${state.id}|lesson:${lesson.index}`;
+    if (tutor.cache?.key !== key) tutor.cache = { key, steps: lessonSteps(lesson) };
+    return { key, steps: tutor.cache.steps, on: state.status === "playing" };
+  }
+  if (state.tutorial_offer) return { key: `${state.id}|offer`, steps: OFFER_STEPS, on: performance.now() >= (board.summaryHold?.until || 0) };
+  return { key: state.id, steps: TUTOR_STEPS, base: true, on: state.status === "playing" && g.phase !== "over" };
+}
+/**
+ * Into a house-rule lesson (`index`), or (null) out of them, to the game's results; with
+ * `{pause: true}`, out to the results with the lesson kept to come back to, and with
+ * `{resume: true}` back to it, as it was left.
+ */
+function lessonGo(index, more = {}) {
+  if (!state?.tutorial || !state.id || tutor.going) return;
+  tutor.going = true;
+  api(`/api/lobbies/${state.id}/tutorial-lesson`, "POST", { lesson: index, ...more })
+    .then((next) => typeof accept === "function" && accept(next))
+    .catch((error) => typeof toast === "function" && toast(error.message))
+    .finally(() => (tutor.going = false));
+}
 /**
  * Whether the Tutorial's lesson turns a move away: the step on show takes one move alone
  * (`must`), and this is not it. The coach then gives a shake, so it is seen to be the reason.
@@ -4385,7 +4811,7 @@ const TUTOR_STEPS = [
 /** Whether the Tutorial's lesson takes a move (any move, where the step on show asks for no one move). */
 function tutorTakes(action, extra = {}) {
   const g = state?.game;
-  const step = state?.tutorial && !state.spectator && tutor.key === state.id ? TUTOR_STEPS[tutor.step] : null;
+  const step = state?.tutorial && !state.spectator && tutor.key.split("|")[0] === state.id ? tutor.steps[tutor.step] : null;
   return !g || !step?.must || !step.phases.includes(g.phase) || !!step.must(g, action, extra);
 }
 function tutorRefuses(action, extra = {}, quiet = false) {
@@ -4396,9 +4822,9 @@ function tutorRefuses(action, extra = {}, quiet = false) {
   return true;
 }
 const tutorKind = (step) => step.kind || "tap";
-/** Whether a step's doing is done (a "tap" step never is: it waits for the tap). */
+/** Whether a step's doing is done (a "tap" step never is: it waits for the tap; nor a "choice", which waits for its answer). */
 function tutorStepDone(step, g) {
-  return tutorKind(step) !== "tap" && !!step.done(g);
+  return tutorKind(step) !== "tap" && !!step.done?.(g);
 }
 /** How far through the Tutorial the coach is, in percent (100 once it has said its last). */
 const tutorPercent = (step = tutor.step) => Math.min(100, Math.round((step / TUTOR_STEPS.length) * 100));
@@ -4412,13 +4838,13 @@ function tutorReached(step) {
   try {
     sessionStorage.setItem("golf-tutor", JSON.stringify({ key: tutor.key, step }));
   } catch {}
-  if (tutorPercent(step) > (prefs.tutorial || 0)) setPref("tutorial", tutorPercent(step));
+  if (tutor.base && tutorPercent(step) > (prefs.tutorial || 0)) setPref("tutorial", tutorPercent(step));
 }
 /** The step this tab had reached at this table, before a reload (0 for a table not seen). */
 function tutorResume(key) {
   try {
     const kept = JSON.parse(sessionStorage.getItem("golf-tutor") || "null");
-    return kept?.key === key && kept.step > 0 && kept.step <= TUTOR_STEPS.length ? kept.step : 0;
+    return kept?.key === key && kept.step > 0 && kept.step <= tutor.steps.length ? kept.step : 0;
   } catch {
     return 0;
   }
@@ -4432,31 +4858,40 @@ function tutorStep() {
   const g = state?.game;
   const mine = !!state?.tutorial && !state.spectator && !!g;
   // (a tutorial game played out is the Tutorial done, however its lessons went)
-  if (mine && (g.phase === "over" || state.status !== "playing") && (prefs.tutorial || 0) < 100) setPref("tutorial", 100);
-  const on = mine && state.status === "playing" && g.phase !== "over";
-  const fresh = on && g.phase === "setup" && g.players[state.viewer].every((slot) => !slot.visible);
-  const key = on ? state.id : "";
+  if (mine && !state.tutorial_lesson && (g.phase === "over" || state.status !== "playing") && (prefs.tutorial || 0) < 100) setPref("tutorial", 100);
+  const plan = mine ? tutorPlan() : null;
+  const on = !!plan?.on;
+  const fresh = on && plan.base && g.phase === "setup" && g.players[state.viewer].every((slot) => !slot.visible);
+  const key = on ? plan.key : "";
+  Object.assign(tutor, { steps: on ? plan.steps : [], base: !!plan?.base });
   if (tutor.key !== key) {
     // (a table come back to after a reload: on from where the coach was, unless it is a new deal)
     const kept = on ? tutorResume(key) : 0;
     Object.assign(tutor, { key, step: fresh && kept > 2 ? 0 : kept, turns: null });
   } else if (fresh && tutor.step > 2) tutorReached(0);
   if (!on) return null;
-  let step = TUTOR_STEPS[tutor.step];
+  let step = tutor.steps[tutor.step];
   while (step && tutorStepDone(step, g)) {
     tutorReached(tutor.step + 1);
-    step = TUTOR_STEPS[tutor.step];
+    step = tutor.steps[tutor.step];
   }
   if (step && tutor.turns == null) tutor.turns = g.turns; // (where the step began: see tutorTurnPassed)
   return step || null;
 }
 /** A tap moves a "tap" step on (not one that came with the step itself: a double-tap would skip a lesson unread). */
 const TUTOR_TAP_GUARD_MS = 350;
-function onTutorTap() {
-  const step = TUTOR_STEPS[tutor.step];
-  if (!step || tutorKind(step) !== "tap") return;
-  if (performance.now() - tutor.shownAt < TUTOR_TAP_GUARD_MS) return;
+function onTutorTap(event) {
+  const step = tutor.steps[tutor.step];
+  if (!step || performance.now() - tutor.shownAt < TUTOR_TAP_GUARD_MS) return;
+  // (a button in the bubble: the house rules taken up, or put off)
+  // (the leave door on a lesson's card: out to the game's results, the lesson kept to come back to)
+  const act = event?.target?.closest?.("[data-tutor-act]")?.dataset.tutorAct;
+  if (act) return act === "pause" ? lessonGo(null, { pause: true }) : lessonGo(act === "learn" ? 0 : null);
+  if (tutorKind(step) !== "tap") return;
   step.after?.();
+  // (a lesson's last word goes on to the next lesson, which the table then deals: the coach
+  // stays where it is until it has)
+  if (step.next) return;
   tutorReached(tutor.step + 1);
   renderTutor();
 }
@@ -4492,7 +4927,8 @@ function renderTutor() {
   // a "do" step the player has strayed from (flipped a card instead of swapping, say): the coach
   // steps aside, and the table's own small prompt says what can be done, until the turn is played
   const strayed = kind === "do" && !!step.phases && !step.phases.includes(g.phase);
-  const showing = !!step && !strayed;
+  // (a choice the table asks for in a dialog of its own, as a Beggars guess: the coach steps aside)
+  const showing = !!step && !strayed && !step.modal;
   layer.hidden = !showing;
   board.el.classList.toggle("tutoring", showing);
   if (!showing) {
@@ -4503,15 +4939,24 @@ function renderTutor() {
   // a move staged, waiting on Confirm: the coach points at that
   const staged = kind === "do" && !!board.staged;
   const text = staged ? tutorStagedText(step, g) : step.text(g);
-  const foot = kind === "do" ? "" : kind === "wait" ? "Golfbot is thinking…" : step.last ? "Tap anywhere to play on" : "Tap anywhere to continue";
-  layer.classList.toggle("pass", kind !== "tap"); // (the table takes the taps while there is something to do on it)
-  const html = `${step.title ? `<h3>${e(step.title)}</h3>` : ""}${step.values ? tutorValuesHtml() : ""}<p>${e(text || "")}</p>${foot ? `<small>${foot}</small>` : ""}`;
-  patch("tutor", layer.querySelector(".tutor-bubble"), `${tutor.step}|${html}`, html);
+  const foot = step.foot ?? (kind === "do" || kind === "choice" ? "" : kind === "wait" ? "Golfbot is thinking…" : step.last ? "Tap anywhere to play on" : "Tap anywhere to continue");
+  layer.classList.toggle("pass", kind === "do" || kind === "wait"); // (the table takes the taps while there is something to do on it)
+  const quit = step.quit ? `<button type="button" class="close-btn c-fw" data-leave>${icon("rectangle.portrait.and.arrow.right", 30)}<span>Quit</span></button>` : "";
+  const buttons = step.buttons
+    ? `<div class="tutor-actions${quit ? " summary-actions closed-actions" : ""}">${quit}${step.buttons.map(([act, color, label, symbol]) => `<button type="button" class="btn ${color}${quit ? " summary-main" : ""}" data-tutor-act="${act}">${symbol ? tilted(symbol, 28) : ""}<span>${e(label)}</span></button>`).join("")}</div>`
+    : "";
+  // (a lesson's card: a close mark on its top right corner, as the label is on its top left)
+  const door = step.door ? `<button type="button" class="tutor-door" data-tutor-act="pause" aria-label="Leave the house rules for now">${icon("xmark.circle.fill", 30, { key: "tutor-door" })}</button>` : "";
+  const html = `${step.label ? `<span class="tutor-label">${e(step.label)}</span>` : ""}${door}${step.title ? `<h3>${e(step.title)}</h3>` : ""}${step.values ? tutorValuesHtml() : ""}<p>${e(text || "")}</p>${buttons}${foot ? `<small>${foot}</small>` : ""}`;
+  // what the card says, which is what makes it the same card or a new one (not its html: an
+  // icon's idle drift is timed from when it is drawn, so the same card is never the same html)
+  const said = JSON.stringify([step.label, step.title, text, foot, step.buttons, !!step.door, !!step.quit, !!step.values]);
+  patch("tutor", layer.querySelector(".tutor-bubble"), `${tutor.step}|${said}`, html);
   // (looked up afresh each time the coach is placed: buttons come and go, and cards are on the move)
   tutor.spot = staged ? () => [tutorEl("[data-confirm]")] : () => step.spot?.(state.game) || [];
   // what the coach says is the scene: a new one is put in its place at once, and the same
   // one said again keeps the place it has
-  const scene = `${tutor.key}|${tutor.step}|${html}`;
+  const scene = `${tutor.key}|${tutor.step}|${said}`;
   const fresh = scene !== tutor.scene;
   tutor.scene = scene;
   if (fresh) tutor.shownAt = performance.now();

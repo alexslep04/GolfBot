@@ -76,7 +76,15 @@ class DeckServerTests(unittest.TestCase):
         mine = self.host.get('/api/flags').json()
         self.assertEqual(mine['earned'], sorted(flags.FLAGS))
         self.assertEqual(set(mine['emotes']), set(flags.FLAG_EMOTES))
-        self.assertEqual(set(mine['cards']), set(flags.FLAG_CARDS))
+        # (every design there is, but of the puzzle cards only the one that is this player's own)
+        self.assertEqual(set(mine['cards']), (set(flags.FLAG_CARDS) - set(flags.CARD_SETS['puzzle'])) | {mine['puzzle_card']})
+        # (a puzzle card is worn only on the card that is theirs: another is turned away)
+        own = mine['puzzle_card']
+        other = next(design for design in flags.CARD_SETS['puzzle'] if design != own)
+        card = lambda design: design.split('-')[1].upper()
+        self.host.post('/api/deck', json={'choices': {card(own): own, card(other): other}})
+        worn = server.snapshot(self.room, next(iter(self.room.seats)))['skins'][0]
+        self.assertEqual({key: design for key, design in worn.items() if design.startswith('puzzle-')}, {card(own): own})
         self.assertEqual(set(mine['progress'].values()), {100})
         # (so a flag's emote and its card design are theirs to use)
         emote = next(iter(flags.FLAG_EMOTES))

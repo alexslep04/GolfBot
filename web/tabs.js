@@ -1357,7 +1357,11 @@ async function homeClick(button, data, event) {
     // pressed before the mode is out, it says how long there is to go)
     const out = raceWindowNow();
     if ("raceJoin" in data && raceWaiting()) await leaveRace();
+    // (not out yet: what it is, and how long to go; gone: so said)
+    else if (!out.open && "raceJoin" in data && !out.over) ltmIntroSheet("race");
     else if (!out.open) toast(out.over ? "Puzzle Rush has ended." : `Puzzle Rush unlocks in ${raceUnlockWords(out.opensIn)}.`);
+    // (from Start a Game: what it is, first, until that is switched off; "Race again" goes straight in)
+    else if ("raceJoin" in data && ltmIntroWanted("race")) ltmIntroSheet("race");
     else await joinRace();
     return true;
   }
@@ -1373,6 +1377,18 @@ async function homeClick(button, data, event) {
   if ("puzzleIntroSkip" in data) {
     setPref("puzzleIntroHidden", puzzleIntroHiddenToday() ? "" : homeData.puzzle?.day || "");
     button.outerHTML = puzzleIntroToggle();
+    return true;
+  }
+  if ("ltmIntroSkip" in data) {
+    const pref = LTM_INTRO[data.ltmIntroSkip]?.pref;
+    if (pref) setPref(pref, !prefs[pref]);
+    button.outerHTML = ltmIntroToggle(data.ltmIntroSkip);
+    return true;
+  }
+  if ("ltmPlay" in data) {
+    closeSheet();
+    if (data.ltmPlay === "race") await joinRace();
+    else await joinQueue(data.ltmPlay);
     return true;
   }
   if ("puzzlePlay" in data) {
@@ -1565,7 +1581,7 @@ async function startPuzzle() {
 }
 const puzzleIntroHiddenToday = () => !!homeData.puzzle && prefs.puzzleIntroHidden === homeData.puzzle.day;
 const puzzleIntroToggle = () =>
-  prefRow("puzzleIntroSkip", "eye.fill", "Hide this sheet for today", onOff(puzzleIntroHiddenToday()), puzzleIntroHiddenToday()).replace('data-pref="puzzleIntroSkip"', "data-puzzle-intro-skip");
+  prefRow("puzzleIntroSkip", "eye.fill", "Don't show again today", onOff(puzzleIntroHiddenToday()), puzzleIntroHiddenToday()).replace('data-pref="puzzleIntroSkip"', "data-puzzle-intro-skip");
 function puzzleIntroSheet(info) {
   openSheet(`<section class="sheet c-fw puzzle-intro" role="dialog" aria-modal="true" aria-label="Daily Puzzle #${info.number}">
     <div class="sheet-head"><h2>Daily Puzzle #${info.number}</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
@@ -1573,6 +1589,73 @@ function puzzleIntroSheet(info) {
       ${todaysPuzzleHtml(info.theme, { card: false })}
       <div class="menu-list">${puzzleIntroToggle()}</div>
       <button type="button" class="btn c-p1 solve-btn" data-puzzle-play>${tilted("puzzlepiece.fill", 30)}<span>Play puzzle</span>${tilted("puzzlepiece.fill", 30, { mirror: true })}</button>
+    </div>
+  </section>`);
+}
+/* ---------- before a limited-time mode: what it is ----------
+   The first time a limited-time mode is played (and every time after, until it is switched
+   off), a sheet says briefly what it is and how long it is here for, with a button to play
+   it ("Play Puzzle Rush!") and a "Don't show again" switch (prefs.raceIntroHidden and
+   prefs.draftIntroHidden, kept with the other settings). Its color is the limited-time
+   modes' dark blue, as their buttons are. */
+const LTM_INTRO = {
+  race: {
+    name: "Puzzle Rush",
+    symbol: "flag.pattern.checkered",
+    pref: "raceIntroHidden",
+    lines: [
+      "Race other players through the same puzzles for one minute.",
+      "Each puzzle is one move: the best move earns 3 points, the next-best two earn 1. Most points when time runs out wins.",
+    ],
+    left: () => racePillHtml(),
+    window: () => raceWindowNow(),
+  },
+  draft: {
+    name: "Rule Draft",
+    symbol: "rectangle.stack.fill",
+    pref: "draftIntroHidden",
+    lines: [
+      "Casual games against another player, with the rules drafted before each one.",
+      "You're shown six rules, two at a time: keep one of each two. Every rule either of you keeps is in play. You have 60 seconds to draft.",
+    ],
+    left: () => draftPillHtml(),
+    window: () => draftWindowNow(),
+  },
+};
+/** Whether a limited-time mode's sheet comes up before it is played. */
+const ltmIntroWanted = (mode) => !!LTM_INTRO[mode] && !prefs[LTM_INTRO[mode].pref];
+const ltmIntroToggle = (mode) => {
+  const hidden = !!prefs[LTM_INTRO[mode].pref];
+  return prefRow(LTM_INTRO[mode].pref, "eye.fill", "Don't show again", onOff(hidden), hidden).replace(`data-pref="${LTM_INTRO[mode].pref}"`, `data-ltm-intro-skip="${mode}"`);
+};
+/** How long until a limited-time mode unlocks, in its largest unit ("4 hrs", "20 mins"; the pill over it has the exact countdown). */
+function ltmUnlockShort(seconds) {
+  const whole = Math.max(0, Math.ceil(seconds));
+  const hours = Math.floor(whole / 3600),
+    mins = Math.ceil((whole % 3600) / 60);
+  if (hours) return `${hours} ${hours === 1 ? "hr" : "hrs"}`;
+  return mins > 1 ? `${mins} mins` : "a minute";
+}
+/**
+ * The sheet for a limited-time mode: what it is, and Play. Before it is out (its button
+ * locked), the same, with how long there is to go where its days left would be, and in
+ * Play's place a button that can't be pressed saying when it unlocks (and no switch: it
+ * is shown whenever the locked button is pressed, as that is all there is to see).
+ */
+function ltmIntroSheet(mode) {
+  const ltm = LTM_INTRO[mode];
+  const out = ltm.window();
+  const locked = !out.open && out.opensIn > 0;
+  const left = ltm.left();
+  const play = locked
+    ? `<button type="button" class="btn c-s5 solve-btn" disabled>${tilted("lock.fill", 30)}<span>Unlocks in ${e(ltmUnlockShort(out.opensIn))}</span>${tilted("lock.fill", 30, { mirror: true })}</button>`
+    : `<div class="menu-list">${ltmIntroToggle(mode)}</div>
+      <button type="button" class="btn c-s5 solve-btn" data-ltm-play="${mode}">${tilted(ltm.symbol, 30)}<span>${padTag("y")}Play ${e(ltm.name)}!</span>${tilted(ltm.symbol, 30, { mirror: true })}</button>`;
+  openSheet(`<section class="sheet c-fw ltm-intro" role="dialog" aria-modal="true" aria-label="${e(ltm.name)}">
+    <div class="sheet-head"><h2>${e(ltm.name)}</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
+    <div class="stack">
+      <section class="panel c-s5"><h2>${tilted(ltm.symbol, 26)} A limited-time mode</h2>${ltm.lines.map((line) => `<p>${e(line)}</p>`).join("")}<p class="ltm-left"><span class="flag-new race-limited c-p2">${left}</span></p></section>
+      ${play}
     </div>
   </section>`);
 }
@@ -2062,7 +2145,7 @@ function startGameHtml() {
       ${mode('data-queue-toggle="quick"', needsSite("c-s4"), "bolt.fill", "Quick Play", queuedIn("quick") ? e(queueLabel()) : QUICK_PLAY_SUB, `<span id="quick-count" class="badge" hidden></span>`, "quick-sub")}
       ${mode('data-nav="solo"', playsHere("c-p2"), "dumbbell.fill", "Play Solo", "")}
       ${mode("data-rule-puzzles", playsHere("c-p4"), "puzzlepiece.fill", "Play Puzzles", "")}
-      ${draftWindowNow().over ? "" : mode('data-queue-toggle="draft"', `${needsSite("c-s6")} race-mode draft-mode${draftWindowNow().open ? "" : " locked"}`, "rectangle.stack.fill", "Rule Draft", queuedIn("draft") ? e(queueLabel()) : DRAFT_SUB, `<span class="flag-new race-limited c-p2" data-draft-pill>${draftPillHtml()}</span><span id="draft-count" class="badge" hidden></span>`, "draft-sub")}
+      ${draftWindowNow().over ? "" : mode('data-queue-toggle="draft"', `${needsSite("c-s5")} race-mode draft-mode${draftWindowNow().open ? "" : " locked"}`, "rectangle.stack.fill", "Rule Draft", queuedIn("draft") ? e(queueLabel()) : DRAFT_SUB, `<span class="flag-new race-limited c-p2" data-draft-pill>${draftPillHtml()}</span><span id="draft-count" class="badge" hidden></span>`, "draft-sub")}
       ${raceWindowNow().over ? "" : mode("data-race-join", `${needsSite("c-s5")} race-mode${raceWindowNow().open ? "" : " locked"}`, "flag.pattern.checkered", "Puzzle Rush", raceSub(), `<span class="flag-new race-limited c-p2" data-race-pill>${racePillHtml()}</span><span id="race-count" class="badge" hidden></span>`, "race-sub")}
       ${document.documentElement.dataset?.debug !== undefined ? mode("data-debug-bots", needsSite("c-fw"), "ladybug.fill", "Debug Table", "You and seven bots") : ""}
     </div>
@@ -2586,7 +2669,9 @@ try {
   if (Array.isArray(kept)) deckSeen = new Set(kept);
 } catch {}
 /** The designs a flag unlocks that are yours (never a debug server's own, which no flag gives). */
-const unlockedSkins = () => CARD_SKINS.filter((skin) => FLAG_LOCKED.card.includes(skin.id) && flagUnlocked("card", skin.id)).map((skin) => skin.id);
+/** Whether Your Deck offers a design: every one but the puzzle cards, of which only the one that is yours. */
+const deckOffers = (skin) => !skin.puzzle || skin.id === myFlags.puzzle_card;
+const unlockedSkins = () => CARD_SKINS.filter((skin) => deckOffers(skin) && FLAG_LOCKED.card.includes(skin.id) && flagUnlocked("card", skin.id)).map((skin) => skin.id);
 /** The designs unlocked and not yet seen in Your Deck. */
 const newSkins = () => (deckSeen ? unlockedSkins().filter((id) => !deckSeen.has(id)) : []);
 function keepDeckSeen() {
@@ -2696,19 +2781,19 @@ function deckHtml() {
     const plural = SUIT_NAME[suit][0].toUpperCase() + SUIT_NAME[suit].slice(1);
     const cards = DECK_LABELS.map((label) => {
       const skin = equippedSkin(label + suit);
-      const others = CARD_SKINS.some((one) => one.card === label + suit && flagUnlocked("card", one.id));
+      const others = CARD_SKINS.some((one) => one.card === label + suit && deckOffers(one) && flagUnlocked("card", one.id));
       return deckCardHtml(label, suit, skin, { key: skin ? skin.id : `classic:${label}${suit}`, swappable: others });
     }).join("");
     // (what waits in the box: every design of this suit not being worn, and the ordinary
     // face of each card wearing one)
     const spare = DECK_LABELS.flatMap((label) => {
       const worn = equippedSkin(label + suit);
-      const free = CARD_SKINS.filter((skin) => skin.card === label + suit && skin !== worn && flagUnlocked("card", skin.id)).map((skin) => deckCardHtml(label, suit, skin, { button: true, key: skin.id }));
+      const free = CARD_SKINS.filter((skin) => skin.card === label + suit && skin !== worn && deckOffers(skin) && flagUnlocked("card", skin.id)).map((skin) => deckCardHtml(label, suit, skin, { button: true, key: skin.id }));
       return worn ? [deckCardHtml(label, suit, null, { button: true, key: `classic:${label}${suit}` }), ...free] : free;
     });
     // (after them, face down under a lock, each design a flag has yet to unlock)
     const locked = DECK_LABELS.flatMap((label) =>
-      CARD_SKINS.filter((skin) => skin.card === label + suit && FLAG_LOCKED.card.includes(skin.id) && !flagUnlocked("card", skin.id)).map((skin) => deckLockedHtml(label, suit, skin)));
+      CARD_SKINS.filter((skin) => skin.card === label + suit && deckOffers(skin) && FLAG_LOCKED.card.includes(skin.id) && !flagUnlocked("card", skin.id)).map((skin) => deckLockedHtml(label, suit, skin)));
     return `<section class="deck-suit suit-${suit}">
       <h2 class="deck-suit-head">${tilted(SUIT_ICON[suit], 26, { key: `deck:${suit}`, tilt: [-6, 4, -4, 6][i] })}<span>${e(plural)}</span></h2>
       <div class="deck-grid">${cards}</div>
@@ -3081,6 +3166,19 @@ const FLAGS = [
   { name: "Masked Bandit", atEnd: true, added: "2026-12-14", reward: "card", skin: "raccoon-js", skins: ["raccoon-js", "raccoon-jc", "raccoon-jh", "raccoon-jd"], rewardName: "4 Jack Card Skins", detail: "Activate J-J 30 times in PvP games." },
   // (its card stands for all four it unlocks: the Kings as bucks, in Your Deck)
   { name: "A buck or two", atEnd: true, added: "2026-12-14", reward: "card", skin: "buck-ks", skins: ["buck-ks", "buck-kc", "buck-kh", "buck-kd"], rewardName: "4 King Card Skins", detail: "Stack a King and a 2 in the same column 30 times in PvP games." },
+  { name: "Ace of Clubs", atEnd: true, added: "2026-12-15", reward: "card", skin: "club-ac", rewardName: "Ace of Clubs Card Skin", detail: "Play 50 hours of Golf." },
+  // (its card is the one that is yours: a card picked for each player, the server's pick)
+  {
+    name: "Puzzle Master",
+    atEnd: true,
+    added: "2026-12-15",
+    reward: "card",
+    get skin() {
+      return myFlags.puzzle_card || "puzzle-as";
+    },
+    rewardName: "Puzzle Card Skin",
+    detail: "Get or tie for first place on the Daily Puzzle on 3 different days.",
+  },
 ];
 /*
  * A flag is new for a week from the day it was added (`added`, above: the day it shipped).

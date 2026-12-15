@@ -1,0 +1,31 @@
+<svg width="88" height="123" viewBox="0 0 88 123" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<!-- The Ace of Clubs flag's design (make_card_faces.py, ART): the golf club exactly as the Figma mock-up
+     (Frame 202) has it, in the card's paper, outlined in its ink (4 units, outside its edge: as thick as the card's own border), with the mock-up's hard shadow (down and to
+     the right) and Figma's texture effect (the rough edge every card's picture has: the same noise as theirs).
+     The mock-up's card leans 0.6 degrees, its top left corner at (1.78809, 0.333374): undone here, so the club
+     sits on the upright card where it sat on that one. Drawn in each color a club comes in (make_card_faces.py,
+     ART_COLORS: its ink #333333 and paper #E8E8E8 swapped for each card's own); cut off under the border
+     there, as the mock-up cuts it at the card's edge and draws the border over it. -->
+<defs>
+<filter id="club-texture" x="-20" y="-20" width="128" height="163" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feTurbulence type="fractalNoise" baseFrequency="0.5 0.5" numOctaves="3" seed="5511"/>
+<feDisplacementMap in="SourceGraphic" scale="1" xChannelSelector="R" yChannelSelector="G"/></filter>
+<filter id="club-shadow" x="-20" y="-20" width="128" height="163" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dx="3" dy="3"/><feComposite in2="hardAlpha" operator="out"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0" result="shadow"/>
+<feMerge><feMergeNode in="shadow"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<path id="stroke8_281_360" d="M68.1262 38.8904C71.5141 33.7589 71.4498 24.8471 68.1033 19.851C64.7569 14.8549 56.1012 16.037 54.461 20.2218C53.2647 23.2742 57.6042 31.1877 60.334 35.6886C61.5982 37.773 61.9588 40.3055 60.8243 42.4632C60.0552 43.9261 58.9611 45.7671 57.4522 47.8348L56.7153 48.8444L55.9783 49.8541C48.2486 60.1491 25.1174 90.4496 25.1174 90.4496L28.8143 93.1473C28.8143 93.1473 46.9463 68.3526 58.8219 51.9291L59.5542 50.916L60.2864 49.9029C64.274 44.3792 67.2665 40.1925 68.1262 38.8904Z"/>
+<path id="stroke9_281_360" d="M26.8185 94.1867L24.7373 92.668C23.845 92.0169 22.5939 92.2124 21.9428 93.1047L1.90112 120.569C1.25002 121.462 1.44552 122.713 2.3378 123.364L4.41902 124.883C5.31129 125.534 6.56242 125.338 7.21352 124.446L27.2552 96.9812C27.9063 96.089 27.7108 94.8378 26.8185 94.1867Z"/>
+</defs>
+<g filter="url(#club-texture)"><g filter="url(#club-shadow)"><g transform="rotate(-0.6) translate(-1.78809 -0.333374)">
+<use xlink:href="#stroke8_281_360" fill="#E8E8E8"/>
+<use xlink:href="#stroke9_281_360" fill="#E8E8E8"/>
+<mask id="stroke10_281_360" maskUnits="userSpaceOnUse" x="-38.4944" y="4.16772" width="146.155" height="131.148" fill="black">
+<rect fill="white" x="-38.4944" y="4.16772" width="146.155" height="131.148"/>
+<use xlink:href="#stroke8_281_360"/>
+<use xlink:href="#stroke9_281_360"/>
+</mask>
+<g mask="url(#stroke10_281_360)" style="stroke:#333333;stroke-width:8;stroke-linejoin:round"><use xlink:href="#stroke8_281_360"/><use xlink:href="#stroke9_281_360"/></g>
+</g></g></g>
+</svg>

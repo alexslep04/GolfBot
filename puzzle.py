@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from game import RULE_OPTIONS, GolfGame, rules_from
+from game import ABILITY_RULES, RULE_OPTIONS, GolfGame, rules_from
 from match_settings import HOUSE_KEYS
 
 # puzzle #1 is the first day there was one
@@ -56,7 +56,9 @@ class Theme:
     face_up: tuple  # the cards each it may start with face up
 
 
-ALL_RULES = frozenset(key for key, _ in RULE_OPTIONS)
+# (every rule but those that hand a player a choice of their own, a swap, lock, peek or burn
+# that a puzzle's hand has no turn for)
+ALL_RULES = frozenset(key for key, _ in RULE_OPTIONS if key not in ABILITY_RULES)
 EVERY_PUZZLE = frozenset({"royal_pairs"})  # rules in every puzzle, on top of its theme's
 THEMES = (
     Theme("royal_court", "Royal Court", "Jacks and Queens earn swaps; Kings and Queens score by color",
@@ -316,6 +318,19 @@ class PuzzleScores:
                 mine["count"], mine["at"] = run, at
             if need and run >= need and mine["reached"] is None:
                 mine["reached"] = at
+        return found
+
+    def top_days(self, before, player=None):
+        """The days before `before` (each one over, so its first place can no longer change) on
+        which each player finished first, or tied first: {player: [day, ...], oldest first}."""
+        where, params = (' AND m.player=?', (player,)) if player is not None else ('', ())
+        with self.lock:
+            rows = self.db.execute('SELECT m.player, m.day FROM puzzle_margins m JOIN (SELECT day, MAX(best) AS top FROM puzzle_margins '
+                                   'WHERE best IS NOT NULL GROUP BY day) t ON m.day = t.day AND m.best = t.top '
+                                   f'WHERE m.day < ?{where} ORDER BY m.player, m.day', (before.isoformat(), *params)).fetchall()
+        found = {}
+        for who, day in rows:
+            found.setdefault(who, []).append(date.fromisoformat(day))
         return found
 
     def last_seen(self, player):

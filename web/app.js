@@ -48,6 +48,15 @@ const RULE_SHORT = {
   poisoned_card: "Poison",
   suited_rows: "Suited rows",
   all_in_color: "All in",
+  socialism: "Socialism",
+  capitalism: "Capitalism",
+  colorblind: "Colorblind",
+  interlocking_tens: "Locking 10s",
+  peeking_nines: "Peeking 9s",
+  burn_card: "Burn",
+  v3: "V3",
+  royal_rows: "Royal rows",
+  v_color: "V-Color",
 };
 const POPULAR_RULES = [
   "royal_pairs",
@@ -57,7 +66,8 @@ const POPULAR_RULES = [
   "ripped_five",
   "poisoned_card",
 ];
-const NEW_RULES = ["angel_numbers"];
+// (marked NEW where rules are picked for a game: the rules added in 1.6.1)
+const NEW_RULES = ["socialism", "capitalism", "colorblind", "interlocking_tens", "peeking_nines", "burn_card", "v3", "royal_rows", "v_color"];
 
 /* ---------- emotes ---------- */
 const emoteNames = {
@@ -819,6 +829,7 @@ let presenceState = {
   },
   presenceBusy = false,
   queueSizeSeen, // the queue's size at the last presence update (none before the first)
+  casualSizesSeen = null, // the casual queues' sizes then: {quick, draft, race} (see casualJoinedToast)
   socialMode = null,
   socialSignature = "";
 const dismissedInvites = new Set();
@@ -1179,14 +1190,16 @@ window.addEventListener("resize", () => {
 function queuePillHtml(queue, compact = false) {
   const offer = queue.status === "offer";
   const draft = queue.mode === "draft";
-  // (Rule Draft is Quick Play's games, with the rules drafted: its pill is Quick Play's, in lavender)
+  // (Rule Draft is Quick Play's games, with the rules drafted; a limited-time mode, as Puzzle
+  // Rush is, its pill is Puzzle Rush's, in the same dark blue)
   const quick = queue.mode === "quick" || draft;
   const race = queue.mode === "race";
+  const ltm = race || draft;
   const name = queueModeName(queue);
   // (each queue's pill in the color of its button in Start a Game: Ranked's yellow, Quick Play's
-  // orange, the Puzzle Rush's blue)
-  const color = draft ? "c-s6" : quick ? "c-s4" : race ? "c-s5" : "c-p3";
-  const tint = draft ? " quick draft" : quick ? " quick" : race ? " race" : "";
+  // orange, the limited-time modes' dark blue)
+  const color = ltm ? "c-s5" : quick ? "c-s4" : "c-p3";
+  const tint = ltm ? " race" : quick ? " quick" : "";
   const leave = `<button type="button" class="act side-act queue-leave" ${race ? "data-race-leave" : "data-queue-leave"} aria-label="Leave the ${name} queue"><span class="act-ico">${icon("rectangle.portrait.and.arrow.right", 24, { sw: 3.4 })}</span><span class="side-label">Leave</span></button>`;
   if (offer && !compact) {
     // (a Quick Play match: casual games for as long as you both like, rather than a series)
@@ -1446,6 +1459,7 @@ async function pollPresence() {
   presenceBusy = true;
   try {
     const queued = queueSizeSeen;
+    const casualBefore = casualSizesSeen;
     const quiet = quietOffer();
     presenceState = await api("/api/presence", "POST", {
       username: name(),
@@ -1455,6 +1469,8 @@ async function pollPresence() {
     });
     queueSizeSeen = presenceState.queue_size;
     if (queued !== undefined && queueSizeSeen > queued) queueJoinedToast();
+    casualSizesSeen = { quick: presenceState.quick_queue_size, draft: presenceState.draft_queue_size, race: presenceState.race_waiting };
+    if (casualBefore) casualJoinedToast(casualBefore, casualSizesSeen);
     // a display name changed on another device follows you here
     if (session.account && presenceState.username && presenceState.username !== session.username)
       saveName(presenceState.username);
@@ -1492,6 +1508,23 @@ async function pollPresence() {
   } finally {
     presenceBusy = false;
   }
+}
+/**
+ * The casual queues' notifications (Quick Play, Rule Draft, Puzzle Rush), with Golf open:
+ * a toast when one of them grows, as Ranked's has (see queueJoinedToast); the first that
+ * grew, if more than one did at once.
+ */
+const CASUAL_TOASTS = {
+  quick: "Someone joined Quick Play. Tap Quick Play to play them.",
+  draft: "Someone joined Rule Draft. Tap Rule Draft to play them.",
+  race: "Someone is waiting for a Puzzle Rush. Tap Puzzle Rush to race them.",
+};
+function casualJoinedToast(before, after) {
+  if (!alertsWanted(prefs).casual || document.visibilityState !== "visible") return;
+  if (presenceState.queue?.status !== "off" || (typeof raceWaiting === "function" && raceWaiting())) return;
+  if (page === "room" && state && !state.solo && state.status !== "closed") return;
+  const grew = Object.keys(CASUAL_TOASTS).find((mode) => (after[mode] || 0) > (before[mode] || 0));
+  if (grew) toast(CASUAL_TOASTS[grew]);
 }
 /** Ranked queue notifications, with Golf open: a toast when someone joins the
  * queue, unless you are in it yourself or playing someone. */
@@ -1818,14 +1851,15 @@ function prefsHtml() {
     );
   return `<h3>Preferences</h3><div class="menu-list" data-prefs>${rows.join("")}</div>`;
 }
-/* ---------- turn and Ranked queue notifications ----------
+/* ---------- turn and queue notifications ----------
    The Notifications page has one switch for them all and one for each kind;
    a kind is sent only while both its switch and the main one are on.
    With turn notifications on, the server pushes a "your turn" notification
    (which also buzzes phones that allow it) whenever your turn comes while Golf
    is in the background. With Ranked queue notifications on, it pushes one when
    someone joins the Ranked queue while you are away (at most every ten
-   minutes), and an open page shows a toast instead. Both share this browser's
+   minutes), and an open page shows a toast instead; the casual queues' (Quick
+   Play, Rule Draft, Puzzle Rush) have a switch of their own, and work the same. Both share this browser's
    one push subscription, which tells the server which of the two it wants. */
 const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 function pushKeyBytes(key) {
@@ -1847,6 +1881,7 @@ async function subscribeAlerts(ask, wanted = alertsWanted(prefs)) {
     subscription: subscription.toJSON(),
     turn: !!wanted.turn,
     queue: !!wanted.queue,
+    casual: !!wanted.casual,
     records: !!wanted.records,
     invites: !!wanted.invites,
     drops: !!wanted.drops,
@@ -1877,7 +1912,7 @@ async function buzzTurnNotification() {
   } catch {}
 }
 /** Which notifications these switches send: a kind only while the main switch is on too. */
-const ALERT_KINDS = { turnAlerts: "turn", queueAlerts: "queue", recordAlerts: "records", inviteAlerts: "invites", dropAlerts: "drops" };
+const ALERT_KINDS = { turnAlerts: "turn", queueAlerts: "queue", casualAlerts: "casual", recordAlerts: "records", inviteAlerts: "invites", dropAlerts: "drops" };
 const alertsWanted = (choice) =>
   Object.fromEntries(Object.entries(ALERT_KINDS).map(([pref, kind]) => [kind, !!(choice.alerts && choice[pref])]));
 const anyAlertWanted = (choice) => Object.values(alertsWanted(choice)).some(Boolean);
@@ -1912,6 +1947,7 @@ function alertsHtml() {
     ${prefRow("alerts", "bell.fill", "Notifications", onOff(prefs.alerts), !!prefs.alerts)}
     ${prefRow("turnAlerts", "hand.tap.fill", "Your turn", onOff(prefs.turnAlerts), !!prefs.turnAlerts && !off, undefined, off)}
     ${prefRow("queueAlerts", "sparkles", "Someone joins Ranked", onOff(prefs.queueAlerts), !!prefs.queueAlerts && !off, undefined, off)}
+    ${prefRow("casualAlerts", "bolt.fill", "Someone joins Quick Play or an LTM", onOff(prefs.casualAlerts), !!prefs.casualAlerts && !off, undefined, off)}
     ${prefRow("inviteAlerts", "person.fill.badge.plus", "Friend invites", onOff(prefs.inviteAlerts), !!prefs.inviteAlerts && !off, undefined, off)}
     ${prefRow("recordAlerts", "trophy.fill", "Records won or lost", onOff(prefs.recordAlerts), !!prefs.recordAlerts && !off, undefined, off)}
     ${prefRow("dropAlerts", "calendar", "New splits & limited-time modes", onOff(prefs.dropAlerts), !!prefs.dropAlerts && !off, undefined, off)}
@@ -1998,8 +2034,7 @@ function howToPlayButton(puzzle = false, color = "c-p1") {
     : `<button type="button" class="btn ${color}" data-nav="rules">${tilted("list.bullet.clipboard.fill", 26)} How to play</button>`;
 }
 /**
- * What Settings offers: the pages (and the Tutorial, to play again: its button on the home
- * screen goes once it is done), the preferences, the controller's buttons and the note
+ * What Settings offers: the pages, the preferences, the controller's buttons and the note
  * at the end. A table's menu (see gameMenuSheet) has its own actions and How to play above
  * the preferences and none of the other pages (pages: false): they are a tap away from the
  * home screen, and only crowd a menu opened in the middle of a game.
@@ -2011,7 +2046,6 @@ function settingsBodyHtml({ resume = true, pages = true } = {}) {
       <button type="button" class="btn c-p3" data-nav="history">${tilted("clock.arrow.circlepath", 26)} Match history</button>
       <button type="button" class="btn c-p2" data-nav="notifications">${tilted("bell.fill", 26)} Notifications</button>
       <button type="button" class="btn c-p4" data-nav="patches">${tilted("newspaper.fill", 26)} Patch notes</button>
-      <button type="button" class="btn c-s4" data-tutorial-start>${tilted("hand.tap.fill", 26)} ${(prefs.tutorial || 0) > 0 ? "Replay tutorial" : "Play tutorial"}</button>
       <a class="btn c-fw" href="privacy">${tilted("lock.fill", 26)} Privacy</a>
     </div>` : ""}
     ${prefsHtml()}
@@ -2023,8 +2057,10 @@ function todaysPuzzleHtml(theme = {}, { card = true } = {}) {
   const body = (text) => `<p>${text}</p>`;
   const rules = (theme.rules || []).map((key) => catalog.find((rule) => rule.key === key)).filter(Boolean);
   const text = `${body(`<b>${e(theme.name || "Daily Puzzle")}</b>${theme.blurb ? `: ${e(theme.blurb)}` : ""}.`)}${body(`${theme.face_up ?? 2} of your cards start face up. Everyone plays the same deal, and a new one comes at midnight.`)}${card ? "" : body("Turning your last card face up ends the hand at once, however many moves are left.")}${rules.length ? `${body("Rules in play:")}<ul class="rules-in-play">${rules.map((rule) => `<li><b>${e(rule.name)}</b></li>`).join("")}</ul>` : body("No optional rules: base scoring only.")}`;
-  // (or, without the card, as the sheet's own text: there, with what is different at a puzzle's table)
-  if (!card) return `<div class="puzzle-intro-text">${text}<p class="puzzle-intro-note">Previewing point values before confirming moves is disabled... do the math and figure out the best move!</p></div>`;
+  // (or, for the sheet before it: a card as the limited-time modes' sheets have, in blue with the
+  // puzzle's own piece, and what is different at a puzzle's table under it)
+  if (!card)
+    return `<section class="panel c-p1 puzzle-intro-text"><h2>${tilted("puzzlepiece.fill", 26)} Today's puzzle</h2>${text}<p class="puzzle-intro-note">Previewing point values before confirming moves is disabled... do the math and figure out the best move!</p></section>`;
   return card ? `<section class="panel c-p2"><h2>${tilted("calendar", 26)} Today's puzzle</h2>${text}</section>` : `<div class="puzzle-intro-text">${text}</div>`;
 }
 /** How rule puzzles are played and marked, and the rule this one is about: from its own table. */
@@ -2317,10 +2353,13 @@ function voidOfferButton() {
    Debug servers only. The tools change the table on the server, which then
    never records that game's result. */
 const DEBUG = document.documentElement.dataset?.debug !== undefined;
-let debugTool = null; // "flip" (god mode) or "edit" (suit and value), while one is on
+let debugTool = null; // "flip" (god mode), "edit" (suit and value), "burn" or "lock", while one is on
 const DEBUG_TOOLS = {
   flip: ["God mode", "Tap a card to flip it"],
   edit: ["Change a card", "Tap a card to pick its suit and value"],
+  // (Burn a card's burn and Interlocking 10s' lock, on any card, whatever the rules in play)
+  burn: ["Burn a card", "Tap a card or the discard to burn it"],
+  lock: ["Lock a card", "Tap a card or the discard to lock it (again to unlock)"],
 };
 function debugMenuHtml() {
   if (!DEBUG || !state?.game || state.spectator) return "";
@@ -2329,7 +2368,9 @@ function debugMenuHtml() {
   return `<p class="hint dark debug-label">Debug</p>
       ${tools ? `<button type="button" class="btn c-p2" data-debug-end>${tilted("flag.pattern.checkered", 26)} End game: flip all cards</button>
       <button type="button" class="btn c-p1" data-debug-tool="flip">${tilted("sparkles", 26)} God mode: flip any card</button>
-      <button type="button" class="btn c-p4" data-debug-tool="edit">${tilted("pencil", 26)} Change a card's suit and value</button>` : ""}
+      <button type="button" class="btn c-p4" data-debug-tool="edit">${tilted("pencil", 26)} Change a card's suit and value</button>
+      <button type="button" class="btn c-s4" data-debug-tool="burn">${tilted("flame.fill", 26)} Burn a card</button>
+      <button type="button" class="btn c-s6" data-debug-tool="lock">${tilted("lock.fill", 26)} Lock or unlock a card</button>` : ""}
       <button type="button" class="btn c-p4" data-flag-demo>${tilted("flag.2.crossed.fill", 26)} Demo flag notification</button>`;
 }
 async function debugEdit(body) {
@@ -2386,11 +2427,13 @@ document.addEventListener(
     const slot = event.target.closest?.("[data-board] .slot");
     if (!slot) return;
     const ref = JSON.parse(slot.dataset.ref);
-    if (!Number.isInteger(ref[0])) return; // the piles stay as they are
+    // the piles stay as they are (but for the top discard, which can be burned or locked)
+    const onDiscard = ref[0] === "discard" && ["burn", "lock"].includes(debugTool);
+    if (!Number.isInteger(ref[0]) && !onDiscard) return;
     event.preventDefault();
     event.stopPropagation();
-    if (debugTool === "flip") debugEdit({ op: "flip", ref }).catch((error) => toast(error.message));
-    else debugCardPicker(ref);
+    if (debugTool === "edit") debugCardPicker(ref);
+    else debugEdit({ op: debugTool, ref }).catch((error) => toast(error.message));
   },
   true,
 );
@@ -4288,6 +4331,15 @@ const RULE_EXAMPLES = {
   poisoned_card: [["First player to reveal all six during play: +1 before divisions", ["AH","3S","5D","7C","9H","KC"]]],
   suited_rows: [["Red row: middle 4 adds +4 to every opponent", ["AH","4H","8H",null,null,null]], ["Black row: middle 4 subtracts 4 from you", ["AS","4S","8S",null,null,null]]],
   all_in_color: [["All six red: every opponent's final score times 2", ["AH","3D","5H","7D","9H","KD"]], ["All six black: your final score divided by 2", ["AS","3C","5S","7C","9S","KC"]]],
+  socialism: [["After the opening flips your 10 and Queen show the highest score: swap one of them for one of the lowest scorer's face-up cards", ["10H","QS",null,null,null,null], ["2C","AD",null,null,null,null], "The lowest scorer: their 2 or Ace can come to you"]],
+  capitalism: [["After the opening flips your 2 and Ace show the lowest score: peek at any one face-down card", ["2C","AD",null,null,null,null]]],
+  colorblind: [["All four suits: -4 points", ["2S","5H","8D","KC","3S","9H"]]],
+  interlocking_tens: [["A column of 10s: lock any card on the table in place", ["10H",null,null,"10S",null,null]]],
+  peeking_nines: [["A column of 9s: peek at any two face-down cards", ["9H",null,null,"9S",null,null]]],
+  burn_card: [["Showing 30 or more (10 + 10 + 10): burn any card in a hand, once", ["10H","JS","QD",null,null,null]]],
+  v3: [["A V of 8s: each is worth 0", ["8S",null,"8D",null,"8H",null]], ["Inverted V also counts", [null,"4S",null,"4D",null,"4H"]]],
+  royal_rows: [["King, Queen and Jack in a row: each red card +2 to opponents, each black card -2 from you", ["QH","JS","KD",null,null,null]]],
+  v_color: [["A red V: its lowest card, the 5, is added to every opponent", ["8H",null,"5D",null,"9H",null]], ["A black V: its lowest card, the 5, comes off your score", ["8S",null,"5C",null,"9S",null]]],
 };
 function exampleHand(cards) {
   return `<div class="example-hand" role="img" aria-label="${e(cards.map(value => value || "face down").join(", "))}">${cards.map(value => {
@@ -4601,15 +4653,19 @@ async function patchesPage() {
       );
   }
 }
+/** The Tutorial, to play (again): on How to Play, under what the cards are worth (its button on the home screen goes once it is done). */
+const tutorialAgainButton = () =>
+  `<button type="button" class="btn c-s4" data-tutorial-start>${tilted("hand.tap.fill", 26)} ${(prefs.tutorial || 0) > 0 ? "Replay tutorial" : "Play tutorial"}</button>`;
 function rulesPage() {
-  document.title = "Rules · Golf";
+  document.title = "How to Play · Golf";
   const body = (text) => `<p>${text}</p>`;
   show(
     "rules",
-    `<div class="page scroll">${subHeader("Rules")}<div class="stack wide">
+    `<div class="page scroll">${subHeader("How to Play")}<div class="stack wide">
     <section class="panel c-p1"><h2>${tilted("flag.pattern.checkered", 26)} The goal</h2>${body("Everyone gets six face-down cards in two rows of three. Flip, draw and swap to build the <b>lowest</b> score. When a player has all six cards face up, everyone else gets one final turn.")}</section>
     <section class="panel c-p3"><h2>${tilted("hand.tap.fill", 26)} Your turn</h2>${body("<b>Double-tap</b> a face-down card to flip it, or the go-fish pile to draw.")}${body("<b>Drag</b> any card to move it. While you drag, every legal move lights up: swap with the discards, swap with your go-fish card, or discard.")}${body("After flipping a card you can swap it away, go fish, or end your turn.")}</section>
     <section class="panel c-p2"><h2>${tilted("number", 26)} Card points</h2><div class="table-wrap"><table><tbody><tr><th>Ace</th><td>1</td></tr><tr><th>2</th><td>−2</td></tr><tr><th>3–10</th><td>Face value</td></tr><tr><th>Jack, Queen</th><td>10</td></tr><tr><th>King</th><td>0</td></tr><tr><th>Matching column</th><td>0 for both</td></tr></tbody></table></div></section>
+    ${tutorialAgainButton()}
     ${[true, false].map(house => `<section class="panel ${house ? "c-p4" : "c-fw"}"><h2>${house ? "House rules" : "Optional rules"}</h2>${catalog.filter(rule => !!matchOptions.house_rules[rule.key] === house).map(rule => ruleHelpCard(rule)).join("")}</section>`).join("")}
     </div></div>`,
   );
@@ -4763,6 +4819,8 @@ document.addEventListener("click", async (event) => {
       return renderSummary();
     }
     if ("summaryToggle" in data) {
+      // (the Tutorial's results, come to from a house-rule lesson left part-way: View goes back to it)
+      if (state?.tutorial && state.tutorial_paused != null && !state.spectator && !board.summaryHidden) return lessonGo(null, { resume: true });
       board.summaryHidden = !board.summaryHidden;
       return renderSummary();
     }
@@ -4799,10 +4857,11 @@ document.addEventListener("click", async (event) => {
       // Play Ranked or Quick Play: in that queue already, it leaves; with a match found
       // there, it shows the offer; otherwise it joins (leaving the other queue, if in it)
       const mode = data.queueToggle || "ranked";
-      // (Rule Draft, a limited-time mode: before it is out, its button says how long there is to go)
+      // (Rule Draft, a limited-time mode: before it is out, its sheet says what it is and how long
+      // there is to go; once it has gone, so said)
       if (mode === "draft" && !queuedIn(mode) && typeof draftWindowNow === "function" && !draftWindowNow().open) {
         const out = draftWindowNow();
-        return toast(out.over ? "Rule Draft has ended." : `Rule Draft unlocks in ${raceUnlockWords(out.opensIn)}.`);
+        return out.over ? toast("Rule Draft has ended.") : ltmIntroSheet("draft");
       }
       if (queuedIn(mode) && shownQueue().status === "waiting") {
         presenceState.queue = await api("/api/queue/leave", "POST");
@@ -4814,6 +4873,8 @@ document.addEventListener("click", async (event) => {
         socialSignature = "";
         return renderSocial();
       }
+      // (a limited-time mode: what it is, first, until that is switched off)
+      if (typeof ltmIntroWanted === "function" && ltmIntroWanted(mode)) return ltmIntroSheet(mode);
       return await joinQueue(mode);
     }
     if ("quickRequeue" in data) {

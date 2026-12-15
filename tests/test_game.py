@@ -35,7 +35,9 @@ class GolfTests(unittest.TestCase):
         return game
 
     def assert_conservation(self, game):
-        cards = game.draw_pile + game.discard_pile + [slot.card for hand in game.players for slot in hand]
+        # (a burned card is out of the game: counted where it was put aside, not its empty place)
+        cards = (game.draw_pile + game.discard_pile + [slot.card for hand in game.players for slot in hand if not slot.card.burned]
+                 + getattr(game, "burned_cards", []))
         if game.held_card is not None:
             cards.append(game.held_card)
         self.assertEqual(len(cards), 52)

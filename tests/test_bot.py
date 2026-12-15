@@ -120,7 +120,9 @@ class BotTests(unittest.TestCase):
                 action = policy.choose(game)
                 self.assertIn(action, legal_actions(game), (seed, game.phase, action))
                 play_action(game, action)
-                cards = [slot.card for layout in game.players for slot in layout] + game.draw_pile + game.discard_pile
+                # (a burned card is out of the game: counted where it was put aside)
+                cards = ([slot.card for layout in game.players for slot in layout if not slot.card.burned]
+                         + game.draw_pile + game.discard_pile + game.burned_cards)
                 if game.held_card:
                     cards.append(game.held_card)
                 self.assertEqual(len(cards), 52)

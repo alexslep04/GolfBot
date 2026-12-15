@@ -1,6 +1,6 @@
 import unittest
 from itertools import permutations
-from game import Card, GolfGame, Rules, Slot, RULE_OPTIONS
+from game import ABILITY_PHASES, Card, GolfGame, Rules, Slot, RULE_OPTIONS
 from scoring import holdem_categories, score_adjustments, straight_direction, V_PATTERNS, column_score, active_rule_effects, visible_effect_total, modifier_instance_counts, rule_preview_data
 from pathlib import Path
 
@@ -459,7 +459,10 @@ class FeatureTests(unittest.TestCase):
                     allowed = [columns for columns in ((0, 1), (0, 2), (1, 2)) if game.arrangement_plan(pending["player"], pending["rank"], columns)]
                     game.arrange_four(game.rng.choice(allowed + [None]))
                 elif game.phase == "bonus":
-                    game.bonus_swap(*game.rng.sample(game.table_refs(), 2))
+                    game.bonus_swap(*game.rng.sample(game.movable_refs(), 2))
+                elif game.phase in ABILITY_PHASES:
+                    own, other = game.ability_refs()
+                    game.use_ability(game.rng.choice(own), game.rng.choice(other) if other else None)
                 elif game.phase == "choose":
                     hidden = [i for i, slot in enumerate(game.players[0]) if not slot.visible]
                     if hidden:
@@ -472,7 +475,7 @@ class FeatureTests(unittest.TestCase):
                     else:
                         game.draw()
                 elif game.phase == "drawn":
-                    game.swap(game.rng.choice(game.targets()))
+                    game.swap(game.rng.choice(game.targets())) if game.targets() else game.discard()
                 elif game.phase == "drawn_revealed":
                     if game.targets() and game.rng.randrange(2):
                         game.swap(game.targets()[0])

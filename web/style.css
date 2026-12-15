@@ -2678,6 +2678,72 @@ button.tag-rules:active > .tag-in {
 .slot.empty .card {
   visibility: hidden;
 }
+/* The newer rules' marks on a card: a sticker over it, upright whatever the card's tilt
+   (the lock is the one the game shows on anything locked; see slotBadge in board.js) */
+.slot-badge {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  line-height: 0;
+}
+/* (the lock: over the card's middle, in the theme's ink on its paper: black, edged in white,
+   on Original; each other theme's own two) */
+.slot-lock {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  --fill: var(--black);
+  --stroke: var(--paper);
+}
+.slot-peek {
+  top: -0.9rem;
+  left: -0.9rem;
+}
+/* (a burned card's empty place: its outline, dashed, and nothing in it; a swap still fills it) */
+.slot.burned .card:not(.burner) {
+  visibility: hidden;
+}
+/* The card burning away (burnCard in board.js): a copy of it, eaten away through a mask drawn
+   frame by frame, its burning edge drawn over it; the empty place it leaves shows once it
+   has burned up */
+.card.burner {
+  z-index: 2;
+  pointer-events: none;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+.burn-glow {
+  position: absolute;
+  inset: -0.1rem;
+  width: calc(100% + 0.2rem);
+  height: calc(100% + 0.2rem);
+  border-radius: 1.6rem;
+  pointer-events: none;
+}
+.slot.burned::before {
+  transition: opacity 0.4s ease-out;
+}
+.slot.burning::before {
+  opacity: 0 !important;
+}
+.slot.burned > .shadow {
+  visibility: hidden;
+}
+.slot.burned::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 0.35rem dashed var(--on-bg2, rgb(255 255 255 / 0.6));
+  border-radius: 1.2rem;
+  transform: rotate(var(--rot, 0deg));
+  opacity: 0.7;
+}
+/* (a face-down card you have peeked at: its face, faded, so it reads as still face down to everyone else) */
+.slot.peeked .card {
+  opacity: 0.72;
+}
 .slot.empty {
   pointer-events: none;
 }
@@ -2842,6 +2908,68 @@ button.tag-rules:active > .tag-in {
 }
 :root.contrast-cards[data-theme="night"] .face.front.ripped {
   --rip-face: url(assets/card-face-orange-night-ripped.png?v=2);
+}
+/* The puzzle card (Puzzle Master's, on a card of each player's own): the card cut into four
+   puzzle pieces, the table showing between them. Its faces are made by
+   tools/design/make_puzzle_card.py, one for each color a card comes in, with the pieces'
+   border alone beside each (laid back over the rank and suit, as every card's border is), and
+   the noise is cut to the pieces. (Each theme's face rule outranks these, hence !important.) */
+.face.front.puzzle {
+  --puzzle-face: url(assets/card-face-black-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-black-puzzle.png?v=1);
+  background-image: var(--puzzle-face) !important;
+}
+.face.front.puzzle.red {
+  --puzzle-face: url(assets/card-face-red-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-red-puzzle.png?v=1);
+}
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle {
+  --puzzle-face: url(assets/card-face-black-dark-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-black-dark-puzzle.png?v=1);
+}
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle.red {
+  --puzzle-face: url(assets/card-face-red-dark-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-red-dark-puzzle.png?v=1);
+}
+:root[data-theme="night"] .face.front.puzzle {
+  --puzzle-face: url(assets/card-face-black-night-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-black-night-puzzle.png?v=1);
+}
+:root[data-theme="night"] .face.front.puzzle.red {
+  --puzzle-face: url(assets/card-face-red-night-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-red-night-puzzle.png?v=1);
+}
+:root.contrast-cards .face.front.puzzle.suit-D {
+  --puzzle-face: url(assets/card-face-orange-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-orange-puzzle.png?v=1);
+}
+:root.contrast-cards .face.front.puzzle.suit-C {
+  --puzzle-face: url(assets/card-face-blue-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-blue-puzzle.png?v=1);
+}
+:root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle.suit-D {
+  --puzzle-face: url(assets/card-face-orange-dark-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-orange-dark-puzzle.png?v=1);
+}
+:root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle.suit-C {
+  --puzzle-face: url(assets/card-face-blue-dark-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-blue-dark-puzzle.png?v=1);
+}
+:root.contrast-cards[data-theme="night"] .face.front.puzzle.suit-D {
+  --puzzle-face: url(assets/card-face-orange-night-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-orange-night-puzzle.png?v=1);
+}
+:root.contrast-cards[data-theme="night"] .face.front.puzzle.suit-C {
+  --puzzle-face: url(assets/card-face-blue-night-puzzle.png?v=1);
+  --puzzle-rim: url(assets/card-rim-blue-night-puzzle.png?v=1);
+}
+.face.front.puzzle > .rim {
+  background-image: var(--puzzle-rim);
+}
+.face.front.puzzle > .grain::before,
+.face.front.puzzle > .grain::after {
+  -webkit-mask: var(--puzzle-face) center / 100% 100% no-repeat;
+  mask: var(--puzzle-face) center / 100% 100% no-repeat;
 }
 .rip-half {
   position: absolute;
@@ -3069,6 +3197,26 @@ button.tag-rules:active > .tag-in {
 .face > .art.whitetail-buck {
   background-image: url(assets/card-art-whitetail-buck.png);
 }
+/* (the Ace of Clubs' golf club: drawn in the card's own colors, so one for each color the card
+   comes in: tools/design/make_card_faces.py, ART_COLORS) */
+.face > .art.golf-club {
+  background-image: url(assets/card-art-golf-club-black.png);
+}
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face > .art.golf-club {
+  background-image: url(assets/card-art-golf-club-black-dark.png);
+}
+:root[data-theme="night"] .face > .art.golf-club {
+  background-image: url(assets/card-art-golf-club-black-night.png);
+}
+:root.contrast-cards .face.suit-C > .art.golf-club {
+  background-image: url(assets/card-art-golf-club-blue.png);
+}
+:root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.suit-C > .art.golf-club {
+  background-image: url(assets/card-art-golf-club-blue-dark.png);
+}
+:root.contrast-cards[data-theme="night"] .face.suit-C > .art.golf-club {
+  background-image: url(assets/card-art-golf-club-blue-night.png);
+}
 /* The card's border again, over the marks (--rim: the border alone, of the face's own
    image, set beside each face above): what is drawn on a card, and the shadow its picture
    casts, never shows on the border, however near the edge it comes. */
@@ -3236,9 +3384,9 @@ button.tag-rules:active > .tag-in {
 .slot.target .move-label {
   transform: translate(-50%, -50%) scale(1);
 }
+/* (the move a card let go now would make: the same label, in your own color as your prompt
+   is, a size up) */
 .slot.target.hot .move-label {
-  background: var(--p3);
-  color: var(--p3t);
   transform: translate(-50%, -50%) scale(1.15);
 }
 /* the dashed outlines breathe, gently */
@@ -3265,8 +3413,9 @@ button.tag-rules:active > .tag-in {
   transform: translate(-50%, -100%);
   padding: 0.3rem 1rem;
   border-radius: 1.4rem;
-  background: var(--p3);
-  color: var(--p3t);
+  /* (your own color, as your prompt is: see dragNote) */
+  background: var(--note, var(--p1));
+  color: #fff;
   font-size: 1.3rem;
   white-space: nowrap;
   pointer-events: none;
@@ -5477,9 +5626,10 @@ button.tag-rules:active > .tag-in {
 .pref-value.on {
   opacity: 1;
 }
-/* "Show tooltips" off: the labels that name a move go; highlights stay */
-.no-tips .move-label,
-.no-tips .drag-note {
+/* "Show tooltips" off: the labels that name a move go; highlights stay (a bonus move's are
+   always shown: see bonusMove in board.js) */
+.no-tips:not(.bonus-move) .move-label,
+.no-tips:not(.bonus-move) .drag-note {
   display: none;
 }
 
@@ -10442,11 +10592,8 @@ button.deck-card:not(.selected):active {
 .invite-head {
   margin: 1.6rem 0 0.2rem;
 }
-/* before the Daily Puzzle: today's puzzle as the sheet's own text */
-.puzzle-intro-text {
-  color: var(--c-ink, inherit);
-  font: 500 1.8rem/1.35 var(--text);
-}
+/* before the Daily Puzzle: today's puzzle, a card as a limited-time mode's sheet has (a panel
+   like any other: its text the panel's own) */
 .puzzle-intro-text p + p {
   margin-top: 0.8rem;
 }
@@ -10777,7 +10924,7 @@ button.deck-card:not(.selected):active {
 .pz-verdict.near .tile-points {
   --fill: var(--gray);
 }
-/* (what is different at a puzzle's table, in the sheet's accent green) */
+/* (what is different at a puzzle's table, in the card's own blue) */
 .puzzle-intro-text .puzzle-intro-note {
   margin-top: 1rem;
   color: var(--c);
@@ -10861,6 +11008,57 @@ button.st-status.st-watch:active {
   margin-top: 0.8rem;
   font-size: 1.3rem;
   opacity: 0.85;
+}
+/* (over a house-rule lesson: which of them it is; over the offer of them, that they are
+   recommended) set on the bubble's top edge, as a field's label sits on its own: the panel's
+   paler inside as letters, stroked in its edge color */
+.tutor-label {
+  position: absolute;
+  left: 2rem;
+  top: -1.25rem;
+  font: 700 1.6rem/1.4 var(--text);
+  color: var(--c2);
+  -webkit-text-stroke: 0.5rem var(--c);
+  paint-order: stroke fill;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* the offer's answers: the way in, as Golf's full buttons, over the way past it */
+.tutor-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  margin-top: 1.2rem;
+}
+.tutor-actions .btn {
+  width: 100%;
+}
+/* (beside Quit, as the results set theirs: a row, the way in filling the rest) */
+.tutor-actions.summary-actions {
+  flex-direction: row;
+}
+.tutor-actions.summary-actions {
+  gap: 1.2rem;
+  padding: 0.2rem 0 0;
+}
+.tutor-actions.summary-actions .btn {
+  width: auto;
+}
+/* (a lesson's card: the leave door, a sticker on its top right corner, as the label is on its
+   top left; the table's taps pass under a card with something to do, but not this) */
+.tutor-door {
+  position: absolute;
+  top: -1.6rem;
+  right: -1.2rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  line-height: 0;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.tutor-door:active {
+  transform: scale(0.88);
 }
 /* What the cards are worth: cards as on the table (half size and a little under, see
    .example-card), each with its points under it as a sticker numeral */
@@ -10952,6 +11150,16 @@ button.st-status.st-watch:active {
   position: relative;
 }
 /* (on its left corner) */
+/* (before a limited-time mode, its sheet: how long it is here for, as its button's pill, in
+   the panel's flow rather than on a corner) */
+.ltm-left {
+  margin-top: 1rem;
+}
+.ltm-left .flag-new.race-limited {
+  position: static;
+  display: inline-flex;
+  rotate: -2deg;
+}
 .flag-new.race-limited {
   top: -1rem;
   right: auto;
@@ -11229,6 +11437,19 @@ button.st-status.st-watch:active {
   --fill: var(--s5);
   --stroke: var(--paper);
 }
+/* (Rule Draft's match found, the limited-time modes' pill opened out as Quick Play's is) */
+.queue-pill.race.open {
+  border-color: color-mix(in srgb, var(--s5) 45%, var(--s5b));
+}
+.queue-pill.race.open .queue-accept {
+  border-color: var(--s5);
+  --fill: var(--s5b);
+  --stroke: var(--s5);
+}
+.board-extra .icon-btn.queue.race {
+  --fill: var(--s5);
+  --stroke: var(--paper);
+}
 /* What the puzzle just played earned, for a moment, before the next is dealt */
 .race-flash {
   position: absolute;
@@ -11344,38 +11565,10 @@ button.st-status.st-watch:active {
 }
 
 /* ---------- Rule Draft: a limited-time mode (board.js, renderDraft; rule_draft.py) ---------- */
-/* Its queue: Quick Play's pill and table icon, in the lavender of its button in Start a Game */
-.queue-pill.quick.draft {
-  border-color: var(--s6);
-  background: var(--s6b);
-  color: var(--s6t);
-  --c: var(--s6);
-  --c2: var(--s6b);
-  --ct: var(--s6t);
-}
-.queue-pill.quick.draft .queue-info {
-  --fill: var(--s6);
-}
-.queue-pill.quick.draft .side-act.queue-leave {
-  color: var(--s6t);
-  --fill: var(--s6);
-  --stroke: var(--s6-edge, var(--s6t));
-}
-.queue-pill.quick.draft.open {
-  border-color: color-mix(in srgb, var(--s6) 45%, var(--s6b));
-}
-.queue-pill.quick.draft.open .queue-accept {
-  border-color: var(--s6);
-  --fill: var(--s6b);
-  --stroke: var(--s6);
-}
-.board-extra .icon-btn.queue.draft {
-  --fill: var(--s6);
-  --stroke: var(--s6-edge, var(--s6t));
-}
+/* (Its queue: Puzzle Rush's pill and table icon, in the same dark blue: see queuePillHtml) */
 /* The draft: over the table, dimmed as it is under the Tutorial's coach. Your opponent's
    rules at the top, the two to choose from in the middle, yours at the bottom. */
-.draft {
+.draft-overlay {
   position: fixed;
   inset: 0;
   z-index: 60;
@@ -11386,7 +11579,7 @@ button.st-status.st-watch:active {
   overflow-y: auto;
   animation: draft-in 0.3s ease-out;
 }
-.draft[hidden] {
+.draft-overlay[hidden] {
   display: none;
 }
 @keyframes draft-in {

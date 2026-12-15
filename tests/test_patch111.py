@@ -23,11 +23,12 @@ def hand(ranks, suits='SHDCHS', visible=True):
 class Scoring111Tests(unittest.TestCase):
     def test_house_includes_all_in_color_and_suited_rows_but_excludes_four_kind_and_beggars(self):
         preset = house_rules()
-        for key in ('four_kind', 'beggars'):
+        # (Hold 'em and Tricky straights left House rules in version 14)
+        for key in ('four_kind', 'beggars', 'holdem', 'tricky_straights'):
             self.assertFalse(preset[key])
         self.assertTrue(preset['all_in_color'])
         self.assertTrue(preset['suited_rows'])
-        self.assertEqual(sum(preset.values()), 11)  # 666, 777, 888 and 999 became Angel numbers
+        self.assertEqual(sum(preset.values()), 9)  # 666, 777, 888 and 999 became Angel numbers
 
     def test_red_and_black_suited_rows_use_middle_base_points(self):
         game = GolfGame(rules=Rules(suited_rows=True))
@@ -173,7 +174,8 @@ class ManyPlayerEngineTests(unittest.TestCase):
                     break
                 actions = legal_actions(game)
                 play_action(game,rng.choice(actions))
-                cards = game.draw_pile + game.discard_pile + ([game.held_card] if game.held_card else []) + [slot.card for hand in game.players for slot in hand]
+                cards = (game.draw_pile + game.discard_pile + ([game.held_card] if game.held_card else [])
+                         + [slot.card for hand in game.players for slot in hand if not slot.card.burned] + game.burned_cards)
                 self.assertEqual(len(cards),104)
                 self.assertEqual(len(set(cards)),104)
             self.assertEqual(game.phase,'over')
@@ -368,17 +370,25 @@ class Web111Tests(unittest.TestCase):
     def test_patch_pages_and_stats_preserve_legacy_and_filter_both_columns(self):
         self.assertEqual(self.host.get('/Golfgame/patch-notes').status_code,200)
         notes = self.host.get('/Golfgame/api/patch-notes').json()
-        self.assertEqual(notes['current'], '1.6.0')
-        self.assertEqual([note['version'] for note in notes['patches']], ['1.6.0', '1.5.4', '1.5.3', '1.5.2', '1.5.1', '1.5.0', '1.4.0', '1.3.0', '1.2.0', '1.1.2', '1.1.1'])
-        self.assertEqual([section['title'] for section in notes['patches'][0]['sections']], ["New Flags and Custom Cards (super proud of these)!", "Introducing Limited Time Modes!", "Quality of Life"])
-        self.assertEqual([len(section['notes']) for section in notes['patches'][0]['sections']], [3, 3, 2])
-        self.assertEqual([section['title'] for section in notes['patches'][1]['sections']], ["Rule Puzzle levels", "Tournament fix", "Flags and emotes"])
-        self.assertEqual([len(section['notes']) for section in notes['patches'][1]['sections']], [1, 1, 1])
-        self.assertIn("Study at Rule Puzzle Level 10", notes['patches'][1]['sections'][-1]['notes'][0])
-        self.assertEqual([section['title'] for section in notes['patches'][2]['sections']], ["Tutorial", "Quick Play", "More flags"])
-        self.assertEqual(notes['patches'][3]['sections'][0]['title'], "Ranked splits")
-        self.assertEqual(notes['patches'][4]['sections'][0]['title'], "Puzzles!")
-        self.assertEqual(notes['patches'][5]['intro'], "New Home Screen UI! I hope you like it 🫡")
+        self.assertEqual(notes['current'], '1.6.1')
+        self.assertEqual([note['version'] for note in notes['patches']], ['1.6.1', '1.6.0', '1.5.4', '1.5.3', '1.5.2', '1.5.1', '1.5.0', '1.4.0', '1.3.0', '1.2.0', '1.1.2', '1.1.1'])
+        # 1.6.1: the nine new rules (and where to find them), the rule changes, and Rule Draft to come
+        self.assertEqual([section['title'] for section in notes['patches'][0]['sections']], ["9 New Rules!", "Rule Changes", "Coming Soon"])
+        self.assertEqual([len(section['notes']) for section in notes['patches'][0]['sections']], [10, 2, 1])
+        from game import RULE_OPTIONS
+        named = dict(RULE_OPTIONS)
+        for key in ("socialism", "capitalism", "colorblind", "interlocking_tens", "peeking_nines", "burn_card", "v3", "royal_rows", "v_color"):
+            self.assertTrue(any(note.startswith(named[key] + ":") for note in notes['patches'][0]['sections'][0]['notes']), key)
+        self.assertIn("Rule Draft", notes['patches'][0]['sections'][2]['notes'][0])
+        self.assertEqual([section['title'] for section in notes['patches'][1]['sections']], ["New Flags and Custom Cards (super proud of these)!", "Introducing Limited Time Modes!", "Quality of Life"])
+        self.assertEqual([len(section['notes']) for section in notes['patches'][1]['sections']], [3, 3, 2])
+        self.assertEqual([section['title'] for section in notes['patches'][2]['sections']], ["Rule Puzzle levels", "Tournament fix", "Flags and emotes"])
+        self.assertEqual([len(section['notes']) for section in notes['patches'][2]['sections']], [1, 1, 1])
+        self.assertIn("Study at Rule Puzzle Level 10", notes['patches'][2]['sections'][-1]['notes'][0])
+        self.assertEqual([section['title'] for section in notes['patches'][3]['sections']], ["Tutorial", "Quick Play", "More flags"])
+        self.assertEqual(notes['patches'][4]['sections'][0]['title'], "Ranked splits")
+        self.assertEqual(notes['patches'][5]['sections'][0]['title'], "Puzzles!")
+        self.assertEqual(notes['patches'][6]['intro'], "New Home Screen UI! I hope you like it 🫡")
         room = Room('r','Stats',Rules(),1,'host',True,['a',None],['A','Golfbot'],history_store=self.store.history)
         room.start_round(); room.game.phase='over'; room.record_result()
         current = self.store.history.results()[0]
