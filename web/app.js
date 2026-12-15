@@ -828,6 +828,7 @@ let presenceState = {
     queue_size: 0,
   },
   presenceBusy = false,
+  queueMoves = 0, // the player's own comings and goings in the queues, as this page has made them (see adoptQueue)
   queueSizeSeen, // the queue's size at the last presence update (none before the first)
   casualSizesSeen = null, // the casual queues' sizes then: {quick, draft, race} (see casualJoinedToast)
   socialMode = null,
@@ -871,12 +872,40 @@ function queueStartLabel() {
 function queueWaiting() {
   return (presenceState.queue_size || 0) + (presenceState.quick_queue_size || 0) + (presenceState.draft_queue_size || 0) + (presenceState.race_waiting || 0);
 }
+/** Each queue's count, as the presence update tells it. */
+const QUEUE_COUNTS = { ranked: "queue_size", quick: "quick_queue_size", draft: "draft_queue_size" };
+/**
+ * The player's own move in the queues, shown at once: where they stand now (the server's answer
+ * to joining or leaving, or "off" the moment they tap to leave), and how many wait in each queue
+ * (the answer's `counts`; until it comes, the one they left one fewer). A presence update asked
+ * for before the move is out of date when it comes, so it keeps these (see pollPresence).
+ */
+function adoptQueue(view, left = null) {
+  queueMoves++;
+  if (left && QUEUE_COUNTS[left]) presenceState[QUEUE_COUNTS[left]] = Math.max(0, (presenceState[QUEUE_COUNTS[left]] || 0) - 1);
+  const { counts, ...queue } = view || { status: "off" };
+  if (counts) Object.assign(presenceState, counts);
+  if (view) presenceState.queue = queue;
+  renderHomeLive();
+  renderQueueBanner();
+}
+/** Leave the queue the player is in: gone from it on screen at once, and then on the server. */
+async function leaveQueue() {
+  const queue = presenceState.queue;
+  adoptQueue({ status: "off" }, ["waiting", "offer"].includes(queue?.status) ? queue.mode || "ranked" : null);
+  try {
+    adoptQueue(await api("/api/queue/leave", "POST"));
+  } catch (error) {
+    // (still in it after all: the server says how things stand)
+    await pollPresence();
+    throw error;
+  }
+}
 /** The count on a home button's corner (hidden at zero). */
 function setCount(id, count, label) {
   const badge = document.getElementById(id);
   if (!badge) return;
-  badge.hidden = !count;
-  badge.textContent = count;
+  showBadge(badge, count, id);
   badge.setAttribute("aria-label", label);
 }
 function renderHomeLive() {
@@ -1222,15 +1251,14 @@ async function joinQueue(mode = "ranked") {
   // (one queue at a time: out of a Puzzle Rush's, into this one)
   if (typeof raceWaiting === "function" && raceWaiting()) await leaveRace();
   saveName(name());
-  presenceState.queue = await api("/api/queue/join", "POST", {
+  const joined = await api("/api/queue/join", "POST", {
     username: session.username,
     avatar: session.avatar,
     mode,
   });
   hiddenQueueOffer = null;
-  renderQueueBanner();
+  adoptQueue(joined);
   renderSocial();
-  renderHomeLive();
 }
 /**
  * With "Join Ranked on open" on, opening the site's home page puts the
@@ -1246,11 +1274,13 @@ async function autoJoinQueue() {
 }
 /** Answer the match offered from the queue: accept it (entering the table once you both have), or decline. */
 async function answerQueueOffer(accept, offer = presenceState.queue.id) {
-  presenceState.queue = await api(`/api/queue/offers/${offer}/respond`, "POST", {
-    accept,
-    username: name(),
-    avatar: session.avatar,
-  });
+  adoptQueue(
+    await api(`/api/queue/offers/${offer}/respond`, "POST", {
+      accept,
+      username: name(),
+      avatar: session.avatar,
+    }),
+  );
   if (presenceState.queue.status === "matched") await enterQueueMatch();
 }
 /**
@@ -1461,12 +1491,22 @@ async function pollPresence() {
     const queued = queueSizeSeen;
     const casualBefore = casualSizesSeen;
     const quiet = quietOffer();
-    presenceState = await api("/api/presence", "POST", {
+    const moves = queueMoves;
+    const seen = await api("/api/presence", "POST", {
       username: name(),
       avatar: session.avatar,
       // a page in front shows its own note, so the server need not push one
       visible: document.visibilityState === "visible",
     });
+    // (the player joined or left a queue while this was asked: what it says of the queues is from
+    // before that, so the page keeps what it has, and the next update says how they stand)
+    const stale = moves !== queueMoves;
+    if (stale) {
+      seen.queue = presenceState.queue;
+      seen.race = presenceState.race;
+      for (const key of [...Object.values(QUEUE_COUNTS), "race_waiting"]) seen[key] = presenceState[key];
+    }
+    presenceState = seen;
     queueSizeSeen = presenceState.queue_size;
     if (queued !== undefined && queueSizeSeen > queued) queueJoinedToast();
     casualSizesSeen = { quick: presenceState.quick_queue_size, draft: presenceState.draft_queue_size, race: presenceState.race_waiting };
@@ -1484,7 +1524,7 @@ async function pollPresence() {
     const challenged = challengeSent && presenceState.race?.room_id && presenceState.race.status !== "over" && state?.id !== presenceState.race.room_id;
     if (!presenceState.challenges?.outgoing) challengeSent = false;
     if (presenceState.challenges?.notice) toast(presenceState.challenges.notice);
-    if (typeof followRace === "function" && (raceWaiting() || challenged || (presenceState.race?.status !== "off" && page !== "room"))) await followRace(presenceState.race);
+    if (typeof followRace === "function" && !stale && (raceWaiting() || challenged || (presenceState.race?.status !== "off" && page !== "room"))) await followRace(presenceState.race);
     // (a match the player was never shown, called off or declined: they are still in the queue,
     // as far as they knew they always were, so there is nothing to tell them)
     const notice = presenceState.queue?.notice;
@@ -4437,6 +4477,10 @@ function syncPrefs() {
   if (!session?.account) return;
   if (session.preferences) adoptPrefs(session.preferences);
   else pushPrefs();
+  // (Your Deck as the account keeps it, told to the tables you sit at; an account that has
+  // none yet is given this device's)
+  if (loadDeck() && Object.keys(deckChoices).length) syncDeck();
+  if (session.preferences && prefs.deck && session.preferences.deck !== prefs.deck) pushPrefs();
 }
 onPrefsSaved = pushPrefs;
 
@@ -4878,11 +4922,7 @@ document.addEventListener("click", async (event) => {
         const out = draftWindowNow();
         return out.over ? toast("Rule Draft has ended.") : ltmIntroSheet("draft");
       }
-      if (queuedIn(mode) && shownQueue().status === "waiting") {
-        presenceState.queue = await api("/api/queue/leave", "POST");
-        renderHomeLive();
-        return renderQueueBanner();
-      }
+      if (queuedIn(mode) && shownQueue().status === "waiting") return await leaveQueue();
       if (queuedIn(mode) && presenceState.queue.status === "offer") {
         hiddenQueueOffer = null;
         socialSignature = "";
@@ -4915,8 +4955,7 @@ document.addEventListener("click", async (event) => {
     if ("queueLeave" in data || data.queueReply) {
       button.disabled = true;
       try {
-        if ("queueLeave" in data)
-          presenceState.queue = await api("/api/queue/leave", "POST");
+        if ("queueLeave" in data) await leaveQueue();
         else await answerQueueOffer(data.queueReply === "accept");
         socialSignature = "";
         renderQueueBanner();

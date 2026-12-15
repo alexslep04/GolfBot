@@ -359,6 +359,7 @@ const prefs = {
   puzzleIntroHidden: "", // the day ("2026-11-27") the sheet before the Daily Puzzle was hidden for ("Don't show again today")
   raceIntroHidden: false, // the sheet before Puzzle Rush, saying what it is: "Don't show again"
   draftIntroHidden: false, // the sheet before Rule Draft, saying what it is: "Don't show again"
+  deck: "", // Your Deck: the custom design each card wears, as JSON ({"AS": "hole-in-one"}), kept with the account: see deckChoices
   puzzleAddons: "", // the rules besides the House rules that rule puzzles may be about ("v3,colorblind"): see puzzleRulesHtml
   showOdds: true, // spectating: each player's chance of winning under their points
   patchSeen: "", // the newest patch whose notes this player has been shown
@@ -579,6 +580,48 @@ const switchHaptics =
   })();
 const hapticsAvailable = (canVibrate && touchDevice) || switchHaptics;
 let hapticProbe = null;
+/**
+ * A count's badge, on a button or a tab's icon, brought up to date gracefully: one coming up
+ * pops in (as a card lands), one whose number changes gives a little bump (as a score does),
+ * and one going away shrinks out before it is hidden. `key` names the count, so a badge drawn
+ * afresh (the tab bar redrawn, say) with the count it already showed just shows it, no pop.
+ */
+const badgeCounts = new Map();
+function showBadge(badge, count, key = badge.id) {
+  if (!badge) return;
+  const was = badgeCounts.get(key);
+  badgeCounts.set(key, count);
+  const still = (typeof reducedMotion === "object" && reducedMotion.matches) || typeof badge.animate !== "function";
+  if (count) {
+    const appearing = badge.hidden || !!badge.badgeLeaving;
+    badge.badgeLeaving = false;
+    badge.getAnimations?.().forEach((motion) => motion.cancel());
+    badge.textContent = count;
+    badge.hidden = false;
+    if (still || was === count) return;
+    if (appearing)
+      badge.animate([{ scale: "0.2", opacity: 0 }, { scale: "1.2", opacity: 1, offset: 0.6 }, { scale: "1" }], { duration: 420, easing: "cubic-bezier(0.34, 1.56, 0.64, 1)" });
+    else if (was != null)
+      badge.animate([{ scale: "1" }, { scale: "1.28", rotate: "-6deg", offset: 0.35 }, { scale: "1", rotate: "0deg" }], { duration: 380, easing: "cubic-bezier(0.34, 1.56, 0.64, 1)" });
+    return;
+  }
+  if (badge.hidden || badge.badgeLeaving) return;
+  if (still || !was) {
+    badge.hidden = true;
+    return;
+  }
+  // (the number it had stays on it as it goes)
+  badge.badgeLeaving = true;
+  badge
+    .animate([{ scale: "1", opacity: 1 }, { scale: "1.12", opacity: 1, offset: 0.3 }, { scale: "0.2", opacity: 0 }], { duration: 260, easing: "ease-in", fill: "forwards" })
+    .finished.then(() => {
+      if (!badge.badgeLeaving) return;
+      badge.badgeLeaving = false;
+      badge.hidden = true;
+      badge.getAnimations?.().forEach((motion) => motion.cancel());
+    }, () => {});
+}
+
 /** Play a short tick for something that happened (a card picked up, a drop, your turn). */
 function haptic(kind = "tap") {
   if (!prefs.haptics) return;

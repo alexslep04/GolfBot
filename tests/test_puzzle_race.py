@@ -227,7 +227,10 @@ class RaceServerTests(unittest.TestCase):
 
     def test_a_player_in_the_queue_who_leaves_or_goes_away_is_not_waited_for(self):
         self.ann.post('/api/race/join', json={'username': 'Ann'})
-        self.assertEqual(self.ann.post('/api/race/leave').json(), {'status': 'off'})
+        # (with how many are waiting now, so the badges drop at once)
+        left = self.ann.post('/api/race/leave').json()
+        self.assertEqual(left['status'], 'off')
+        self.assertEqual(left['counts']['race_waiting'], 0)
         self.assertEqual(self.store.races, {})
         # Ann waits again, then goes away (asks nothing more): by the time Bo joins, she is gone, and he waits alone
         self.ann.post('/api/race/join', json={'username': 'Ann'})

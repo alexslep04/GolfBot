@@ -112,7 +112,8 @@ def emote_versions():
     return versions
 
 # Your Deck: the custom design each player has on each card ({"AS": "hole-in-one"}), by
-# player, kept while the server runs (each browser sends its own again when it opens).
+# player, kept in the database too (see MatchHistory.decks: a server just updated still has
+# them), and sent again by each browser when it opens.
 # A card in someone's hand wears their design; the top discard, the design of whoever
 # put it there; a drawn card, the drawer's.
 DECK_SKINS = {}
@@ -1115,6 +1116,8 @@ class Store:
         self.sessions = {}
         self.rooms = {}
         self.history = MatchHistory(history_path)
+        # (everyone's custom card designs, as they were before the server last stopped)
+        DECK_SKINS.update(self.history.decks())
         self.accounts = Accounts(self.history)
         self.progression = Progression(self.history)
         self.progression.merge_stay()
@@ -3491,6 +3494,13 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             sizes[queue_mode(token)] += 1
         return sizes
 
+    def queue_counts():
+        """How many are waiting to play, as the presence update tells it: in each queue, and for a
+        Puzzle Rush. (Joining or leaving answers with them too, so the badges move at once.)"""
+        sizes = queue_sizes()
+        return {'queue_size': sizes['ranked'], 'quick_queue_size': sizes['quick'], 'draft_queue_size': sizes['draft'],
+                'race_waiting': sum(len(race.players) for race in store.races.values() if race.open)}
+
     def drop_from_queue(token):
         store.queue.pop(token, None)
         store.queue_modes.pop(token, None)
@@ -3605,14 +3615,14 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                     and not any(queue_mode(token) == 'draft' for token in store.queue if token != session.token)):
                 # (a debug server: nobody else need be there to try Rule Draft, Golfbot drafts and plays too)
                 await seat_draft_bot(session)
-            return queue_view(session)
+            return {**queue_view(session), 'counts': queue_counts()}
 
     @app.post('/api/queue/leave')
     async def leave_queue(request: Request):
         session = session_for(request)
         async with store.queue_lock:
             cancel_queue(session.token)
-            return {'status': 'off'}
+            return {'status': 'off', 'counts': queue_counts()}
 
     async def seat_draft_bot(session):
         """A debug server's Rule Draft against Golfbot: a table as a match from the queue sits
@@ -3975,18 +3985,15 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             'queue': queue_view(session),
             # friends' challenges: the ones waiting on this player, and the one they sent
             'challenges': challenge_view(session),
-            # the Puzzle Rush this player is waiting for or in, and how many are waiting for one
+            # the Puzzle Rush this player is waiting for or in
             'race': await race_seen(session),
-            'race_waiting': sum(len(race.players) for race in store.races.values() if race.open),
             'race_window': puzzle_race.window(time.time(), debug_mode()),
             # Rule Draft, a limited-time mode: when it is released, and when it goes
             'draft_window': rule_draft.window(time.time(), debug_mode()),
             # the tournament this player is in, and their match when it is time to play
             'tournament': tournament_presence(session),
-            # how many are waiting for a Ranked match, and for Quick Play
-            'queue_size': (sizes := queue_sizes())['ranked'],
-            'quick_queue_size': sizes['quick'],
-            'draft_queue_size': sizes['draft'],
+            # how many are waiting for a Ranked match, for Quick Play, for Rule Draft and for a Puzzle Rush
+            **queue_counts(),
             'username': session.username,
         }
 
@@ -4672,7 +4679,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             if race.status in ("gathering", "countdown") and session.token in race.players and not race.players[session.token]["room"]:
                 race.leave(session.token)
         await advance_races()
-        return {"status": "off"}
+        return {"status": "off", "counts": queue_counts()}
 
     @app.post("/api/solo")
     async def solo(settings: SoloSettings, request: Request):
@@ -4962,6 +4969,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             DECK_SKINS[player] = choices
         else:
             DECK_SKINS.pop(player, None)
+        # (kept across restarts, so a server just updated still shows your cards as you chose them)
+        await asyncio.to_thread(store.history.save_deck, player, choices)
         # the tables they are at show the change
         for room in list(store.rooms.values()):
             if any((profile or {}).get("id") == player for profile in room.participants):

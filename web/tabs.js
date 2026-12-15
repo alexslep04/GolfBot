@@ -1912,7 +1912,9 @@ async function joinRace() {
     return toast(error.message);
   }
   // (the server takes a player joining a race out of the other queues)
-  if (["waiting", "offer"].includes(presenceState.queue?.status)) presenceState.queue = { status: "off" };
+  const queue = presenceState.queue;
+  if (typeof adoptQueue === "function") adoptQueue({ status: "off" }, ["waiting", "offer"].includes(queue?.status) ? queue.mode || "ranked" : null);
+  else if (["waiting", "offer"].includes(queue?.status)) presenceState.queue = { status: "off" };
   await followRace(race);
 }
 /** Once a second while in its queue: how it stands, and off to the table once there is one. */
@@ -1947,12 +1949,17 @@ async function followRace(race) {
 }
 /** Leave the race's queue. */
 async function leaveRace() {
+  // (gone from it on screen at once, the count on its button too; then how many are left, as the server says)
   if (raceWaiting()) presenceState.race_waiting = Math.max(0, (presenceState.race_waiting || 0) - 1);
+  if (typeof queueMoves === "number") queueMoves++;
   raceLobby = null;
   clearInterval(raceTimer);
   paintRaceQueue();
   try {
-    await api("/api/race/leave", "POST");
+    const left = await api("/api/race/leave", "POST");
+    if (typeof queueMoves === "number") queueMoves++;
+    if (left?.counts) Object.assign(presenceState, left.counts);
+    paintRaceQueue();
   } catch {}
 }
 /** Every best score today (the panel only has room for four). */
@@ -2530,11 +2537,10 @@ function renderAcesNew() {
   for (const { key } of ACES_VIEWS) {
     const count = acesNewCount(key);
     total += count;
-    for (const badge of document.querySelectorAll(`[data-aces-new="${key}"]`)) {
-      badge.hidden = !count;
-      badge.textContent = count || "";
+    document.querySelectorAll(`[data-aces-new="${key}"]`).forEach((badge, i) => {
+      showBadge(badge, count, `aces-new:${key}:${i}`);
       badge.setAttribute("aria-label", acesNewLabel(count));
-    }
+    });
   }
   if (typeof setCount === "function") setCount("aces-new", total, acesNewLabel(total));
 }
@@ -2696,11 +2702,10 @@ function deckNewHtml() {
 /** Bring the counts up to date. */
 function renderDeckNew() {
   const count = newSkins().length;
-  for (const badge of document.querySelectorAll("[data-deck-new]")) {
-    badge.hidden = !count;
-    badge.textContent = count || "";
+  document.querySelectorAll("[data-deck-new]").forEach((badge, i) => {
+    showBadge(badge, count, `deck-new:${i}`);
     badge.setAttribute("aria-label", deckNewLabel(count));
-  }
+  });
 }
 /** The card `el` in Your Deck has been tapped: a new design on it has now been seen (its pill goes). */
 function seeDeckCard(el) {

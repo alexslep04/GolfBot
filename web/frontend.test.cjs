@@ -2174,7 +2174,7 @@ test('joining Quick Play posts its queue, and the match found is told as casual 
   h.run('renderQueueBanner=()=>{};renderSocial=()=>{};renderHomeLive=()=>{};enterRoom=(next)=>{globalThis.entered=next;};globalThis.toasts=[];toast=(text)=>globalThis.toasts.push(text)');
   await h.run('joinQueue("quick")');
   assert.equal(h.requests[0].url,'/golf/api/queue/join');assert.equal(JSON.parse(h.requests[0].options.body).mode,'quick');
-  assert.deepEqual(h.run('presenceState.queue'),{status:'waiting',mode:'quick'});
+  assert.deepEqual(JSON.parse(h.run('JSON.stringify(presenceState.queue)')),{status:'waiting',mode:'quick'});
   await h.run('joinQueue()'); // (Ranked, as before, when no queue is named)
   assert.equal(JSON.parse(h.requests[1].options.body).mode,'ranked');
   await h.run('enterQueueMatch()');
@@ -2727,7 +2727,7 @@ test('with auto-accept on, a match found is never put to a player in the menus: 
   // (the next offer is quiet again)
   h.run('presenceState.queue={status:"offer",id:"o2",mode:"ranked",opponent:"Cy",accepted:false}');assert.equal(h.run('quietOffer()'),true);
   // Play Ranked tapped meanwhile leaves the queue, as it does while waiting
-  assert.match(fs.readFileSync(path.join(__dirname,'app.js'),'utf8'),/if \(queuedIn\(mode\) && shownQueue\(\)\.status === "waiting"\) \{\s*presenceState\.queue = await api\("\/api\/queue\/leave", "POST"\);/);
+  assert.match(fs.readFileSync(path.join(__dirname,'app.js'),'utf8'),/if \(queuedIn\(mode\) && shownQueue\(\)\.status === "waiting"\) return await leaveQueue\(\);/);
   // the other player declined: nothing is said (they were in the queue all along); an offer that ran out is
   h.run('followTournament=async()=>{};presenceBusy=false;toasts=[]');
   let next={queue:{status:'waiting',mode:'ranked',notice:'Your opponent declined. Still looking for another player.'},queue_size:1,players:[],invitations:[],invited:[]};
@@ -3348,4 +3348,49 @@ test('a rule puzzle\'s rules tag: the House rules always in, padlocked; the add-
   // (not in a Puzzle Rush, nor at any other table)
   h.run('state.puzzle.race={}');assert.equal(h.run('puzzleRulesHtml()'),'');
   h.run('state.puzzle={kind:"daily"}');assert.equal(h.run('puzzleRulesHtml()'),'');
+});
+
+test('Your Deck is kept with the settings: a device\'s deck from before moves into them, and the account\'s wins',()=>{
+  const h=harness();
+  h.run('globalThis.stored={};localStorage.getItem=(key)=>stored[key]??null;localStorage.setItem=(key,value)=>{stored[key]=String(value);}');
+  // (a deck this device kept before: it goes into the settings, and so to the account)
+  h.run('stored["golf-deck"]=JSON.stringify({AS:"hole-in-one"});prefs.deck="";loadDeck()');
+  assert.deepEqual({...h.run('deckChoices')},{AS:"hole-in-one"});
+  assert.deepEqual(JSON.parse(h.run('prefs.deck')),{AS:"hole-in-one"});
+  // (the account's, once read, is the deck: this device keeps a copy)
+  assert.equal(h.run('prefs.deck=JSON.stringify({QS:"goose-qs"});loadDeck()'),true);
+  assert.deepEqual({...h.run('deckChoices')},{QS:"goose-qs"});
+  assert.deepEqual(JSON.parse(h.run('stored["golf-deck"]')),{QS:"goose-qs"});
+  // (a card worn or taken off is saved there too)
+  h.run('equipSkin("5D","ripped-5d")');
+  assert.deepEqual(JSON.parse(h.run('prefs.deck')),{QS:"goose-qs","5D":"ripped-5d"});
+  // (nothing readable: no designs, not an error)
+  h.run('prefs.deck="{oops";loadDeck()');assert.deepEqual({...h.run('deckChoices')},{});
+});
+
+test('Leaving a queue takes you and your count off its badges at once, and a presence update from before it does not bring them back',async()=>{
+  const h=harness();
+  h.run('followTournament=async()=>{};presenceBusy=false;session={username:"Ann",avatar:"frog"};renderSocial=()=>{}');
+  h.run('presenceState={...presenceState,queue:{status:"waiting",mode:"quick"},queue_size:2,quick_queue_size:3,draft_queue_size:0,race_waiting:0,players:[],invitations:[],invited:[]}');
+  // a presence update asked for while still in the queue, answered only after leaving
+  let answer;const pending=new Promise((resolve)=>{answer=resolve;});
+  h.context.fetch=async()=>pending;
+  const poll=h.run('pollPresence()');
+  // leaving: off, and one fewer in Quick Play, before the server has answered
+  let left;const leaving=new Promise((resolve)=>{left=resolve;});
+  h.context.fetch=async()=>leaving;
+  const leave=h.run('leaveQueue()');
+  assert.equal(h.run('presenceState.queue.status'),'off');
+  assert.equal(h.run('presenceState.quick_queue_size'),2);
+  // then the server's own counts
+  left({ok:true,json:async()=>({status:'off',counts:{queue_size:1,quick_queue_size:2,draft_queue_size:0,race_waiting:0}})});await leave;
+  assert.equal(h.run('presenceState.queue_size'),1);
+  // the old update comes in: it still had them waiting, with the count as it was, and is not believed
+  answer({ok:true,json:async()=>({queue:{status:'waiting',mode:'quick'},queue_size:2,quick_queue_size:3,draft_queue_size:0,race_waiting:0,players:[],invitations:[],invited:[]})});await poll;
+  assert.equal(h.run('presenceState.queue.status'),'off');
+  assert.deepEqual([h.run('presenceState.queue_size'),h.run('presenceState.quick_queue_size')],[1,2]);
+  // (the next one is)
+  h.context.fetch=async()=>({ok:true,json:async()=>({queue:{status:'off'},queue_size:4,quick_queue_size:2,draft_queue_size:1,race_waiting:0,players:[],invitations:[],invited:[]})});
+  await h.run('pollPresence()');
+  assert.equal(h.run('presenceState.queue_size'),4);
 });

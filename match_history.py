@@ -41,6 +41,8 @@ class MatchHistory:
             self.connection.execute('''CREATE TABLE IF NOT EXISTS spectated (
                 player TEXT NOT NULL, match_id TEXT NOT NULL, round INTEGER NOT NULL, at REAL NOT NULL,
                 PRIMARY KEY(player, match_id, round))''')
+            # each player's custom card designs (Your Deck), kept across restarts: {"AS": "hole-in-one"}
+            self.connection.execute('CREATE TABLE IF NOT EXISTS decks (player TEXT PRIMARY KEY, choices TEXT NOT NULL)')
             # Older hosts may still have a pre-reset series in memory. Prevent
             # those summaries from repopulating the database after a reset.
             for event in ('INSERT', 'UPDATE'):
@@ -49,6 +51,20 @@ class MatchHistory:
                     COALESCE(json_extract(NEW.payload, '$.started_at'), 0) <
                     COALESCE((SELECT value FROM history_meta WHERE key='reset_at'), 0)
                     BEGIN SELECT RAISE(IGNORE); END''')
+
+    def decks(self):
+        """Every player's custom card designs, as last saved: {player: {card: design}}."""
+        with self.lock:
+            return {player: json.loads(choices) for player, choices in self.connection.execute('SELECT player, choices FROM decks')}
+
+    def save_deck(self, player, choices):
+        """A player's custom card designs (none: the ordinary faces, nothing kept)."""
+        with self.lock, self.connection:
+            if choices:
+                self.connection.execute('INSERT INTO decks (player, choices) VALUES (?, ?) ON CONFLICT(player) DO UPDATE SET choices=excluded.choices',
+                                        (player, json.dumps(choices, sort_keys=True)))
+            else:
+                self.connection.execute('DELETE FROM decks WHERE player=?', (player,))
 
     def interrupt_open_matches(self):
         """Called when the serving application starts, not by read-only importers."""

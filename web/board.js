@@ -411,13 +411,34 @@ const CARD_SKINS = [
   : []),
 ].map((skin) => ({ ...skin, suit: skin.card.slice(-1), label: skin.card.slice(0, -1) }));
 const cardSkin = (id) => CARD_SKINS.find((skin) => skin.id === id) || null;
-/** The design each card wears: {"AS": "hole-in-one"} (a card not in it wears the ordinary face). */
+/** The design each card wears: {"AS": "hole-in-one"} (a card not in it wears the ordinary face).
+ *  Kept with the settings (prefs.deck), so with a signed-in account and through every update,
+ *  and on this device as well ("golf-deck", where it was kept before). */
 let deckChoices = {};
-try {
-  deckChoices = JSON.parse(localStorage.getItem("golf-deck") || "{}") || {};
-} catch {
-  deckChoices = {};
+function loadDeck() {
+  const read = (text) => {
+    try {
+      const found = JSON.parse(text || "{}");
+      return found && typeof found === "object" && !Array.isArray(found) ? found : {};
+    } catch {
+      return {};
+    }
+  };
+  let kept = "";
+  try {
+    kept = localStorage.getItem("golf-deck") || "";
+  } catch {}
+  // (the settings' copy, the account's once it has been read; else this device's, from before)
+  const chosen = typeof prefs === "object" && prefs.deck ? read(prefs.deck) : read(kept);
+  const changed = JSON.stringify(chosen) !== JSON.stringify(deckChoices);
+  deckChoices = chosen;
+  if (typeof prefs === "object" && !prefs.deck && Object.keys(chosen).length) setPref("deck", JSON.stringify(chosen));
+  try {
+    localStorage.setItem("golf-deck", JSON.stringify(deckChoices));
+  } catch {}
+  return changed;
 }
+loadDeck();
 /** The custom design `card` ("AS", "10H") wears, if any. */
 function equippedSkin(card) {
   const skin = cardSkin(deckChoices[card]);
@@ -430,6 +451,7 @@ function equipSkin(card, id) {
   try {
     localStorage.setItem("golf-deck", JSON.stringify(deckChoices));
   } catch {}
+  setPref("deck", JSON.stringify(deckChoices));
   syncDeck();
 }
 /** Players' custom designs on the table.

@@ -102,5 +102,28 @@ class DeckServerTests(unittest.TestCase):
             self.assertEqual(self.host.post(f'/api/lobbies/{self.id}/emote', json={'emote': emote}).status_code, 403)
 
 
+
+class DeckKeptTests(unittest.TestCase):
+    def test_a_players_designs_are_kept_through_a_restart(self):
+        import tempfile
+        server.DECK_SKINS.clear()
+        self.addCleanup(server.DECK_SKINS.clear)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, 'history.sqlite3')
+        with TestClient(create_app(Store(path))) as client, mock.patch.dict(os.environ, {'GOLFBOT_DEBUG': '1'}):
+            client.get('/api/session')
+            client.post('/api/deck', json={'choices': {'AS': 'hole-in-one'}}).raise_for_status()
+            player = next(iter(server.DECK_SKINS))
+        # (the server updated: everything it kept in memory is gone, but for what the database has)
+        server.DECK_SKINS.clear()
+        Store(path)
+        self.assertEqual(server.DECK_SKINS, {player: {'AS': 'hole-in-one'}})
+        # (back to the ordinary faces: nothing kept)
+        history = Store(path).history
+        history.save_deck(player, {})
+        self.assertEqual(history.decks(), {})
+
+
 if __name__ == '__main__':
     unittest.main()

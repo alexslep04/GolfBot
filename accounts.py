@@ -9,7 +9,7 @@ import time
 LOGIN_DAYS = 30
 ACCOUNT_COOKIE = 'golf_account'
 UNIQUE_NAME = re.compile(r'[a-z0-9_]{3,12}\Z')  # (letters, numbers and _ only: no emoji)
-PREFERENCE_LIMIT = 2000  # characters of saved settings, as JSON
+PREFERENCE_LIMIT = 6000  # characters of saved settings, as JSON (Your Deck among them: see prefs.deck)
 
 
 def verify_google_token(credential, client_id, nonce):

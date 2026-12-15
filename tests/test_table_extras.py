@@ -102,7 +102,7 @@ class TableExtrasTests(unittest.TestCase):
         self.addCleanup(laptop.close)
         laptop.cookies.set(ACCOUNT_COOKIE, token)
         self.assertEqual(laptop.get('/api/session').json()['preferences'], body['preferences'])
-        for bad in ({'theme': {'nested': True}}, {'theme': 'x' * 3000}):
+        for bad in ({'theme': {'nested': True}}, {'theme': 'x' * 7000}):  # (Your Deck makes room for 6000: see PREFERENCE_LIMIT)
             self.assertEqual(self.client.post('/api/account/preferences', json={'preferences': bad}).status_code, 422)
 
 
