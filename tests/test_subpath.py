@@ -38,8 +38,11 @@ class SubpathTests(unittest.TestCase):
 
     def test_page_carries_its_first_render_data_so_a_refresh_needs_no_round_trips(self):
         import json
+        import time
         fresh = TestClient(self.host.app, base_url='https://sleptsov.dev')
         self.addCleanup(fresh.close)
+        # (the clock held still: the session's countdowns, to a tenth of a second, must match)
+        self.context.enter_context(patch('server.time.time', return_value=time.time()))
         response = fresh.get('/golf/')
         # a first visit gets its session cookie with the page itself
         self.assertIn('golf_session=', response.headers['set-cookie'])
