@@ -1372,8 +1372,9 @@ test('Flags: each flag is locked for now, with what it would unlock; You has the
   const edit=h.run('emoteEditHtml()');
   assert.match(edit,/class="emote-compact"/);assert.match(edit,/Emote Bar/);assert.match(edit,/Unequipped Emotes/);
   assert.match(edit,/class="emote-choices bar faces" data-kind="faces"/);assert.match(edit,/class="emote-choices bar words" data-kind="words"/);
-  // (the newer faces are hidden for now: every face there is to pick is on the bar)
-  assert.match(edit,/Every emote is on your bar\./);assert.doesNotMatch(edit,/pogcat|crocscreech/);
+  // (the faces a flag holds back wait, locked: every face there is to pick is on the bar)
+  assert.doesNotMatch(edit,/Every emote is on your bar\./);assert.doesNotMatch(edit,/data-emote-pick="faces:(pogcat|crocscreech)"/);
+  assert.equal(h.run('emoteEditHtml({})').match(/emote-locked/g).length,h.run('FLAG_LOCKED.word.length'));
   h.run('dropEmote("faces","nervous")');assert.match(h.run('emoteEditHtml()'),/class="emote-choices faces" data-kind="faces"[^>]*><span class="emote-none"><\/span><span class="emote-item" data-emote-item="faces:nervous"/);
 });
 
@@ -1398,7 +1399,7 @@ test('the emote bar shows the emotes chosen in Settings > Emotes, in their order
   assert.ok(h.run('["shouldveknown","study"].every(id=>!flagUnlocked("word",id))'));
   assert.ok(h.run('!TEXT_EMOTES.includes("bracket")'));
   assert.equal(bar('faces'),'unamused,shocked,laughing,cackling,nervous');assert.ok(h.run('!flagUnlocked("word","giveheart")'));
-  assert.doesNotMatch(h.run('emoteEditHtml()'),/giveheart/);
+  assert.doesNotMatch(h.run('emoteEditHtml()'),/data-emote-pick="faces:giveheart"/);assert.match(h.run('emoteEditHtml()'),/emote-locked[^]*?giveheart/);
   // (every one, that is, but those a flag holds back: Rushing. and Dragging. until earned)
   assert.equal(bar('words'),'luck,thanks,oops,wow,save,ofc,tempo,ranked,wellplayed');assert.ok(h.run('!flagUnlocked("word","rushing") && flagUnlocked("word","luck")'));
   h.run('state={status:"playing"}');
@@ -1469,11 +1470,11 @@ test('a flag is new for a week: still to do it heads the list, and it wears a NE
   const html=h.run('flagsPaneHtml()');
   const cards=[...html.matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)]
     .sort((a,b)=>Number(a[1])-Number(b[1]));
-  assert.deepEqual(cards.slice(-11).map(card=>card[2]),["I should&#39;ve known","Tutorial complete","Golfbot knows best","On the bracket","Silly Goose","Front row seat","Binge watcher","Called it","Daily grind","Early bird","Study session"]);
+  assert.deepEqual(cards.slice(-13).map(card=>card[2]),["I should&#39;ve known","Tutorial complete","Golfbot knows best","On the bracket","Silly Goose","Front row seat","Binge watcher","Called it","Daily grind","Early bird","Masked Bandit","A buck or two","Study session"]);
   // (with none of them earned, they close the list in their own order, whatever their progress)
   h.run('myFlags.earned=[];myFlags.progress={"Study session":90,"Good Sport":10}');
   const open=[...h.run('flagsPaneHtml()').matchAll(/data-at="(\d+)" class="record-slot[^>]*>[^]*?<h3>([^<]+)<\/h3>/g)].sort((a,b)=>Number(a[1])-Number(b[1])).map(card=>card[2]);
-  assert.deepEqual(open.slice(-11),["I should&#39;ve known","Tutorial complete","Golfbot knows best","Study session","On the bracket","Silly Goose","Front row seat","Binge watcher","Called it","Daily grind","Early bird"]);assert.equal(open[0],'Good Sport');
+  assert.deepEqual(open.slice(-13),["I should&#39;ve known","Tutorial complete","Golfbot knows best","Study session","On the bracket","Silly Goose","Front row seat","Binge watcher","Called it","Daily grind","Early bird","Masked Bandit","A buck or two"]);assert.equal(open[0],'Good Sport');
   // Silly Goose: its card, face down until it is earned, with what it unlocks named (four cards, not one)
   const goose=h.run('flagsPaneHtml()');
   assert.match(goose,/<h3>Silly Goose<\/h3><span class="flag-art f-card">[^]*?<\/span><p class="record-note flag-kind">4 Queen Card Skins<\/p><p>Finish 20 PvP games with a Queen in your final hand without activating Q-Q\.<\/p>/);
@@ -1485,7 +1486,42 @@ test('a flag is new for a week: still to do it heads the list, and it wears a NE
   assert.match(h.run('flagsPaneHtml()'),/<h3>Silly Goose<\/h3><span class="flag-art f-card open">[^]*?class="face front red suit-H pictured"><span class="art goose"><\/span><span class="marks edge">/);
   assert.equal(h.run('equippedSkin("QH").id'),'goose-qh');
   for(const id of ['goose-qs','goose-qc','goose-qh','goose-qd']) assert.equal(h.run(`flagUnlocked("card","${id}")`),true);
-  assert.deepEqual([...h.run('CARD_SKINS.filter((skin)=>skin.art).map((skin)=>skin.card+":"+skin.art)')],['QS:canada-goose','QC:canada-goose','QH:goose','QD:goose']);
+  assert.deepEqual([...h.run('CARD_SKINS.filter((skin)=>skin.art).map((skin)=>skin.card+":"+skin.art)')],['QS:canada-goose','QC:canada-goose','QH:goose','QD:goose','JS:raccoon','JC:raccoon','JH:cinnamon-raccoon','JD:cinnamon-raccoon','KS:melanistic-buck','KC:melanistic-buck','KH:whitetail-buck','KD:whitetail-buck']);
+  h.run('deckChoices={};myFlags.earned=[];myFlags.cards=[]');
+  // Masked Bandit: the Jacks as raccoons, the same way (four cards, face down until it is earned; J-J alone counts)
+  const bandit=h.run('flagsPaneHtml()');
+  assert.match(bandit,/<h3>Masked Bandit<\/h3><span class="flag-art f-card">[^]*?<\/span><p class="record-note flag-kind">4 Jack Card Skins<\/p><p>Activate J-J 40 times in PvP games\.<\/p>/);
+  assert.doesNotMatch(bandit,/class="art (cinnamon-)?raccoon"/);
+  h.run('deckChoices={"JS":"raccoon-js","JH":"raccoon-jh"}');assert.equal(h.run('equippedSkin("JS")'),null);assert.equal(h.run('flagUnlocked("card","raccoon-jd")'),false);
+  h.run('myFlags.earned=["Masked Bandit"];myFlags.cards=["raccoon-jc","raccoon-jd","raccoon-jh","raccoon-js"]');
+  assert.match(h.run('flagsPaneHtml()'),/<h3>Masked Bandit<\/h3><span class="flag-art f-card open">[^]*?class="face front suit-S pictured"><span class="art raccoon"><\/span><span class="marks edge">/);
+  assert.equal(h.run('equippedSkin("JS").id'),'raccoon-js');assert.equal(h.run('equippedSkin("JH").art'),'cinnamon-raccoon');
+  for(const id of ['raccoon-js','raccoon-jc','raccoon-jh','raccoon-jd']) assert.equal(h.run(`flagUnlocked("card","${id}")`),true);
+  { const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+    for(const art of ['raccoon','cinnamon-raccoon','melanistic-buck','whitetail-buck']){ assert.match(sheet,new RegExp(`\\.face > \\.art\\.${art} \\{\\n  background-image: url\\(assets/card-art-${art}\\.png\\);`)); assert.equal(fs.existsSync(path.join(__dirname,'assets',`card-art-${art}.png`)),true); } }
+  h.run('deckChoices={};myFlags.earned=[];myFlags.cards=[]');
+  // Your Deck: a design not yet unlocked waits in its suit's box face down, under a lock (never its picture)
+  { const deck=h.run('deckHtml()');
+    assert.equal((deck.match(/class="example-card deck-card deck-locked"/g)||[]).length,13);
+    assert.match(deck,/aria-label="A locked King of spades: earn the A buck or two flag"><span class="card"><span class="card-flip"><span class="face front"><\/span><span class="face back"><\/span><\/span><\/span>[^]*?<span class="deck-name">Locked<\/span>/);
+    assert.doesNotMatch(deck,/class="art (melanistic-buck|whitetail-buck|raccoon|cinnamon-raccoon|goose|canada-goose)"/);
+    h.run('myFlags.earned=["A buck or two"];myFlags.cards=["buck-kc","buck-kd","buck-kh","buck-ks"]');
+    assert.equal((h.run('deckHtml()').match(/deck-locked"/g)||[]).length,9);
+    h.run('myFlags.earned=[];myFlags.cards=[]'); }
+  // the emote editor: each emote a flag still holds back waits in the Unequipped box, under a lock, and can't be picked
+  { const edit=h.run('emoteEditHtml()');
+    assert.match(edit,/<span class="emote-item emote-locked"><span class="emote-choice" role="img" aria-label="A locked face: earn the Washed\? flag"><img src="[^"]*poop[^"]*" alt="" draggable="false"><svg class="ico/);
+    assert.match(edit,/<span class="emote-item emote-locked"><span class="emote-choice emote-word" role="img" aria-label="A locked saying: earn the Here we go\.\.\. flag"><svg class="ico/);
+    assert.doesNotMatch(edit,/data-emote-pick="(faces|words):(poop|dragging)"/);
+    h.run('myFlags.emotes=["poop"]');
+    assert.match(h.run('emoteEditHtml()'),/data-emote-pick="faces:poop"/);
+    assert.doesNotMatch(h.run('emoteEditHtml()'),/earn the Washed\? flag/);
+    h.run('myFlags.emotes=[]'); }
+  // A buck or two: the Kings as bucks, the same way
+  assert.match(h.run('flagsPaneHtml()'),/<h3>A buck or two<\/h3><span class="flag-art f-card">[^]*?<\/span><p class="record-note flag-kind">4 King Card Skins<\/p><p>Stack a King and a 2 in the same column 40 times in PvP games\.<\/p>/);
+  h.run('myFlags.earned=["A buck or two"];myFlags.cards=["buck-kc","buck-kd","buck-kh","buck-ks"]');
+  assert.match(h.run('flagsPaneHtml()'),/<h3>A buck or two<\/h3><span class="flag-art f-card open">[^]*?class="face front suit-S pictured"><span class="art melanistic-buck"><\/span>/);
+  for(const id of ['buck-ks','buck-kc','buck-kh','buck-kd']) assert.equal(h.run(`flagUnlocked("card","${id}")`),true);
   h.run('deckChoices={};myFlags.earned=[];myFlags.cards=[]');
   assert.match(html,/<p>Reach Level 10 in Rule Puzzles\.<\/p>/);
 });
@@ -2919,7 +2955,7 @@ test('beside the table, on a large screen: your friends, slim, with no MMR and o
   const html=h.run('boardFriendsHtml()');
   assert.match(html,/^<span class="box-label">Friends<\/span><div class="bf-list" role="list">/);
   // every friend, as the Play tab's box lists them: their avatar, their name, and a mark with no words by it
-  // (binoculars in a game, a dot online, none for one who is not online); no MMR, no points, nothing to press
+  // (a dot in a game, orange, and a dot online, green; none for one who is not online); no MMR, no points, nothing to press
   const rows=html.split('<div class="bf-row ').slice(1);
   assert.equal(rows.length,4);
   assert.match(rows[0],/^playing" role="listitem" aria-label="Ann, in a game"><span class="bf-ava">[^]*?<\/span><b>Ann<\/b><span class="bf-state" aria-hidden="true">/);
@@ -2927,7 +2963,12 @@ test('beside the table, on a large screen: your friends, slim, with no MMR and o
   assert.match(rows[2],/^online" role="listitem" aria-label="Cy, online">/);
   assert.match(rows[3],/^offline" role="listitem" aria-label="Dee, offline"><span class="bf-ava">[^]*?<\/span><b>Dee<\/b><span class="bf-state" aria-hidden="true"><\/span><\/div>/);
   const marks=rows.map((row)=>row.slice(row.indexOf('class="bf-state"')));
-  assert.equal(marks[0]===marks[1],true);assert.notEqual(marks[0],marks[2]);
+  // (here alone the binoculars are a dot: the same small circle as the online one, told apart by the row's colors)
+  assert.equal(marks[0]===marks[1],true);assert.equal(marks[0],marks[2]);assert.doesNotMatch(html,/binoculars/);
+  assert.equal((marks[0].match(/<svg/g)||[]).length,1);
+  { const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+    assert.match(sheet,/\.bf-row\.playing \.bf-state \{\n    --fill: var\(--s4b, var\(--fw3\)\);\n    --stroke: var\(--s4, var\(--fw\)\);\n  \}/);
+    assert.match(sheet,/\.bf-row\.online \.bf-state \{\n    --fill: var\(--fw\);\n    --stroke: var\(--paper\);\n  \}/); }
   assert.doesNotMatch(html,/1,?200|MMR|pts|<button|data-watch|In-game|Online<|Active/);
   for(const row of rows) assert.doesNotMatch(row.replace(/<svg[^]*?<\/svg>/g,'').replace(/aria-label="[^"]*"/,''),/>[^<]*(online|game|puzzle|ago)[^<]*</i);
   // no friends, or the Tutorial's table: no panel at all

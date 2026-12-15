@@ -2131,11 +2131,20 @@ function emoteEditHtml() {
   };
   // (an emote a flag holds back shows once that flag is earned)
   const spareOf = (kind) => EMOTE_KINDS[kind][1].filter((id) => !emoteBar(kind).includes(id) && flagUnlocked("word", id));
+  // (and, after them, each one a flag still holds back: as its flag shows it, out of focus
+  // or unwritten, under a lock; it can't be picked or carried)
+  const lockedOf = (kind) => EMOTE_KINDS[kind][1].filter((id) => !flagUnlocked("word", id));
+  const flagFor = (id) => (typeof FLAGS === "undefined" ? null : FLAGS.find((flag) => (flag.emote || flag.word) === id));
+  const locked = (kind, id) => {
+    const flag = flagFor(id);
+    const lock = icon("lock.fill", kind === "words" ? 18 : 20, { key: `emote-lock:${id}` });
+    return `<span class="emote-item emote-locked"><span class="emote-choice${kind === "words" ? " emote-word" : ""}" role="img" aria-label="A locked ${kind === "faces" ? "face" : "saying"}${flag ? `: earn the ${e(flag.name)} flag` : ""}">${kind === "words" ? "" : `<img src="${emoteSrc(id)}" alt="" draggable="false">`}${lock}</span></span>`;
+  };
   const row = (kind, onBar, none) => {
     const ids = onBar ? emoteBar(kind) : spareOf(kind);
-    return `<div class="emote-choices${onBar ? " bar" : ""} ${kind}" data-kind="${kind}" role="group" aria-label="${kind === "faces" ? "Face" : "Text"} emotes ${onBar ? "on your bar" : "not on your bar"}"><span class="emote-none">${none}</span>${ids.map((id) => item(kind, id, onBar)).join("")}</div>`;
+    return `<div class="emote-choices${onBar ? " bar" : ""} ${kind}" data-kind="${kind}" role="group" aria-label="${kind === "faces" ? "Face" : "Text"} emotes ${onBar ? "on your bar" : "not on your bar"}"><span class="emote-none">${none}</span>${ids.map((id) => item(kind, id, onBar)).join("")}${onBar ? "" : lockedOf(kind).map((id) => locked(kind, id)).join("")}</div>`;
   };
-  const unequipped = spareOf("faces").length + spareOf("words").length;
+  const unequipped = spareOf("faces").length + spareOf("words").length + lockedOf("faces").length + lockedOf("words").length;
   return `<div data-emote-edit class="emote-compact">
     <section class="emote-box on"><span class="box-label">Emote Bar</span>${row("faces", true, "No faces on your bar")}${row("words", true, "No sayings on your bar")}</section>
     <section class="emote-box off${unequipped ? "" : " empty"}"><span class="box-label">Unequipped Emotes</span>${row("faces", false, "")}${row("words", false, "")}${unequipped ? "" : `<p class="emote-all">Every emote is on your bar.</p>`}</section>

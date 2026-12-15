@@ -378,7 +378,7 @@ const THEMES = [
 // has earned which, the server's flags.py). What this device last heard it has
 // unlocked is kept, so a theme earned shows from the first page on.
 // ("word" is any emote a flag holds back, a saying or a face)
-const FLAG_LOCKED = { word: ["rushing", "dragging", "isit", "gg", "brb", "save", "ranked", "giveheart", "pogcat", "poop", "crocscreech", "goodswap", "locked", "doyouknow", "gtg", "goat", "shouldveknown", "study", "popcorn", "tv", "crystalball", "pencil"], theme: ["poker", "pool", "focus", "night"], card: ["ripped-5d", "goose-qs", "goose-qc", "goose-qh", "goose-qd"] };
+const FLAG_LOCKED = { word: ["rushing", "dragging", "isit", "gg", "brb", "save", "ranked", "giveheart", "pogcat", "poop", "crocscreech", "goodswap", "locked", "doyouknow", "gtg", "goat", "shouldveknown", "study", "popcorn", "tv", "crystalball", "pencil"], theme: ["poker", "pool", "focus", "night"], card: ["ripped-5d", "goose-qs", "goose-qc", "goose-qh", "goose-qd", "raccoon-js", "raccoon-jc", "raccoon-jh", "raccoon-jd", "buck-ks", "buck-kc", "buck-kh", "buck-kd"] };
 let myFlags = { earned: [], emotes: [], themes: [], cards: [], progress: {}, share: {}, unclaimed: [] };
 try {
   myFlags = { ...myFlags, ...JSON.parse(localStorage.getItem("golf-flags") || "{}") };

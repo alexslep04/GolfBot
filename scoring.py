@@ -266,7 +266,8 @@ def final_hand_keys(layout, rules):
     """What a seat's final hand (every card, at the round's end) held that the flags
     look for, beyond the rules' parts: "holdem:flush_hearts", a Hold 'em flush in hearts;
     "four_kind:final", four cards of one rank with Fantastic 4 on; "royal_pairs:queen_kept",
-    a Queen with J-J / Q-Q on (whether or not a pair of them was ever made).
+    a Queen with J-J / Q-Q on (whether or not a pair of them was ever made); "hand:king_two",
+    a King and a 2 stacked in one column (whatever the rules).
     (Not a part the stats break the rule into, and not counted while the game is on:
     only the hand it ended with.)"""
     keys = set()
@@ -276,6 +277,8 @@ def final_hand_keys(layout, rules):
         keys.add('four_kind:final')
     if rules.royal_pairs and any(slot.card.rank == 12 for slot in layout):
         keys.add('royal_pairs:queen_kept')
+    if any({layout[col].card.rank, layout[col + 3].card.rank} == {2, 13} for col in range(len(layout) // 2)):
+        keys.add('hand:king_two')
     return keys
 
 

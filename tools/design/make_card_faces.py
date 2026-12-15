@@ -1,6 +1,7 @@
 """Build the card faces, and the noise laid over them, from the Figma card base.
 
     uv run --python 3.13 --with playwright==1.49.1 --with pillow --with numpy python tools/design/make_card_faces.py
+    ... make_card_faces.py raccoon cinnamon-raccoon     # only these pictures (a new one added)
     python tools/design/make_ripped_five.py      # then: the ripped 5 is cut from these
 
 card-base.svg is the "Card base" frame as Figma exports it: the paper (a rounded
@@ -34,6 +35,7 @@ edge (web/style.css, .rim).
 """
 import io
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -74,11 +76,18 @@ LIGHT = ((255, 255, 255), 0.16)  # blended as an overlay
 
 # the pictures: name: where the export's top left corner goes, in units from the card's
 # (as placed in Figma: the geese look out to the right, their bodies running off the
-# card's bottom left)
+# card's bottom left; the raccoons look up to the right, theirs off its bottom and its
+# left: measured off a picture of the design, by the glint in the eye)
 ART = {
     'goose': (-42.3, 12.0),
     'canada-goose': (-42.4, 11.8),
+    'raccoon': (-27.1, 14.1),
+    'cinnamon-raccoon': (-27.1, 14.1),
+    # (the bucks look out to the right, antlers up, their necks running off the bottom left)
+    'melanistic-buck': (-6.3, 4.7),
+    'whitetail-buck': (-6.3, 4.7),
 }
+ONLY_ART = sys.argv[1:]  # pictures named on the command line: only those are drawn, the faces left as they are
 ART_INSET, ART_RADIUS = 3, 13  # the cut: a unit under the border's inner edge, whichever way that wanders
 
 
@@ -153,7 +162,7 @@ def main():
         units = (w + MARGIN * 2, h + MARGIN * 2)
         width, height = round(units[0] * SCALE), round(units[1] * SCALE)
         shape = None
-        for name, (paper, border) in FACES.items():
+        for name, (paper, border) in ({} if ONLY_ART else FACES).items():
             face = shrink(draw(card_svg(paper, border, width * OVER, height * OVER)[0], width * OVER, height * OVER), width, height)
             Image.fromarray(face.round().astype('uint8'), 'RGBA').save(ASSETS / f'card-face-{name}.png', optimize=True)
             print('wrote', f'card-face-{name}.png', face.shape[1], 'x', face.shape[0])
@@ -161,10 +170,13 @@ def main():
                 shape = face[..., 3] / 255
             rim = shrink(draw(rim_svg(border, width * OVER, height * OVER), width * OVER, height * OVER), width, height)
             Image.fromarray(rim.round().astype('uint8'), 'RGBA').save(ASSETS / f'card-rim-{name}.png', optimize=True)
-        for name in ART:
+        for name in (ONLY_ART or ART):
             art = shrink(draw(art_svg(name, width * OVER, height * OVER, units), width * OVER, height * OVER), width, height)
             Image.fromarray(art.round().astype('uint8'), 'RGBA').save(ASSETS / f'card-art-{name}.png', optimize=True)
             print('wrote', f'card-art-{name}.png')
+        if ONLY_ART:
+            browser.close()
+            return
         # the noise, as how bright it is at each point (drawn twice over, for a smooth edge to its patches)
         noise = draw(noise_svg(width * 2, height * 2, units), width * 2, height * 2)[..., 3]
         low, high = np.quantile(noise, [DARK_SHARE, 1 - LIGHT_SHARE])

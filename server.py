@@ -135,7 +135,9 @@ DECK_CARD = re.compile(r"^(A|[2-9]|10|J|Q|K)[SHDC]$")
 DECK_SKIN = re.compile(r"^[a-z0-9-]{1,32}$")
 # the card designs every server offers (Your Deck); the colored ones in web/board.js
 # CARD_SKINS are a debug server's only, and any other server turns them away
-PUBLIC_DECK_SKINS = {"ripped-5d", "goose-qs", "goose-qc", "goose-qh", "goose-qd"}
+PUBLIC_DECK_SKINS = {"ripped-5d", "goose-qs", "goose-qc", "goose-qh", "goose-qd",
+                     "raccoon-js", "raccoon-jc", "raccoon-jh", "raccoon-jd",
+                     "buck-ks", "buck-kc", "buck-kh", "buck-kd"}
 
 
 class Deck(BaseModel):

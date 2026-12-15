@@ -1,8 +1,28 @@
 """Release labels stored with results; older unlabelled games stay unlabelled."""
-PATCH_VERSION = "1.5.4"
+PATCH_VERSION = "1.6.0"
 
 PATCH_NOTES = [{
     "version": PATCH_VERSION,
+    "rules": {"revisions": [], "additions": []},
+    "sections": [
+        {"title": "New Flags and Custom Cards (super proud of these)!", "notes": [
+            "A Buck or two: stack kings and twos in PvP games to unlock custom card designs for all 4 kings",
+            "Silly Goose: hold Queens in your final hand but don't activate the Q-Q swap rule PvP games to unlock custom card designs for all 4 queens",
+            "Masked Bandit: activate the J-J swap rule PvP games to unlock custom card designs for all 4 jacks",
+        ]},
+        {"title": "Introducing Limited Time Modes!", "notes": [
+            "Puzzle Rush is out now! Race others to get the most puzzle points in 1 minute",
+            "Puzzle Rush will be gone on December 20th, so get some games in",
+            "More LTMs are coming soon!",
+        ]},
+        {"title": "Quality of Life", "notes": [
+            "Locked cards and emotes now appear locked on the \"You\" page",
+            "Updates to the tutorial make its design more inline with the rest of Golf and fix glitches",
+        ]},
+    ],
+    "changes": [],
+}, {
+    "version": "1.5.4",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "Rule Puzzle levels", "notes": [

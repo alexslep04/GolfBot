@@ -113,6 +113,50 @@ class FlagTests(unittest.TestCase):
         self.assertEqual({design for design, flag in flags.FLAG_CARDS.items() if flag == name}, {'goose-qs', 'goose-qc', 'goose-qh', 'goose-qd'})
         self.assertEqual(flags.FLAG_CARDS['ripped-5d'], "Tear it up!")
 
+    def test_forty_pvp_games_with_a_pair_of_jacks_earn_masked_bandit(self):
+        name = "Masked Bandit"
+        pair = lambda at, parts=('royal_pairs:jacks',), patch='1.6.0': game(['', ''], at, subrule_activations=[list(parts), []], patch=patch)
+        self.assertEqual(flags.FLAGS[name][0], "Activate J-J 40 times in PvP games.")
+        # (only games from 1.6.0 on, when it came out, count: not those before, nor any with no patch)
+        self.assertEqual(flags.standing([match([pair(i, patch='1.5.4') for i in range(60)])], 'account:me')[name], (None, 0))
+        self.assertEqual(flags.standing([match([pair(i, patch=None) for i in range(60)])], 'account:me')[name], (None, 0))
+        self.assertEqual(flags.standing([match([pair(i, patch=None) for i in range(10)], patch='1.6.1')], 'account:me')[name], (None, 10 / 40))
+        self.assertEqual(flags.earned([match([pair(i) for i in range(40)])], 'account:me')[name], 39)
+        self.assertNotIn(name, flags.earned([match([pair(i) for i in range(39)])], 'account:me'))
+        self.assertEqual(flags.standing([match([pair(i) for i in range(10)])], 'account:me')[name], (None, 10 / 40))
+        # (a pair of Queens is not one; a game with both pairs counts once, for its Jacks)
+        queens = [pair(i, ('royal_pairs:queens', 'royal_pairs:queen_kept')) for i in range(60)]
+        self.assertEqual(flags.standing([match(queens)], 'account:me')[name], (None, 0))
+        both = [pair(i, ('royal_pairs:jacks', 'royal_pairs:queens')) for i in range(10)]
+        self.assertEqual(flags.standing([match(both)], 'account:me')[name], (None, 10 / 40))
+        # (the other seat's pair is theirs; and games against Golfbot do not count)
+        theirs = [game(['', ''], i, subrule_activations=[[], ['royal_pairs:jacks']]) for i in range(60)]
+        self.assertEqual(flags.standing([match(theirs)], 'account:me')[name], (None, 0))
+        self.assertEqual(flags.standing([match([pair(i) for i in range(60)], solo=True)], 'account:me')[name], (None, 0))
+        # it unlocks all four of the Jacks' raccoon designs together
+        self.assertEqual(flags.unlocked([name], 'card'), ['raccoon-jc', 'raccoon-jd', 'raccoon-jh', 'raccoon-js'])
+        self.assertEqual({design for design, flag in flags.FLAG_CARDS.items() if flag == name},
+                         {'raccoon-js', 'raccoon-jc', 'raccoon-jh', 'raccoon-jd'})
+        import server
+        self.assertTrue(set(flags.FLAG_CARDS) <= server.PUBLIC_DECK_SKINS)
+
+    def test_forty_pvp_games_ended_with_a_king_on_a_two_earn_a_buck_or_two(self):
+        name = "A buck or two"
+        stacked = lambda at, patch='1.6.0': game(['', ''], at, subrule_activations=[['hand:king_two'], []], patch=patch)
+        self.assertEqual(flags.standing([match([stacked(i, '1.5.4') for i in range(60)])], 'account:me')[name], (None, 0))
+        self.assertEqual(flags.FLAGS[name][0], "Stack a King and a 2 in the same column 40 times in PvP games.")
+        self.assertEqual(flags.earned([match([stacked(i) for i in range(40)])], 'account:me')[name], 39)
+        self.assertNotIn(name, flags.earned([match([stacked(i) for i in range(39)])], 'account:me'))
+        self.assertEqual(flags.standing([match([stacked(i) for i in range(10)])], 'account:me')[name], (None, 10 / 40))
+        # (the other seat's column is theirs; and games against Golfbot do not count)
+        theirs = [game(['', ''], i, subrule_activations=[[], ['hand:king_two']]) for i in range(60)]
+        self.assertEqual(flags.standing([match(theirs)], 'account:me')[name], (None, 0))
+        self.assertEqual(flags.standing([match([stacked(i) for i in range(60)], solo=True)], 'account:me')[name], (None, 0))
+        # it unlocks all four of the Kings' buck designs together
+        self.assertEqual(flags.unlocked([name], 'card'), ['buck-kc', 'buck-kd', 'buck-kh', 'buck-ks'])
+        import server
+        self.assertTrue(set(flags.FLAG_CARDS) <= server.PUBLIC_DECK_SKINS)
+
     def test_three_games_ended_with_a_fantastic_four_earn_the_flag(self):
         four = lambda at: game(['', ''], at, subrule_activations=[['four_kind:final', 'four_kind:kept'], []])
         name = "1, 2, 3 Fantastic 4s"
@@ -318,6 +362,11 @@ class FinalHandTests(unittest.TestCase):
         quads = [Slot(Card(rank, suit), True) for rank, suit in zip((7, 7, 7, 7, 2, 3), "SHDCSH")]
         self.assertEqual(scoring.final_hand_keys(quads, Rules(four_kind=True)), {'four_kind:final'})
         self.assertEqual(scoring.final_hand_keys(quads, Rules()), set())
+        # a King and a 2 in one column (top and bottom), whatever the rules; not side by side
+        column = lambda ranks: [Slot(Card(rank, "S"), True) for rank in ranks]
+        self.assertEqual(scoring.final_hand_keys(column((4, 13, 6, 8, 2, 10)), Rules()), {'hand:king_two'})
+        self.assertEqual(scoring.final_hand_keys(column((2, 5, 6, 13, 9, 10)), Rules()), {'hand:king_two'})
+        self.assertEqual(scoring.final_hand_keys(column((13, 2, 6, 8, 9, 10)), Rules()), set())
         # a Queen in the final hand with J-J / Q-Q on (Silly Goose counts those with no pair made)
         royal = Rules(royal_pairs=True)
         self.assertEqual(scoring.final_hand_keys(hand("SSSSSS"), royal), {'royal_pairs:queen_kept'})

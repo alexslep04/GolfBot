@@ -117,6 +117,25 @@ def silly_goose(game, seat):
     return "royal_pairs:queen_kept" in parts and "royal_pairs:queens" not in parts
 
 
+MASKED_BANDITS = 40  # Masked Bandit: PvP games with a pair of Jacks set off (a pair of Queens is not one)
+
+
+def jack_pair(game, seat):
+    """A game in which this seat set off J-J: a pair of Jacks made, for its bonus swap. (A
+    pair of Queens is Q-Q's, and counts for nothing here. A game remembers the part once,
+    however many times: a second pair of Jacks in one game would take all four of them.)"""
+    return "royal_pairs:jacks" in seat_rules(game, seat)
+
+
+BUCKS = 40  # A buck or two: PvP games ended with a King and a 2 in one column
+
+
+def king_two(game, seat):
+    """A game this seat ended with a King and a 2 stacked in one column of its hand. (Noted
+    with the final hand: see scoring.final_hand_keys. Games from before it was have none.)"""
+    return "hand:king_two" in seat_rules(game, seat)
+
+
 def _version(text):
     """A patch label ("1.4.0") as a tuple, for comparing; () for one not known."""
     try:
@@ -126,6 +145,8 @@ def _version(text):
 
 
 EMOTES_COUNTED_FROM = (1, 4, 0)  # the patch since which each game has kept who sent emotes
+# flags that count only games played from the patch they came out in (`patch`, saved with each game)
+COUNTED_FROM = {"Masked Bandit": (1, 6, 0), "A buck or two": (1, 6, 0)}
 
 
 def series_winner(match):
@@ -335,9 +356,17 @@ FLAGS["Early bird"] = (
     "Finish a game between 5am and 8am.",
     "any", lambda game, seat: (((game.get("local_hours") or [])[seat:seat + 1] or [None])[0]) in MORNING_HOURS,
     ("flag", None))
+FLAGS["Masked Bandit"] = (
+    f"Activate J-J {MASKED_BANDITS} times in PvP games.",
+    "pvp count", jack_pair, ("card", "raccoon"), MASKED_BANDITS)
+FLAGS["A buck or two"] = (
+    f"Stack a King and a 2 in the same column {BUCKS} times in PvP games.",
+    "pvp count", king_two, ("card", "buck"), BUCKS)
 COUNTED = ("count", "pvp count", "match count")  # the scopes counted up to a number of games
 # a flag's card may be several, unlocked together: its name here, the designs it stands for
-CARD_SETS = {"goose": ("goose-qs", "goose-qc", "goose-qh", "goose-qd")}
+CARD_SETS = {"goose": ("goose-qs", "goose-qc", "goose-qh", "goose-qd"),
+             "raccoon": ("raccoon-js", "raccoon-jc", "raccoon-jh", "raccoon-jd"),
+             "buck": ("buck-ks", "buck-kc", "buck-kh", "buck-kd")}
 # a flag's emote, or theme, is for those who have earned it
 FLAG_EMOTES = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "emote"}
 FLAG_THEMES = {flag[3][1]: name for name, flag in FLAGS.items() if flag[3][0] == "theme"}
@@ -384,7 +413,10 @@ def standing(results, player, milestones=None):
             previous = at or previous
             took = min(max(at - started, 0), GAME_TIME_CAP) if at and isinstance(started, (int, float)) else 0
             career.append((at, bool(match.get("solo")), took))
+            patch = _version(game.get("patch") or match.get("patch"))
             for name, (_, scope, test, *_) in FLAGS.items():
+                if patch < COUNTED_FROM.get(name, ()):
+                    continue  # (a game from before the flag was)
                 if scope in ("count", "pvp count"):
                     # (a test may count more than once in a game: JJ and QQ both set off)
                     if scope == "count" or people:

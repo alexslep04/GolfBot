@@ -360,6 +360,18 @@ const CARD_SKINS = [
   { id: "goose-qc", card: "QC", name: "Canada Goose", art: "canada-goose" },
   { id: "goose-qh", card: "QH", name: "Goose", art: "goose" },
   { id: "goose-qd", card: "QD", name: "Goose", art: "goose" },
+  // the Jacks as raccoons: a raccoon on the black ones, a cinnamon raccoon on the red (all
+  // four are the Masked Bandit flag's to unlock)
+  { id: "raccoon-js", card: "JS", name: "Raccoon", art: "raccoon" },
+  { id: "raccoon-jc", card: "JC", name: "Raccoon", art: "raccoon" },
+  { id: "raccoon-jh", card: "JH", name: "Cinnamon Raccoon", art: "cinnamon-raccoon" },
+  { id: "raccoon-jd", card: "JD", name: "Cinnamon Raccoon", art: "cinnamon-raccoon" },
+  // the Kings as bucks: a melanistic buck on the black ones, a whitetail on the red (all
+  // four are A buck or two's to unlock)
+  { id: "buck-ks", card: "KS", name: "Melanistic Buck", art: "melanistic-buck" },
+  { id: "buck-kc", card: "KC", name: "Melanistic Buck", art: "melanistic-buck" },
+  { id: "buck-kh", card: "KH", name: "Whitetail Buck", art: "whitetail-buck" },
+  { id: "buck-kd", card: "KD", name: "Whitetail Buck", art: "whitetail-buck" },
   ...(document.documentElement.dataset?.debug !== undefined
   ? [
       // a card in a color of its own: `tint` its face, `ink` its corners on a dark one
@@ -524,7 +536,8 @@ function boardFriendsHtml() {
   const rows = friends.map((friend) => {
     const kind = friend.status === "in_game" || friend.status === "puzzle" ? "playing" : friend.status === "online" ? "online" : "offline";
     const says = kind === "playing" ? (friend.status === "puzzle" ? "solving the puzzle" : "in a game") : kind;
-    const mark = kind === "offline" ? "" : icon(kind === "playing" ? "binoculars.fill" : "circle.fill", kind === "playing" ? 20 : 12, { idle: false });
+    // (a dot for each: orange in a game, green online; their colors are the row's, see .bf-row in style.css)
+    const mark = kind === "offline" ? "" : icon("circle.fill", 12, { idle: false });
     return `<div class="bf-row ${kind}" role="listitem" aria-label="${e(friend.display_name)}, ${says}"><span class="bf-ava">${icon(avatarIcon(friend.avatar), 19, { idle: false })}</span><b>${e(friend.display_name)}</b><span class="bf-state" aria-hidden="true">${mark}</span></div>`;
   }).join("");
   return `<span class="box-label">Friends</span><div class="bf-list" role="list">${rows}</div>`;

@@ -2637,6 +2637,12 @@ function deckCardHtml(label, suit, skin, { button = false, key, swappable = butt
       ? `<button type="button" class="example-card deck-card is-face${mark}" data-deck-pick data-deck-key="${key}"${drag} aria-label="${e(name)}, in your deck">${face}${pill}</button>`
       : `<span class="example-card deck-card is-face" role="img" data-deck-key="${key}" aria-label="${e(name)}">${face}</span>`;
 }
+/** A design a flag has yet to unlock, as its flag shows it: face down, under a lock. */
+function deckLockedHtml(label, suit, skin) {
+  const flag = FLAGS.find((one) => flagSkins(one).includes(skin.id));
+  const how = flag ? `: earn the ${flag.name} flag` : "";
+  return `<span class="example-card deck-card deck-locked" role="img" aria-label="A locked ${e(cardName({ label, suit }))}${e(how)}"><span class="card"><span class="card-flip">${faceHtml(null)}</span></span>${icon("lock.fill", 22, { key: `deck-lock:${skin.id}` })}<span class="deck-name">Locked</span></span>`;
+}
 function deckHtml() {
   const suits = DECK_SUITS.map((suit, i) => {
     const plural = SUIT_NAME[suit][0].toUpperCase() + SUIT_NAME[suit].slice(1);
@@ -2652,10 +2658,13 @@ function deckHtml() {
       const free = CARD_SKINS.filter((skin) => skin.card === label + suit && skin !== worn && flagUnlocked("card", skin.id)).map((skin) => deckCardHtml(label, suit, skin, { button: true, key: skin.id }));
       return worn ? [deckCardHtml(label, suit, null, { button: true, key: `classic:${label}${suit}` }), ...free] : free;
     });
+    // (after them, face down under a lock, each design a flag has yet to unlock)
+    const locked = DECK_LABELS.flatMap((label) =>
+      CARD_SKINS.filter((skin) => skin.card === label + suit && FLAG_LOCKED.card.includes(skin.id) && !flagUnlocked("card", skin.id)).map((skin) => deckLockedHtml(label, suit, skin)));
     return `<section class="deck-suit suit-${suit}">
       <h2 class="deck-suit-head">${tilted(SUIT_ICON[suit], 26, { key: `deck:${suit}`, tilt: [-6, 4, -4, 6][i] })}<span>${e(plural)}</span></h2>
       <div class="deck-grid">${cards}</div>
-      <section class="emote-box off deck-box"><span class="box-label">Collected ${e(plural)}</span>${spare.length ? `<div class="deck-grid">${spare.join("")}</div>` : `<p class="emote-all">No custom ${e(plural.toLowerCase())} collected yet.</p>`}</section>
+      <section class="emote-box off deck-box"><span class="box-label">Collected ${e(plural)}</span>${spare.length || locked.length ? `<div class="deck-grid">${spare.join("")}${locked.join("")}</div>` : `<p class="emote-all">No custom ${e(plural.toLowerCase())} collected yet.</p>`}</section>
     </section>`;
   }).join("");
   return `${tabTitle("Your Deck", "Tap a card, then the card to swap it with, or hold and drag it there", "you-deck")}${suits}`;
@@ -3020,6 +3029,10 @@ const FLAGS = [
   { name: "Called it", atEnd: true, added: "2026-12-14", reward: "face", emote: "crystalball", detail: "Find the best move in 10 Rule Puzzles in a row." },
   { name: "Daily grind", atEnd: true, added: "2026-12-14", reward: "face", emote: "pencil", detail: "Finish the Daily Puzzle 7 days in a row." },
   { name: "Early bird", atEnd: true, added: "2026-12-14", detail: "Finish a game between 5am and 8am." },
+  // (its card stands for all four it unlocks: the Jacks as raccoons, in Your Deck)
+  { name: "Masked Bandit", atEnd: true, added: "2026-12-14", reward: "card", skin: "raccoon-js", skins: ["raccoon-js", "raccoon-jc", "raccoon-jh", "raccoon-jd"], rewardName: "4 Jack Card Skins", detail: "Activate J-J 40 times in PvP games." },
+  // (its card stands for all four it unlocks: the Kings as bucks, in Your Deck)
+  { name: "A buck or two", atEnd: true, added: "2026-12-14", reward: "card", skin: "buck-ks", skins: ["buck-ks", "buck-kc", "buck-kh", "buck-kd"], rewardName: "4 King Card Skins", detail: "Stack a King and a 2 in the same column 40 times in PvP games." },
 ];
 /*
  * A flag is new for a week from the day it was added (`added`, above: the day it shipped).

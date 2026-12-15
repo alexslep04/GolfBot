@@ -302,7 +302,7 @@
   --ink: #ece4cf;
   --black: #ece4cf;
   --gray: #9a9682;
-  --flame: #d67a34;
+  --flame: #ff8a24; /* Night Golf's flame: a full, bright orange against the dark felt */
   --paper: #18241d;
   --red: #c4544f;
   --red2: #3a1f1d;
@@ -478,8 +478,9 @@
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) {
   --flame-edge: color-mix(in srgb, var(--flame) 55%, var(--paper));
 }
-/* (Night Golf: dimmer still, so the bright fill stands clear of its edge) */
-:root[data-theme="night"] {
+/* (Night Golf, and Poker, whose flame is Night Golf's: dimmer still, so the bright fill
+   stands clear of its edge) */
+:root:is([data-theme="night"], [data-theme="poker"]) {
   --flame-edge: color-mix(in srgb, var(--flame) 38%, var(--paper));
 }
 /* Both dark themes: buttons keep their color in a quiet outline rather than
@@ -3056,6 +3057,18 @@ button.tag-rules:active > .tag-in {
 .face > .art.canada-goose {
   background-image: url(assets/card-art-canada-goose.png);
 }
+.face > .art.raccoon {
+  background-image: url(assets/card-art-raccoon.png);
+}
+.face > .art.cinnamon-raccoon {
+  background-image: url(assets/card-art-cinnamon-raccoon.png);
+}
+.face > .art.melanistic-buck {
+  background-image: url(assets/card-art-melanistic-buck.png);
+}
+.face > .art.whitetail-buck {
+  background-image: url(assets/card-art-whitetail-buck.png);
+}
 /* The card's border again, over the marks (--rim: the border alone, of the face's own
    image, set beside each face above): what is drawn on a card, and the shadow its picture
    casts, never shows on the border, however near the edge it comes. */
@@ -3952,6 +3965,23 @@ button.tag-rules:active > .tag-in {
   transform: scale(1.12) rotate(-5deg);
   outline: 0.4rem solid var(--p1);
   outline-offset: 0.1rem;
+}
+/* an emote a flag still holds back, as its flag shows it: a face out of focus, a saying
+   unwritten, under a lock (in focus); not picked up, nor carried */
+.emote-locked .emote-choice {
+  position: relative;
+  cursor: default;
+}
+.emote-locked .emote-choice img {
+  position: absolute;
+  inset: 6%;
+  filter: blur(1.2rem);
+}
+.emote-locked .emote-choice > .ico {
+  position: relative;
+}
+.emote-locked .emote-choice.emote-word {
+  min-width: 7rem;
 }
 .emote-remove {
   position: absolute;
@@ -8781,8 +8811,8 @@ button.mt-player:active {
   .bf-row {
     display: grid;
     /* (an avatar's edge and shadow reach past its shape: its column is wider than it is drawn) */
-    /* (and the mark's column as wide as the wider mark, the binoculars: each mark stands in
-       the middle of it, so the dots and the binoculars are in one line down the list) */
+    /* (and the mark's column: each dot stands in the middle of it, so they are in one line
+       down the list) */
     grid-template-columns: 3.2rem minmax(0, 1fr) 3.6rem;
     align-items: center;
     gap: 0.4rem;
@@ -8823,7 +8853,8 @@ button.mt-player:active {
       --stroke: color-mix(in srgb, oklch(from var(--c) l calc(c * 0.4) h) 75%, var(--c2));
     }
   }
-  /* (in a game: binoculars, in Watch's orange) */
+  /* (in a game: a dot as well, here only, in the orange the binoculars have everywhere else:
+     Watch's) */
   .bf-row.playing .bf-state {
     --fill: var(--s4b, var(--fw3));
     --stroke: var(--s4, var(--fw));
@@ -10075,6 +10106,22 @@ button.deck-card:not(.selected):active {
 }
 .deck-box button.deck-card {
   margin-bottom: 3rem; /* (its name, under it: two lines at most) */
+}
+/* a design not yet unlocked: the back of a card, under a lock, as its flag shows it */
+.deck-box .deck-locked {
+  display: grid;
+  place-items: center;
+  margin-bottom: 3rem;
+}
+.deck-locked :is(.card-flip, .face) {
+  transform: none !important;
+}
+.deck-locked .face.front {
+  display: none;
+}
+.deck-locked > .ico {
+  position: relative;
+  z-index: 1;
 }
 .deck-name {
   position: absolute;
