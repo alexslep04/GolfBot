@@ -4361,7 +4361,7 @@ function ruleHoverText(rule) {
   const variants = (typeof RULE_VARIANTS !== "undefined" && RULE_VARIANTS[rule.key]) || [];
   return [rule.description, ...variants.map(([, text]) => `${text}.`)].join(" ");
 }
-function ruleHelpCard(rule, {player = null, on = true, editable = false} = {}) {
+function ruleHelpCard(rule, {player = null, on = true, editable = false, toggle = "live", locked = false, flip = ""} = {}) {
   rule = ruleAsPlayed(rule);
   const inMatch = player !== null;
   const preview = inMatch ? state.game.rule_previews?.[player]?.[rule.key] : null;
@@ -4380,7 +4380,13 @@ function ruleHelpCard(rule, {player = null, on = true, editable = false} = {}) {
   } else {
     examples = (RULE_EXAMPLES[rule.key] || []).map(([caption,cards,other,otherCaption]) => `<p class="example-caption">${e(caption)}</p>${exampleHand(cards)}${other ? `<p class="example-caption">${e(otherCaption)}</p>${exampleHand(other)}` : ""}`).join("");
   }
-  return `<div class="rule-card${on ? "" : " off"}"${inMatch ? ` data-flip="rule:${e(rule.key)}" data-on="${on}"` : ""}><span class="rule-ico">${icon(rule.icon || RULE_ICON[rule.key] || "star.fill",30,{idle:false})}</span><div class="rule-help-copy"><strong>${e(rule.name)}${active ? ` <span class="pill rule-state active">active</span>` : near ? ` <span class="pill rule-state near">one move away</span>` : ""}</strong><p>${e(rule.description)}</p>${variantsHtml(rule.key)}<div class="rule-example" id="example-${e(token)}"${expanded ? "" : " hidden"}>${examples}</div></div><div class="rule-side">${editable ? `<button type="button" class="rule-check" role="checkbox" aria-checked="${on}" data-live-rule="${e(rule.key)}" data-enable="${!on}" aria-label="${e(rule.name)}">${icon(on ? "checkmark.circle.fill" : "circle.fill", 24, { idle: false, sw: 2.5, cls: on ? "" : "bare" })}</button>` : ""}<button type="button" class="rule-eye${expanded ? " c-p3" : ""}" data-rule-example="${e(token)}"${inMatch ? ` data-rule-player="${player}" data-rule-key="${e(rule.key)}"` : ""} aria-expanded="${expanded}" aria-controls="example-${e(token)}" aria-label="Show examples for ${e(rule.name)}">${icon("eye.fill",18,{idle:false})}<span class="rule-eye-label" aria-hidden="true">View</span></button></div></div>`;
+  // (`toggle`: what its checkbox changes, the table's rules ("live") or the rules your puzzles may be
+  // about ("puzzle", see puzzleRulesHtml); `locked`: on, and staying on, a House rule in puzzles)
+  const check = locked
+    ? `<span class="rule-check locked" role="img" aria-label="${e(rule.name)}: always in" title="House rules are always in">${icon("lock.fill", 22, { idle: false, sw: 2.5 })}</span>`
+    : `<button type="button" class="rule-check" role="checkbox" aria-checked="${on}" ${toggle === "puzzle" ? "data-puzzle-addon" : "data-live-rule"}="${e(rule.key)}" data-enable="${!on}" aria-label="${e(rule.name)}">${icon(on ? "checkmark.circle.fill" : "circle.fill", 24, { idle: false, sw: 2.5, cls: on ? "" : "bare" })}</button>`;
+  const flipKey = flip || (inMatch ? `rule:${rule.key}` : "");
+  return `<div class="rule-card${on ? "" : " off"}"${flipKey ? ` data-flip="${e(flipKey)}" data-on="${on}"` : ""}><span class="rule-ico">${icon(rule.icon || RULE_ICON[rule.key] || "star.fill",30,{idle:false})}</span><div class="rule-help-copy"><strong>${e(rule.name)}${active ? ` <span class="pill rule-state active">active</span>` : near ? ` <span class="pill rule-state near">one move away</span>` : ""}</strong><p>${e(rule.description)}</p>${variantsHtml(rule.key)}<div class="rule-example" id="example-${e(token)}"${expanded ? "" : " hidden"}>${examples}</div></div><div class="rule-side">${editable || locked ? check : ""}<button type="button" class="rule-eye${expanded ? " c-p3" : ""}" data-rule-example="${e(token)}"${inMatch ? ` data-rule-player="${player}" data-rule-key="${e(rule.key)}"` : ""} aria-expanded="${expanded}" aria-controls="example-${e(token)}" aria-label="Show examples for ${e(rule.name)}">${icon("eye.fill",18,{idle:false})}<span class="rule-eye-label" aria-hidden="true">View</span></button></div></div>`;
 }
 
 let voidTimer;
@@ -4799,6 +4805,15 @@ document.addEventListener("click", async (event) => {
       return openRulesSheet(
         data.rulesFor === "me" ? state.viewer : board.view.opp,
       );
+    if (data.puzzleAddon) {
+      // (the rules your puzzles may be about: from the next puzzle on, this one as it is)
+      const chosen = new Set(puzzleAddons());
+      if (data.enable === "true") chosen.add(data.puzzleAddon);
+      else chosen.delete(data.puzzleAddon);
+      setPref("puzzleAddons", [...chosen].join(","));
+      haptic("snap");
+      return closeSheetIfStale();
+    }
     if (data.liveRule) {
       await move("set_rule", {
         rule: data.liveRule,
@@ -5121,7 +5136,13 @@ document.addEventListener("click", async (event) => {
       });
       return;
     }
-    if (data.draftPick) return await move("draft_pick", { rule: data.draftPick });
+    if (data.draftPick) {
+      if (busy || board.el?.querySelector("[data-draft] .draft-flight")) return; // (one pick at a time)
+      flyDraftPick(button);
+      haptic("snap");
+      if (!(await move("draft_pick", { rule: data.draftPick }))) undoDraftPick();
+      return;
+    }
     if (data.action) {
       if (button.closest("[data-actionbar], [data-side-actions]")) await barAction(data.action);
       else await move(data.action);

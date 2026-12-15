@@ -16,9 +16,9 @@ from server import Store, create_app
 
 
 class DraftTests(unittest.TestCase):
-    def test_each_player_has_six_rules_of_their_own_and_keeps_one_of_each_two(self):
+    def test_each_player_has_eight_rules_of_their_own_and_keeps_one_of_each_two(self):
         draft = rule_draft.Draft(2, random.Random(4))
-        self.assertEqual([len(pool) for pool in draft.pools], [6, 6])
+        self.assertEqual([len(pool) for pool in draft.pools], [8, 8])
         # (no rule is in both pools, so none can be drafted by both)
         self.assertFalse(set(draft.pools[0]) & set(draft.pools[1]))
         self.assertTrue(set(draft.pools[0]) | set(draft.pools[1]) <= set(rule_draft.KEYS))
@@ -29,18 +29,19 @@ class DraftTests(unittest.TestCase):
         self.assertEqual((draft.pair(0), draft.step, draft.waiting_on()), (draft.pools[0][2:4], 0, [0, 1]))
         draft.pick(0, draft.pools[0][2])
         draft.pick(0, draft.pools[0][5])
+        draft.pick(0, draft.pools[0][6])
         self.assertIsNone(draft.pair(0))
         with self.assertRaises(ValueError):
-            draft.pick(0, draft.pools[0][4])
+            draft.pick(0, draft.pools[0][7])
         self.assertFalse(draft.done)
         self.assertEqual(draft.waiting_on(), [1])
         draft.pick_for(1)  # (out of time: every pick still to make is made at once)
         self.assertTrue(draft.done)
-        self.assertEqual(len(draft.rules()), 6)
+        self.assertEqual(len(draft.rules()), 8)
         self.assertEqual(draft.waiting_on(), [])
         view = draft.view(1)
-        self.assertEqual((view['pair'], view['step'], view['steps'], view['done']), (None, 3, 3, True))
-        self.assertEqual(view['picks'][0], [draft.pools[0][1], draft.pools[0][2], draft.pools[0][5]])
+        self.assertEqual((view['pair'], view['step'], view['steps'], view['done']), (None, 4, 4, True))
+        self.assertEqual(view['picks'][0], [draft.pools[0][1], draft.pools[0][2], draft.pools[0][5], draft.pools[0][6]])
 
     def test_it_is_not_released_yet_but_a_debug_server_has_it(self):
         self.assertFalse(rule_draft.RELEASED)
@@ -91,6 +92,35 @@ class RuleDraftTableTests(unittest.TestCase):
     def act(self, client, room, **move):
         return client.post(f'/api/lobbies/{room.id}/action', json={'version': room.version, **move})
 
+    def test_a_debug_server_seats_you_against_golfbot_which_drafts_and_plays(self):
+        with TestClient(self.app) as client, patch.dict('os.environ', {'GOLFBOT_DEBUG': '1'}):
+            client.get('/api/session')
+            matched = self.join(client, 'Me')
+            self.assertEqual(matched['status'], 'matched')
+            room = self.store.rooms[matched['room_id']]
+            self.assertEqual((room.names, room.bot_seats, room.rule_draft, room.quick), (['Me', 'Golfbot'], [1], True, True))
+            self.assertIsNone(room.history_store)  # (nothing saved)
+            self.assertNotIn(client.cookies.get('golf_session'), self.store.queue)
+            # Golfbot drafts its four on its own; nobody turns a card up until you have drafted yours
+            for _ in range(80):
+                if room.draft.pair(1) is None:
+                    break
+                time.sleep(0.1)
+            self.assertEqual(len(room.draft.picks[1]), rule_draft.PICKS)
+            self.assertEqual(room.game.visible_count(1), 0)
+            for _ in range(rule_draft.PICKS):
+                self.act(client, room, action='draft_pick', rule=room.draft.pair(0)[0]).raise_for_status()
+            self.assertTrue(room.draft.done)
+            for _ in range(40):
+                if room.game.visible_count(1) == 2:
+                    break
+                time.sleep(0.1)
+            self.assertEqual(room.game.visible_count(1), 2)
+        # (with someone else waiting, a debug server pairs you with them as ever)
+        self.join(self.one, 'One')
+        with patch.dict('os.environ', {'GOLFBOT_DEBUG': '1'}):
+            self.assertEqual(self.join(self.two, 'Two')['status'], 'offer')
+
     def test_its_queue_is_its_own_and_each_game_is_drafted_before_the_cards_are_turned_up(self):
         # (a Quick Play player is not offered to a Rule Draft one)
         self.join(self.three, 'Three', mode='quick')
@@ -108,7 +138,7 @@ class RuleDraftTableTests(unittest.TestCase):
         self.assertEqual(self.act(self.one, room, action='draft_pick', rule=room.draft.pools[1][0]).status_code, 409)
         seats = [self.one, self.two] if room.seats[0] == self.one.cookies.get('golf_session') else [self.two, self.one]
         kept = [[], []]
-        for step in range(3):
+        for step in range(4):
             for seat, client in enumerate(seats):
                 rule = room.draft.pair(seat)[step % 2]
                 kept[seat].append(rule)
@@ -119,7 +149,7 @@ class RuleDraftTableTests(unittest.TestCase):
         self.assertTrue(room.draft.done)
         played = {key for key, on in room.draft.settings().items() if on is True}
         self.assertEqual({key for key, on in vars(room.game.rules).items() if on is True}, played)
-        self.assertEqual(len(kept[0] + kept[1]), 6)
+        self.assertEqual(len(kept[0] + kept[1]), 8)
         self.assertEqual(room.rules, room.game.rules)
         self.assertTrue(seats[0].get(f'/api/lobbies/{room.id}/state').json()['draft']['done'])
         # now the opening flips
@@ -146,13 +176,13 @@ class RuleDraftTableTests(unittest.TestCase):
         self.assertAlmostEqual(clock['deadline'] - time.time(), 60, delta=1)
         # (one clock for the whole draft: a pick does not start it over)
         deadline = clock['deadline']
-        for _ in range(3):
+        for _ in range(4):
             room.draft_pick(0, room.draft.pair(0)[0])
         self.assertEqual((room.clock()['seats'], room.clock()['deadline']), ([1], deadline))
         from server import enforce_clock
         self.assertFalse(enforce_clock(room, now=deadline - 1))
         self.assertTrue(enforce_clock(room, now=deadline + 0.1))
-        self.assertEqual([len(picks) for picks in room.draft.picks], [3, 3])
+        self.assertEqual([len(picks) for picks in room.draft.picks], [4, 4])
         self.assertTrue(room.draft.done)
         self.assertEqual(room.rules, room.game.rules)
         self.assertTrue(all(getattr(room.game.rules, key) for key in room.draft.settings() if key != 'royal_only'))
@@ -275,8 +305,8 @@ class SplitRoyalPairsTests(unittest.TestCase):
         room = Room('r', 'Rule Draft', __import__('game').Rules(), None, 'random', False, ['a', 'b'], ['A', 'B'],
                     quick=True, rule_draft=True)
         room.start_round()
-        room.draft.picks = [['royal_jacks', 'holdem'], ['v10', 'beggars', 'four_kind']]
-        room.draft.pools[0][4:6] = ['suited_rows', 'all_in_color']
+        room.draft.picks = [['royal_jacks', 'holdem', 'v3'], ['v10', 'beggars', 'four_kind', 'colorblind']]
+        room.draft.pools[0][6:8] = ['suited_rows', 'all_in_color']
         room.draft_pick(0, 'suited_rows')
         self.assertTrue(room.draft.done)
         self.assertEqual((room.game.rules.royal_pairs, room.game.rules.royal_only), (True, 'J'))

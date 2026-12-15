@@ -1015,7 +1015,7 @@ function ruleAsPlayed(rule, rules = typeof state === "object" ? state?.rules : n
 }
 /* ---------- Rule Draft (a limited-time mode: see rule_draft.py) ----------
    Each game is dealt with no rules, and before a card is turned up both players draft
-   them: six rules each (no rule in both players' six), shown two at a time over the
+   them: eight rules each (no rule in both players' eight), shown two at a time over the
    table, dimmed as it is for the Tutorial's coach. Tapping one keeps it. What you have
    drafted lines up under the two; what your opponent has, over them, a little smaller and
    dimmed. The slowest to pick is on the clock: out of time, one of the two is taken for
@@ -1037,9 +1037,33 @@ function renderDraft() {
   if (!layer) return;
   const draft = state.draft;
   const showing = !!draft && !draft.done && state.status === "playing" && state.game?.phase === "setup";
-  layer.hidden = !showing;
+  const shown = !layer.hidden && !layer.classList.contains("leaving");
   board.el.classList.toggle("drafting", showing);
-  if (!showing) return;
+  if (!showing) {
+    board.draftSeen = null;
+    if (!shown) return;
+    // (the draft done: it fades away off the table, as it came)
+    if (reducedMotion.matches || !layer.animate) return void (layer.hidden = true);
+    layer.classList.add("leaving");
+    layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: "ease-in", fill: "forwards" }).finished.then(() => {
+      if (!layer.classList.contains("leaving")) return;
+      layer.classList.remove("leaving");
+      layer.hidden = true;
+      layer.getAnimations?.().forEach((motion) => motion.cancel());
+    }, () => {});
+    return;
+  }
+  layer.classList.remove("leaving");
+  layer.getAnimations?.().forEach((motion) => motion.cancel());
+  layer.hidden = false;
+  // (what is drawn goes in a holder of its own: a rule flying to its place, see flyDraftPick,
+  // is laid beside it, and so outlives the draft being drawn again under it)
+  let content = layer.querySelector(":scope > .draft-content");
+  if (!content) {
+    layer.innerHTML = `<div class="draft-content"></div>`;
+    content = layer.firstElementChild;
+    board.signatures.draft = null;
+  }
   const me = state.spectator ? 0 : state.viewer;
   const opp = me === 0 ? 1 : 0;
   const mine = draft.picks[me] || [],
@@ -1049,17 +1073,100 @@ function renderDraft() {
   const choose = pair
     ? `<div class="draft-pair">${draftRuleHtml(pair[0], { pick: true })}<span class="draft-or" aria-hidden="true">or</span>${draftRuleHtml(pair[1], { pick: true })}</div>`
     : `<p class="draft-wait panel c-fw" role="status">${state.spectator ? `${e(state.names[me])} and ${e(state.names[opp])} are drafting their rules…` : `Waiting for ${e(state.names[opp])} to finish drafting…`}</p>`;
-  const html = `<div class="draft-body">
-    <section class="draft-side theirs" aria-label="${e(state.names[opp])}'s rules"><h3 class="draft-label">${e(state.names[opp])}'s rules</h3><div class="draft-row">${draftRowHtml(theirs, draft.steps, colorFor(opp))}</div></section>
-    <section class="draft-choose" aria-label="Draft a rule">
-      <h2 class="draft-title">${pair ? `Pick a rule <span class="draft-count">${step} of ${draft.steps}</span>` : "Rules drafted"}</h2>
-      <span class="draft-clock" data-draft-clock hidden></span>
-      ${choose}
-    </section>
-    <section class="draft-side mine" aria-label="${state.spectator ? `${e(state.names[me])}'s rules` : "Your rules"}"><h3 class="draft-label">${state.spectator ? `${e(state.names[me])}'s rules` : "Your rules"}</h3><div class="draft-row">${draftRowHtml(mine, draft.steps, state.spectator ? colorFor(me) : "c-p1")}</div></section>
+  // (drawn in three parts, each only when it changes: your opponent's pick redraws their row
+  // alone, so nothing of yours in motion starts over)
+  const mineLabel = state.spectator ? `${e(state.names[me])}'s rules` : "Your rules";
+  const frame = `<div class="draft-body">
+    <section class="draft-side theirs" aria-label="${e(state.names[opp])}'s rules"><h3 class="draft-label">${e(state.names[opp])}'s rules</h3><div class="draft-row" data-draft-part="theirs"></div></section>
+    <section class="draft-choose" aria-label="Draft a rule" data-draft-part="choose"></section>
+    <section class="draft-side mine" aria-label="${mineLabel}"><h3 class="draft-label">${mineLabel}</h3><div class="draft-row" data-draft-part="mine"></div></section>
   </div>`;
-  patch("draft", layer, `${state.id}|${state.round}|${html}`, html);
+  const key = `${state.id}|${state.round}`;
+  const opening = patch("draft", content, `${key}|${frame}`, frame);
+  if (opening) for (const part of ["theirs", "choose", "mine"]) board.signatures[`draft-${part}`] = null;
+  const part = (name) => content.querySelector(`[data-draft-part="${name}"]`);
+  const changed = {
+    theirs: patch("draft-theirs", part("theirs"), draftRowHtml(theirs, draft.steps, colorFor(opp)), draftRowHtml(theirs, draft.steps, colorFor(opp))),
+    choose: patch("draft-choose", part("choose"), `${pair ? pair.join() : ""}|${step}`, `<h2 class="draft-title">${pair ? `Pick a rule <span class="draft-count">${step} of ${draft.steps}</span>` : "Rules drafted"}</h2>
+      <span class="draft-clock" data-draft-clock hidden></span>
+      ${choose}`),
+    mine: patch("draft-mine", part("mine"), draftRowHtml(mine, draft.steps, state.spectator ? colorFor(me) : "c-p1"), draftRowHtml(mine, draft.steps, state.spectator ? colorFor(me) : "c-p1")),
+  };
+  if (opening || changed.theirs || changed.choose || changed.mine)
+    animateDraft(content, { key, opening: opening || !shown, pair: pair ? pair.join() : "", mine: mine.length, theirs: theirs.length, step });
   renderDraftClock();
+}
+/*
+ * The draft in motion, with the moves Golf makes elsewhere: opening, everything on it rises
+ * into place one after another, as the ways to play do out of Start a Game; each new pair
+ * rises in the same way; a rule kept flies down into its place among yours (flyDraftPick)
+ * and lands there with a pop, as a card does, and your opponent's land the same way; the
+ * count bumps as a score does when it changes. With motion reduced, it is simply drawn.
+ */
+const DRAFT_RISE = { duration: 420, easing: "cubic-bezier(0.22, 1.35, 0.36, 1)", fill: "backwards" };
+const DRAFT_FLIGHT = 480;
+function animateDraft(content, now) {
+  const seen = board.draftSeen?.key === now.key ? board.draftSeen : null;
+  board.draftSeen = now;
+  if (reducedMotion.matches || !content.animate) return;
+  const rise = (el, delay) => el?.animate([{ translate: "0 2.4rem", scale: "0.86", opacity: 0 }, { translate: "0 0", scale: "1", opacity: 1 }], { ...DRAFT_RISE, delay });
+  const pop = (el, delay = 0) =>
+    el?.animate([{ scale: "0.6", opacity: 0 }, { scale: "1.12", opacity: 1, offset: 0.6 }, { scale: "1" }], { duration: 420, delay, easing: "cubic-bezier(0.34, 1.56, 0.64, 1)", fill: "backwards" });
+  if (!seen || now.opening) {
+    [...content.querySelectorAll(".draft-side.theirs, .draft-title, .draft-pair > *, .draft-wait, .draft-side.mine")].forEach((el, i) => rise(el, 120 + i * 55));
+    return;
+  }
+  // (a rule of yours just kept lands as its flight ends: see flyDraftPick)
+  const landing = Math.max(0, (board.draftLanding || 0) - performance.now());
+  if (now.mine > seen.mine) pop(content.querySelectorAll(".draft-side.mine .draft-card:not(.empty)")[now.mine - 1], landing ? landing - 60 : 0);
+  if (now.theirs > seen.theirs) pop(content.querySelectorAll(".draft-side.theirs .draft-card:not(.empty)")[now.theirs - 1]);
+  if (now.pair && now.pair !== seen.pair) [...content.querySelectorAll(".draft-pair > *")].forEach((el, i) => rise(el, (landing ? 160 : 0) + i * 45));
+  if (!now.pair && seen.pair) rise(content.querySelector(".draft-wait"), landing ? 160 : 0);
+  if (now.step !== seen.step)
+    content.querySelector(".draft-count")?.animate([{ transform: "none" }, { transform: "scale(1.3) rotate(-4deg)", offset: 0.3 }, { transform: "none" }], { duration: 500, delay: landing, easing: "cubic-bezier(0.34, 1.56, 0.64, 1)" });
+}
+/** A rule kept: it flies from the two down into the first empty place among yours, shrinking
+ *  to that place's size, while the other sinks away (it lands with a pop: animateDraft). */
+function flyDraftPick(card) {
+  const layer = card?.closest("[data-draft]");
+  const slot = layer?.querySelector(".draft-side.mine .draft-card.empty");
+  if (!slot || reducedMotion.matches || !card.animate) return;
+  const from = card.getBoundingClientRect(),
+    to = slot.getBoundingClientRect();
+  // (a copy of the card, in a pair of its own so that it is drawn as the two are, at the card's place)
+  const flight = document.createElement("div");
+  flight.className = "draft-pair draft-flight";
+  flight.setAttribute("aria-hidden", "true");
+  flight.style.cssText = `left:${from.left.toFixed(1)}px;top:${from.top.toFixed(1)}px;width:${from.width.toFixed(1)}px;height:${from.height.toFixed(1)}px`;
+  const ghost = card.cloneNode(true);
+  ghost.removeAttribute("data-draft-pick");
+  ghost.tabIndex = -1;
+  flight.append(ghost);
+  layer.append(flight);
+  card.style.visibility = "hidden";
+  const dx = to.left + to.width / 2 - (from.left + from.width / 2),
+    dy = to.top + to.height / 2 - (from.top + from.height / 2),
+    size = Math.min(to.width / from.width, to.height / from.height);
+  flight
+    .animate(
+      [
+        { transform: "none" },
+        { transform: `translate(${(dx * 0.45).toFixed(1)}px, ${(dy * 0.45 - 24).toFixed(1)}px) scale(${((1 + size) / 2).toFixed(3)}) rotate(-5deg)`, offset: 0.45 },
+        { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${size.toFixed(3)})`, opacity: 0.4 },
+      ],
+      { duration: DRAFT_FLIGHT, easing: "cubic-bezier(0.45, 0, 0.25, 1)", fill: "forwards" },
+    )
+    .finished.then(() => flight.remove(), () => flight.remove());
+  board.draftLanding = performance.now() + DRAFT_FLIGHT;
+  for (const other of layer.querySelectorAll(".draft-pair:not(.draft-flight) > *"))
+    if (other !== card) other.animate([{ opacity: 1 }, { opacity: 0, translate: "0 1.2rem", scale: "0.9" }], { duration: 260, easing: "ease-in", fill: "forwards" });
+}
+/** A pick the table turned down: the two as they were, back in their place. */
+function undoDraftPick() {
+  board.el?.querySelectorAll("[data-draft] .draft-flight").forEach((flight) => flight.remove());
+  board.draftLanding = 0;
+  for (const part of ["theirs", "choose", "mine"]) board.signatures[`draft-${part}`] = null;
+  renderDraft();
 }
 /** The seconds left to pick, beside the two, while it is yours. */
 function renderDraftClock() {
@@ -4374,6 +4481,27 @@ function variantsHtml(key) {
     ? `<div class="rule-variants">${variants.map(([glyph, label]) => `<span>${icon(glyph, 22, { idle: false })}${e(label)}</span>`).join("")}</div>`
     : "";
 }
+/** The add-on rules chosen for rule puzzles (see puzzleRulesHtml). */
+const puzzleAddons = () => String(prefs.puzzleAddons || "").split(",").filter(Boolean);
+/**
+ * A rule puzzle's rules tag: under the rule in play, the rules your puzzles may be about.
+ * The House rules always (a padlock where the checkbox would be); the others, the add-ons, as
+ * you choose, each with a checkbox (from the next puzzle on: see startRulePuzzle). Not in a
+ * Puzzle Rush, whose puzzles are everyone's, about the House rules alone.
+ */
+function puzzleRulesHtml() {
+  const puzzle = state.puzzle;
+  if (puzzle?.kind !== "move" || puzzle.race || state.spectator || !puzzle.house) return "";
+  const chosen = new Set(puzzleAddons());
+  const card = (key, locked) => {
+    const rule = catalog.find((item) => item.key === key);
+    return rule ? ruleHelpCard(rule, { on: locked || chosen.has(key), editable: !locked, locked, toggle: "puzzle", flip: `puzzle:${key}` }) : "";
+  };
+  return `<h3>Puzzle rules</h3>
+    <p class="hint dark">The rules your puzzles can be about, from the next puzzle on. House rules are always in.</p>
+    <h4 class="rule-section">Add-ons</h4><div>${(puzzle.addons || []).map((key) => card(key, false)).join("")}</div>
+    <h4 class="rule-section">House rules</h4><div>${puzzle.house.map((key) => card(key, true)).join("")}</div>`;
+}
 /** Solo, before the game: every rule, with a checkbox each, in play first. */
 function ruleSections(ordered, player) {
   const section = (title, rules, empty) =>
@@ -4409,6 +4537,7 @@ function rulesSheet(player) {
     ${state.names.length > 2 ? `<div class="meta" style="margin-top:1rem">${others.map((p) => `<button type="button" class="btn small ${colorFor(p)}" data-sheet-player="${p}">${e(state.names[p])}</button>`).join("")}</div>` : ""}
     ${editable ? `<p class="hint dark" style="margin-top:.8rem">You can change rules until you flip your first card.</p>` : ""}
     ${editable ? ruleSections(ordered, player) : `<div>${ordered.map((rule) => ruleHelpCard(rule, {player, on:!!state.rules[rule.key]})).join("") || "<p>Base scoring only — no optional rules.</p>"}</div>`}
+    ${player === state.viewer ? puzzleRulesHtml() : ""}
     ${state.puzzle ? "" : `<h3>Match</h3>
     <div class="tally">
       <div><span>Game ${state.round} · ${e(matchLength(state))}</span></div>

@@ -162,6 +162,12 @@ class TutorialHold(BaseModel):
     hold: bool
 
 
+class RulePuzzleStart(BaseModel):
+    # the add-on rules (any but the House rules, which are always in) the player's puzzles may
+    # be about too, as chosen in a puzzle's rules tag: see rule_puzzles.pool
+    addons: list[str] = Field(default_factory=list, max_length=40)
+
+
 class TutorialLesson(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lesson: StrictInt | None = None  # (None: no lessons, or no more of them)
@@ -1012,22 +1018,26 @@ class RulePuzzleMaker:
             random.shuffle(self.bag)
         return self.bag.pop()
 
-    async def make(self):
-        rule, seed = self.next_rule(), random.getrandbits(48)
+    async def make(self, rule=None):
+        rule, seed = rule or self.next_rule(), random.getrandbits(48)
         if not self.ahead:
             return await asyncio.to_thread(rule_puzzles.generate, rule, seed)
         if self.pool is None:
             self.pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
         return await asyncio.get_running_loop().run_in_executor(self.pool, rule_puzzles.generate, rule, seed)
 
-    async def take(self):
-        """The next puzzle: one made ahead, or made now."""
-        spec = self.ready.popleft() if self.ready else None
+    async def take(self, rules=None):
+        """The next puzzle: one made ahead, or made now. `rules`: the rules it may be about (a
+        player's pool, see rule_puzzles.pool; None for any): the first made ahead about one of
+        them, or else one made now about one of them, at random."""
+        spec = next((ready for ready in self.ready if rules is None or ready["rule"] in rules), None)
+        if spec is not None:
+            self.ready.remove(spec)
         self.keep_ahead()
         for _ in range(5):
             if spec:
                 return spec
-            spec = await self.make()
+            spec = await self.make(None if rules is None else random.choice(list(rules)))
         raise HTTPException(503, "Could not make a puzzle just now. Try again.")
 
     def keep_ahead(self):
@@ -1517,7 +1527,9 @@ def snapshot(room, token, watch=False):
     if room.rule_puzzle:
         spec = room.puzzle["spec"]
         state["puzzle"] = {"kind": "move", **rule_puzzles.public(spec), "count": room.puzzle.get("count", 1),
-                           "last": room.puzzle.get("last")}
+                           "last": room.puzzle.get("last"),
+                           # (the rules puzzles may be about, for the rules tag: see rule_puzzles.pool)
+                           "house": list(rule_puzzles.HOUSE), "addons": list(rule_puzzles.ADDONS)}
         state["round"] = room.puzzle.get("count", 1)
         if room.puzzle.get("race"):
             # (a Puzzle Rush: everyone's points, and how long is left; and what its players are
@@ -2019,8 +2031,10 @@ def apply_move(room, token, move):
             if room.rule_puzzle and seat == 0 and room.puzzle.get("solver"):
                 try:
                     bonus = move.action == "swap" and game.phase == "bonus"
+                    # (a bonus swap's two cards; Burn a card's one)
+                    picked = (bonus and len(move.refs or []) == 2) or (move.action == "pick" and len(move.refs or []) == 1)
                     marked = rule_puzzles.step(room.puzzle["solver"], game, move.action, move.index,
-                                               [parse_ref(ref) for ref in move.refs] if bonus and len(move.refs or []) == 2 else None)
+                                               [parse_ref(ref) for ref in move.refs] if picked else None)
                 except HTTPException:
                     raise
                 except Exception:
@@ -2757,7 +2771,14 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                         return
                     game = room.game
                     waiting = [seat for seat in room.bot_seats if game and game.visible_count(seat) < 2]
-                    if room.status == "playing" and game and game.phase == "setup" and waiting:
+                    drafting = [seat for seat in room.bot_seats if room.drafting and room.draft.pair(seat) is not None]
+                    if room.status == "playing" and drafting:
+                        # (Rule Draft: each bot keeps one of its two, at random, a pick a tick)
+                        for seat in drafting:
+                            room.draft_pick(seat, rng.choice(room.draft.pair(seat)))
+                        room.version += 1
+                        await broadcast(room)
+                    elif room.status == "playing" and game and game.phase == "setup" and waiting and not room.drafting:
                         # each bot turns up its two opening cards at once
                         for seat in waiting:
                             hidden = [i for i, slot in enumerate(game.players[seat]) if not slot.visible]
@@ -3580,6 +3601,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             prune_queue()
             if joined:
                 notify_queue(session, body.mode)
+            if (body.mode == 'draft' and debug_mode() and session.token in store.queue
+                    and not any(queue_mode(token) == 'draft' for token in store.queue if token != session.token)):
+                # (a debug server: nobody else need be there to try Rule Draft, Golfbot drafts and plays too)
+                await seat_draft_bot(session)
             return queue_view(session)
 
     @app.post('/api/queue/leave')
@@ -3588,6 +3613,28 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         async with store.queue_lock:
             cancel_queue(session.token)
             return {'status': 'off'}
+
+    async def seat_draft_bot(session):
+        """A debug server's Rule Draft against Golfbot: a table as a match from the queue sits
+        two players at, the other seat a debug bot (debug_bot_loop: it drafts at random and plays
+        legal moves). Nothing is saved."""
+        old = store.rooms.get(session.room_id)
+        if old and at_table(session):
+            await leave_table(old, session)
+        lobby = QUEUE_LOBBIES['draft']
+        room = Room(secrets.token_urlsafe(9), lobby['name'], Rules(), None, 'random', False,
+                    [session.token, f"debug-bot:{secrets.token_hex(6)}"], [session.username, "Golfbot"],
+                    history_store=None, house_rules=False, house_version=None, series_mode='points',
+                    avatars=[session.avatar, BOT_AVATAR], quick=True, rule_draft=True)
+        room.participants = [profile_for(session), {'id': 'bot:golfbot', 'kind': 'bot', 'display_name': 'Golfbot'}]
+        room.bot_seats = [1]
+        store.rooms[room.id] = room
+        room.start_round()
+        session.room_id = room.id
+        store.queue_results[session.token] = room.id
+        drop_from_queue(session.token)
+        kick_bot(room)
+        return room
 
     async def seat_match(seats, mode):
         """Two players (their session tokens) are sat at a new table and its first game is
@@ -4390,13 +4437,14 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         return await asyncio.to_thread(store.rule_puzzles.stats, puzzle_player(session))
 
     @app.post("/api/rule-puzzle")
-    async def rule_puzzle_start(request: Request):
-        """Start a rule puzzle at a table of your own (still at one: the next is dealt there)."""
+    async def rule_puzzle_start(request: Request, body: RulePuzzleStart | None = None):
+        """Start a rule puzzle at a table of your own (still at one: the next is dealt there),
+        about one of the House rules or of the add-ons chosen (`addons`)."""
         session = session_for(request)
         old = store.rooms.get(session.room_id)
         if old and old.rule_puzzle and old.puzzle.get("race") and session.token in old.seats and old.status != "closed":
             return await race_next(old, session)
-        spec = await store.rule_puzzle_maker.take()
+        spec = await store.rule_puzzle_maker.take(rule_puzzles.pool(body.addons if body else ()))
         if old and old.rule_puzzle and session.token in old.seats and old.status != "closed":
             async with old.lock:
                 old.start_puzzle(spec)
@@ -4436,7 +4484,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         # (two asking at once may each add one: more than was asked for, in an order that is
         # the same for everyone all the same)
         while len(race.specs) <= index:
-            race.specs.append(await store.rule_puzzle_maker.take())
+            # (everyone races through the same puzzles: about the House rules alone)
+            race.specs.append(await store.rule_puzzle_maker.take(rule_puzzles.HOUSE))
         return race.specs[index]
 
     def race_ahead(race, index):

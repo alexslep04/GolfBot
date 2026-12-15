@@ -218,7 +218,7 @@ const offlineSolo = async () => (offlineSavedKind() === "solo" && (await resumeO
  */
 function offlineDeal(url, method, body) {
   if (method !== "POST") return null;
-  const deal = url === "/api/solo" && body?.practice ? offlineSolo : url === "/api/pass-play" ? () => offlineCall("pass_play", body) : url === "/api/rule-puzzle" ? () => offlineCall("puzzle", offlineWho()) : null;
+  const deal = url === "/api/solo" && body?.practice ? offlineSolo : url === "/api/pass-play" ? () => offlineCall("pass_play", body) : url === "/api/rule-puzzle" ? () => offlineCall("puzzle", { ...offlineWho(), addons: body?.addons || [] }) : null;
   if (!deal) return null;
   return (async () => {
     // (the Python the game runs on takes a moment to start, the first time)

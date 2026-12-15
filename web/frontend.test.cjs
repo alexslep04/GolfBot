@@ -2370,8 +2370,8 @@ test("The Tutorial's coach keeps clear of what it points at, leaves Golfbot's tu
   assert.equal(values.match(/class="tv-dots"/g).length,1);
   assert.deepEqual([...values.matchAll(/class="tv-pts">.*?data-t="([^"]+)"/g)].map((m)=>m[1]),['1','−2','10','10','0']);
   // a card in flight at the coach's shaded table (the deal, a move) flies inside the table and under the shade
-  assert.match(fs.readFileSync(path.join(__dirname,'motion.js'),'utf8'),/\(to\.closest\?\.\("\.board\.tutoring"\) \|\| document\.body\)\.appendChild\(flyer\);/);
-  assert.match(fs.readFileSync(path.join(__dirname,'style.css'),'utf8'),/\n\.tutor \{\n  position: fixed;\n  inset: 0;\n  z-index: 60;\n\}[^]*?\n\.board\.tutoring \.flyer \{\n  z-index: 59;\n\}/);
+  assert.match(fs.readFileSync(path.join(__dirname,'motion.js'),'utf8'),/\(to\.closest\?\.\("\.board\.tutoring, \.board\.drafting"\) \|\| document\.body\)\.appendChild\(flyer\);/);
+  assert.match(fs.readFileSync(path.join(__dirname,'style.css'),'utf8'),/\n\.tutor \{\n  position: fixed;\n  inset: 0;\n  z-index: 60;\n\}[^]*?\n\.board\.tutoring \.flyer,\n\.board\.drafting \.flyer \{\n  z-index: 59;\n\}/);
   // what the coach says is on a panel like any other in Golf, in the fairway's green
   assert.match(fs.readFileSync(path.join(__dirname,'board.js'),'utf8'),/<div class="tutor-bubble panel c-fw" role="status" aria-live="polite"><\/div>/);
   { const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8'); const rule=sheet.match(/\n\.tutor-bubble \{[^}]*\}/)[0];
@@ -2568,7 +2568,7 @@ test('before a limited-time mode, a sheet says what it is, with Play and "Don\'t
   assert.match(sheet,/data-ltm-play="race">[^]*Play Puzzle Rush!/);
   assert.match(sheet,/data-ltm-intro-skip="race"[^>]*>[^]*Don't show again<\/span><b class="pref-value">Off/);
   h.run('ltmIntroSheet("draft")');
-  assert.match(h.nodes.get('sheet').innerHTML,/Play Rule Draft!/);assert.match(h.nodes.get('sheet').innerHTML,/six rules, two at a time/);
+  assert.match(h.nodes.get('sheet').innerHTML,/Play Rule Draft!/);assert.match(h.nodes.get('sheet').innerHTML,/eight rules, two at a time/);
   // switched off, it is not shown before that mode again (the other's still is)
   h.run('setPref("raceIntroHidden",true)');assert.equal(h.run('ltmIntroWanted("race")'),false);assert.equal(h.run('ltmIntroWanted("draft")'),true);
   assert.match(h.run('ltmIntroToggle("race")'),/Don't show again<\/span><b class="pref-value on">On/);
@@ -2992,8 +2992,9 @@ test('with no connection Play Solo is dealt on this device, and its table answer
   // Pass & Play and a puzzle are dealt here the same way: what the page sends the site goes to the table in this browser
   h.run('calls=[];offlineCall=async(call,...args)=>{calls.push([call,...args]);return {id:"offline-"+call,status:"playing",offline:true,version:1};}');
   assert.equal((await h.run('api("/api/pass-play","POST",{names:["Ann","Bo"],avatars:["a","b"],house_rules:true,first:"random",rules:{}})')).id,'offline-pass_play');
-  assert.equal((await h.run('api("/api/rule-puzzle","POST",{})')).id,'offline-puzzle');
-  assert.deepEqual(JSON.parse(JSON.stringify(h.run('calls'))),[['pass_play',{names:['Ann','Bo'],avatars:['a','b'],house_rules:true,first:'random',rules:{}}],['puzzle',{username:'Alice',avatar:'a',deck:{}}]]);
+  assert.equal((await h.run('api("/api/rule-puzzle","POST",{addons:["v3"]})')).id,'offline-puzzle');
+  // (a puzzle's with the add-on rules chosen for it: see puzzleRulesHtml)
+  assert.deepEqual(JSON.parse(JSON.stringify(h.run('calls'))),[['pass_play',{names:['Ann','Bo'],avatars:['a','b'],house_rules:true,first:'random',rules:{}}],['puzzle',{username:'Alice',avatar:'a',deck:{},addons:['v3']}]]);
   assert.equal(h.requests.length,before);
   // (nothing else is: a match with rules of its own against Golfbot, the Tutorial, a table for friends)
   for(const [url,body] of [['/api/solo',{practice:false}],['/api/tutorial',{}],['/api/lobbies',{}]]) assert.equal(h.run(`offlineDeal(${JSON.stringify(url)},"POST",${JSON.stringify(body)})`),null);
@@ -3329,4 +3330,22 @@ test('Beggars: a saved guess made without asking is told, to the guesser too',()
   h.run(`state.viewer=0;state.game.last_guess={player:0,owner:1,rank:7,card:9,correct:false,saved:false,count:5};board.guessSeen=""`);
   h.run('reportGuess()');
   assert.equal(h.run('told.length'),2);
+});
+
+test('a rule puzzle\'s rules tag: the House rules always in, padlocked; the add-ons chosen with a checkbox, kept for the next puzzle',()=>{
+  const h=harness();
+  h.run(`catalog=[{key:"v10",name:"V10 engine",description:"Vee"},{key:"king_queen",name:"K-Q",description:"Column"},{key:"v3",name:"V3",description:"Three"},{key:"colorblind",name:"Colorblind",description:"Suits"}];
+    state={spectator:false,puzzle:{kind:"move",rule:"v10",house:["v10","king_queen"],addons:["v3","colorblind"]}}; prefs.puzzleAddons="colorblind";`);
+  const html=h.run('puzzleRulesHtml()');
+  assert.match(html,/<h3>Puzzle rules<\/h3>/);
+  // (House rules: a padlock, no checkbox)
+  assert.match(html,/data-flip="puzzle:v10"[^]*?<span class="rule-check locked" role="img" aria-label="V10 engine: always in"/);
+  assert.doesNotMatch(html,/data-puzzle-addon="v10"|data-puzzle-addon="king_queen"/);
+  // (add-ons: a checkbox each, on as chosen)
+  assert.match(html,/role="checkbox" aria-checked="false" data-puzzle-addon="v3" data-enable="true"/);
+  assert.match(html,/role="checkbox" aria-checked="true" data-puzzle-addon="colorblind" data-enable="false"/);
+  assert.deepEqual([...h.run('puzzleAddons()')],["colorblind"]);
+  // (not in a Puzzle Rush, nor at any other table)
+  h.run('state.puzzle.race={}');assert.equal(h.run('puzzleRulesHtml()'),'');
+  h.run('state.puzzle={kind:"daily"}');assert.equal(h.run('puzzleRulesHtml()'),'');
 });

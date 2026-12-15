@@ -1616,7 +1616,7 @@ const LTM_INTRO = {
     pref: "draftIntroHidden",
     lines: [
       "Casual games against another player, with the rules drafted before each one.",
-      "You're shown six rules, two at a time: keep one of each two. Every rule either of you keeps is in play. You have 60 seconds to draft.",
+      "You're shown eight rules, two at a time: keep one of each two. Every rule either of you keeps is in play. You have 60 seconds to draft.",
     ],
     left: () => draftPillHtml(),
     window: () => draftWindowNow(),
@@ -1764,7 +1764,8 @@ async function startRulePuzzle() {
   if (!here && session.room_id && !(await abandonExisting())) return;
   // (watching someone's table: it is left for a puzzle of your own)
   if (!here && page === "room" && state?.spectator && typeof stopWatching === "function") stopWatching();
-  const next = await api("/api/rule-puzzle", "POST", {});
+  // (about the House rules, and the add-ons chosen in a puzzle's rules tag: see puzzleRulesHtml)
+  const next = await api("/api/rule-puzzle", "POST", { addons: puzzleAddons() });
   if (here) accept(next);
   else if (epoch === tableEpoch) enterRoom(next);
 }
@@ -1837,7 +1838,7 @@ function paintRacePill() {
 if (typeof setInterval === "function") setInterval(paintRacePill, 1000);
 
 /* ---------- Rule Draft: a limited-time mode (see rule_draft.py) ----------
-   Quick Play's casual games, each with its rules drafted first: six rules for each
+   Quick Play's casual games, each with its rules drafted first: eight rules for each
    player, two at a time, one of each two kept (the board draws the draft: renderDraft in
    board.js). It is queued for as Quick Play is, and comes and goes as the Puzzle Rush
    does: its button has the same pill (a padlock and the time to go, then the days left),

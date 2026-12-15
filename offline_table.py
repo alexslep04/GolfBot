@@ -209,11 +209,16 @@ def puzzle(who):
     def deal():
         global room
         spec = None
+        # (about the House rules, and the add-ons chosen: see rule_puzzles.pool)
+        allowed = rule_puzzles.pool(json.loads(who or "{}").get("addons"))
         for _ in range(5):
-            if not rule_bag:
-                rule_bag.extend(rule_puzzles.RULES)
+            rule = next((rule for rule in reversed(rule_bag) if rule in allowed), None)
+            if rule is None:
+                rule_bag[:] = list(allowed)
                 random.shuffle(rule_bag)
-            spec = rule_puzzles.generate(rule_bag.pop(), random.getrandbits(48))
+                rule = rule_bag[-1]
+            rule_bag.remove(rule)
+            spec = rule_puzzles.generate(rule, random.getrandbits(48))
             if spec:
                 break
         if not spec:

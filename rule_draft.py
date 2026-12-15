@@ -1,12 +1,12 @@
 """Rule Draft: a limited-time mode where the rules are drafted before each game.
 
 Two players from its queue play casual games one after another, as in Quick Play. Each
-game is dealt with no rules; before anyone turns a card up, each player is shown six
-rules of their own, two at a time, and keeps one of each two: three picks each. The two
+game is dealt with no rules; before anyone turns a card up, each player is shown eight
+rules of their own, two at a time, and keeps one of each two: four picks each. The two
 pools never share a rule, so no rule is drafted by both. Once both have picked, the game
-is played with all six drafted rules, and the opening flips begin.
+is played with all eight drafted rules, and the opening flips begin.
 
-The draft is on the clock (DRAFT_SECONDS, for all three picks): once it runs out, any
+The draft is on the clock (DRAFT_SECONDS, for all four picks): once it runs out, any
 pick still to make is made for that player, one of the two at random. A player who is done
 waits for the other.
 
@@ -32,7 +32,7 @@ SPLIT = {"royal_pairs": ("royal_jacks", "royal_queens")}
 KEYS = [part for key, _ in RULE_OPTIONS for part in SPLIT.get(key, (key,))]
 ROYAL_ONLY = {"royal_jacks": "J", "royal_queens": "Q"}
 
-POOL = 6  # rules shown to each player
+POOL = 8  # rules shown to each player
 PICKS = POOL // 2  # one of each two: rules each player drafts
 DRAFT_SECONDS = 60  # how long the players have to draft all their rules
 
@@ -50,7 +50,7 @@ def window(now, always=False):
 
 
 class Draft:
-    """One game's draft: each seat's six rules (in the pairs they are shown in) and the
+    """One game's draft: each seat's eight rules (in the pairs they are shown in) and the
     rules each has picked so far."""
 
     def __init__(self, seats=2, rng=None):
@@ -59,7 +59,7 @@ class Draft:
         if len(keys) < POOL * seats:
             raise ValueError("Not enough rules for every player to have a pool of their own.")
         rng.shuffle(keys)
-        # (no rule in two pools: each seat's six are dealt from the one shuffled list)
+        # (no rule in two pools: each seat's eight are dealt from the one shuffled list)
         self.pools = [keys[seat * POOL:(seat + 1) * POOL] for seat in range(seats)]
         self.picks = [[] for _ in range(seats)]
         self.rng = rng

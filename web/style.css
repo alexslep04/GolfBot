@@ -5578,6 +5578,15 @@ button.tag-rules:active > .tag-in {
 .rule-check:hover {
   transform: scale(1.12);
 }
+/* (a House rule in puzzles: always in, a padlock where the checkbox would be) */
+.rule-check.locked {
+  cursor: default;
+  --fill: var(--c);
+  --stroke: var(--paper);
+}
+.rule-check.locked:hover {
+  transform: none;
+}
 /* the rule just turned on or off, gliding to its new section over the others */
 .rule-card.gliding {
   position: relative;
@@ -7349,6 +7358,42 @@ button:disabled > .haptic-switch {
   gap: 1rem;
 }
 .start-modes[hidden] {
+  display: none;
+}
+/* (on a screen too short for the whole list, the dock stops at the top of the screen and the
+   list scrolls within it, the button and the tab bar staying put under it: the dock is a
+   column down to the list, each giving way to the screen's height; the list's padding,
+   taken back by its margin, keeps the buttons' shadows and corner badges inside what it
+   shows) */
+.home-dock:has(.start-game.open) {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 1.2rem);
+}
+.home-dock:has(.start-game.open) > .dock-extra {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.home-dock > .tab-bar {
+  flex-shrink: 0;
+}
+.start-game.open {
+  min-height: 0;
+}
+.start-game.open > .start-btn {
+  flex-shrink: 0;
+}
+.start-game.open > .start-modes {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: 1.4rem 1rem 0.6rem;
+  margin: -1.4rem -1rem -0.6rem;
+}
+.start-game.open > .start-modes > * {
+  flex-shrink: 0;
+}
+.start-game.open > .start-modes::-webkit-scrollbar {
   display: none;
 }
 .start-game .btn {
@@ -10957,7 +11002,8 @@ button.st-status.st-watch:active {
    the table (see flyCard in motion.js) and under the shade, like the rest of the table: lit
    only where the lesson's part is cut out. (A flyer on the page itself is over the whole
    table, the shade too: the table is a layer of its own.) */
-.board.tutoring .flyer {
+.board.tutoring .flyer,
+.board.drafting .flyer {
   z-index: 59;
 }
 /* (something to do on the table: the taps go through to it) */
@@ -11577,7 +11623,7 @@ button.st-status.st-watch:active {
   padding: max(1.6rem, env(safe-area-inset-top)) 1.6rem max(1.6rem, env(safe-area-inset-bottom));
   background: rgb(0 0 0 / 0.6);
   overflow-y: auto;
-  animation: draft-in 0.3s ease-out;
+  animation: draft-in 0.3s ease-out backwards;
 }
 .draft-overlay[hidden] {
   display: none;
@@ -11652,6 +11698,23 @@ button.st-status.st-watch:active {
   justify-content: center;
   gap: 0.8rem;
   width: 100%;
+}
+/* (a rule kept, on its way down to its place among yours: see flyDraftPick) */
+.draft-flight {
+  position: fixed;
+  z-index: 1;
+  margin: 0;
+  pointer-events: none;
+  transform-origin: center;
+}
+.draft-flight .draft-card {
+  max-width: none;
+}
+.draft-content {
+  display: contents;
+}
+.draft-count {
+  display: inline-block;
 }
 .draft-or {
   align-self: center;

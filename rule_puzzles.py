@@ -30,9 +30,32 @@ from itertools import combinations, permutations
 from math import perm
 
 # the rules a puzzle may be about (the others need an opponent who moves; and J-J / Q-Q,
-# "royal_pairs", is not dealt: a puzzle about it can still be made by name, and solved)
+# "royal_pairs", is not dealt: a puzzle about it can still be made by name, and solved).
+# The Poisoned Card's puzzles leave one card of yours face down: a move that turns it up
+# goes out, for a point more (see Solver.ev), and the question is whether to.
+# Burn a card's: a move that brings the score showing to BURN_AT earns a burn, of any card on
+# the table (see Solver.ev), and the question is whether to get there, and what to burn.
 RULES = ("angel_numbers", "king_queen", "holdem", "v10", "tricky_straights",
-         "ripped_five", "roman_fives", "suited_rows", "all_in_color")
+         "ripped_five", "roman_fives", "suited_rows", "all_in_color", "poisoned_card",
+         "colorblind", "v3", "royal_rows", "burn_card")
+# The rules a player's puzzles are about: the House rules among them always, and those of the
+# rest (the add-ons) the player has chosen in the puzzle's rules tag (see pool).
+from match_settings import HOUSE_KEYS  # noqa: E402
+HOUSE = tuple(rule for rule in RULES if rule in HOUSE_KEYS)
+ADDONS = tuple(rule for rule in RULES if rule not in HOUSE_KEYS)
+
+
+def pool(addons=()):
+    """The rules a player's puzzles may be about: every House rule, and the add-ons chosen."""
+    return HOUSE + tuple(rule for rule in ADDONS if rule in set(addons or ()))
+
+
+POISON = 1  # (scoring.POISON_POINTS: what going out costs with the Poisoned Card in play)
+COLORBLIND = 4  # (scoring.COLORBLIND_POINTS: all four suits in a hand take this off)
+ROYAL_ROW = 2  # (scoring.ROYAL_ROW_POINTS: each card of a K-Q-J row moves this many)
+BURN_AT = 30  # (game.BURN_AT: the score showing that earns the burn)
+BURNED = (0, "-")  # a burned card's empty place: worth nothing, in no pattern
+POISON_CLOSE = 2.5  # a Poisoned Card puzzle that goes out: how near the best move that does not must come
 BP = (0, 1, -2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 10, 0)  # base Golf points by rank
 ROWS = ((0, 1, 2), (3, 4, 5))
 VS = ((0, 4, 2), (3, 1, 5))
@@ -102,10 +125,14 @@ def attack(cards, rule=None, earned=()):
         for rank in (6, 8):
             if rank in earned or any(all(cards[i][0] == rank for i in row) for row in ROWS):
                 times *= rank
+    elif rule == "royal_rows":
+        for row in ROWS:
+            if sorted(cards[i][0] for i in row) == [11, 12, 13]:
+                added += ROYAL_ROW * sum(red(cards[i]) for i in row)
     return added, times
 
 
-ATTACKS = ("tricky_straights", "suited_rows", "all_in_color", "angel_numbers")  # the rules attack answers to
+ATTACKS = ("tricky_straights", "suited_rows", "all_in_color", "angel_numbers", "royal_rows")  # the rules attack answers to
 NO_HIT = (0, 1)
 
 
@@ -121,9 +148,14 @@ def hand_score(cards, rule=None, earned=(), hit=NO_HIT):
     GolfGame.score gives it. `earned` is the Angel numbers it earned along the way (they
     stay, should the row break); `hit` is what the other hand does to it (see attack)."""
     total = 0
-    if rule == "ripped_five":
-        canceled = {i for column in (0, 1, 2) if cards[column][0] == cards[column + 3][0] for i in (column, column + 3)}
-        diamond = next((i for i in range(6) if cards[i] == (5, "D")), None)
+    if rule in ("ripped_five", "v3"):
+        # (a burned card's empty place pairs with nothing)
+        canceled = {i for column in (0, 1, 2) if cards[column][0] == cards[column + 3][0] and cards[column][0]
+                    for i in (column, column + 3)}
+        if rule == "v3":
+            # (a V of three of one rank: each worth 0, a card in a column pair too)
+            canceled.update(i for v in VS if len({cards[i][0] for i in v}) == 1 and cards[v[0]][0] for i in v)
+        diamond = next((i for i in range(6) if cards[i] == (5, "D")), None) if rule == "ripped_five" else None
         if diamond is not None:
             other = next((i for i in range(6) if i not in canceled and i // 3 != diamond // 3 and cards[i][0] == 5), None)
             if other is not None:
@@ -133,7 +165,7 @@ def hand_score(cards, rule=None, earned=(), hit=NO_HIT):
         royal = rule == "king_queen"
         for column in (0, 1, 2):
             first, second = cards[column], cards[column + 3]
-            if first[0] == second[0]:
+            if first[0] == second[0] and first[0]:
                 continue
             if royal and first[0] + second[0] == 25:  # (a King and a Queen)
                 total += 5 if (first[1] in "HD") == (second[1] in "HD") else 15
@@ -165,6 +197,13 @@ def hand_score(cards, rule=None, earned=(), hit=NO_HIT):
         for rank in (7, 9):
             if rank in earned or any(all(cards[i][0] == rank for i in row) for row in ROWS):
                 divisor *= rank
+    elif rule == "colorblind":
+        if {card[1] for card in cards if card[0]} >= set("SHDC"):
+            total -= COLORBLIND
+    elif rule == "royal_rows":
+        for row in ROWS:
+            if sorted(cards[i][0] for i in row) == [11, 12, 13]:
+                total -= ROYAL_ROW * sum(not red(cards[i]) for i in row)
     total = (total + hit[0]) * hit[1]
     return (total + divisor - 1) // divisor
 
@@ -192,6 +231,10 @@ def parts(action, node, discard=None, held=None, hidden=(), hands=None, flipped=
     named = lambda words, card: [f"{words} (", {"card": card_name(card)}, ")"]
     # (told short: no "your" or "the"; the little hand's color says whose a card is)
     kind = action[0]
+    if kind == "burn":
+        owner, index = action[1]
+        return (["Burn discard"] if owner == "discard" else ["Burn ", at(0, index)] if owner == 0
+                else ["Burn PuzzleBot's ", at(1, index)])
     if kind == "bonus":
         told = ["Bonus swap: "]
         for n, (owner, index) in enumerate(action[1]):
@@ -260,6 +303,8 @@ class Solver:
         rng = random.Random(seed)
         self.worlds = [rng.sample(self.unseen, len(self.hidden) + SPARES) for _ in range(samples)]
         self.memo = dict(memo or {})
+        self.poison = rule == "poisoned_card"
+        self.burns = rule == "burn_card"
 
     def worth(self, cards, earned=()):
         """Your points over PuzzleBot's with your hand as `cards`."""
@@ -270,9 +315,50 @@ class Solver:
         hit = attack(cards, rule, earned)
         return own - (self.opp_score if hit == NO_HIT else hand_score(self.opp, rule, (), hit))
 
-    def ev(self, assign=(), earned=(), exclude=None):
+    def goes_out(self, assign=()):
+        """Whether a move leaving the cards in `assign` ((slot, card), ...) turns your last
+        face-down card up: going out, which the Poisoned Card makes a point dearer."""
+        return bool(self.hidden) and {slot for slot, _ in assign} >= set(self.hidden)
+
+    def showing(self, assign=()):
+        """Your score showing once the cards in `assign` are in place (and so face up): every
+        face-up card, but for a column of two alike, as GolfGame.score(visible_only) counts it."""
+        cards = list(self.base)
+        for slot, card in assign:
+            cards[slot] = card
+        total = 0
+        for column in (0, 1, 2):
+            top, bottom = cards[column], cards[column + 3]
+            if not (top and bottom and top[0] == bottom[0] and top[0]):
+                total += (BP[top[0]] if top else 0) + (BP[bottom[0]] if bottom else 0)
+        return total
+
+    def burn_options(self, assign=(), earned=(), exclude=None):
+        """Burn a card: what each card there is to burn leaves the margin at, on average, with the
+        cards in `assign` in place: one of yours (face down, all you know of it is the odds), one
+        of PuzzleBot's, or the discard (which changes neither hand)."""
+        plain = self.ev(assign, earned, exclude, burn=False)
+        found = {("burn", ("discard", None)): plain}
+        for slot in range(6):
+            burned = tuple(sorted({**dict(assign), slot: BURNED}.items()))
+            found[("burn", (0, slot))] = self.ev(burned, earned, exclude, burn=False)
+        for slot in range(6):
+            opp = list(self.opp)
+            opp[slot] = BURNED
+            found[("burn", (1, slot))] = plain + self.opp_score - hand_score(opp, self.rule)
+        return found
+
+    def ev(self, assign=(), earned=(), exclude=None, burn=True):
         """Your points over PuzzleBot's on average with the cards in `assign` ((slot, card), ...)
-        in place, every other face-up card where it is, and the rest unseen (but for `exclude`)."""
+        in place, every other face-up card where it is, and the rest unseen (but for `exclude`).
+        (A card placed is a card turned up: placing your last face-down one goes out, under the
+        Poisoned Card; bringing your score showing to BURN_AT earns a burn, under Burn a card,
+        and the best one is made.)"""
+        if burn and self.burns and self.showing(assign) >= BURN_AT:
+            key = ("burn", assign, earned, exclude)
+            if key not in self.memo:
+                self.memo[key] = min(self.burn_options(assign, earned, exclude).values())
+            return self.memo[key]
         key = (assign, earned, exclude)
         if key in self.memo:
             return self.memo[key]
@@ -306,6 +392,8 @@ class Solver:
                     cards[i] = card
                 total += worth(cards, earned)
             value = total / len(self.worlds)
+        if self.poison and self.goes_out(assign):
+            value += POISON
         self.memo[key] = value
         return value
 
@@ -354,6 +442,14 @@ class Solver:
             return phase, getattr(self, "known_root", None) or self.root()
         if phase == "drawn":
             return phase, self.after_draw(held)
+        if phase == "burn":
+            # (the move made: the cards it changed, now face up, and what was thrown away)
+            assign = tuple((slot, (game.players[0][slot].card.rank, game.players[0][slot].card.suit)) for slot in range(6)
+                           if (slot in self.hidden and game.players[0][slot].visible)
+                           or (slot not in self.hidden and self.base[slot] != (game.players[0][slot].card.rank, game.players[0][slot].card.suit)))
+            top = game.discard_pile[-1] if game.discard_pile else None
+            thrown = (top.rank, top.suit) if top and (top.rank, top.suit) != self.discard and not assign else None
+            return phase, self.burn_options(assign, (), thrown)
         card = game.players[0][game.flipped].card
         return phase, self.after_flip(game.flipped, (card.rank, card.suit), min, held)
 
@@ -509,7 +605,12 @@ def step(solver, game, action, index=None, refs=None):
     plans = {move: flip_plan(solver, move, options, held) for move in options if move[0] in ("swap", "flip") and move[1] in down}
     moves = gather(options, down)
     mine = next(n for n, (keys, _) in enumerate(moves) if key in keys)
-    pieces = lambda n: parts(moves[n][0][0], node, (top.rank, top.suit), held, solver.hidden, hands, game.flipped, plans.get(moves[n][0][0]))
+    # (the Poisoned Card's: a move that turns your last face-down card up says it goes out)
+    out = lambda move: (getattr(solver, "poison", False) and node in ("choose", "drawn") and move[0] in ("swap", "flip")
+                        and solver.goes_out(((move[1], None),)))
+    hidden = [slot for slot in range(6) if not game.players[0][slot].visible] if node == "burn" else solver.hidden
+    pieces = lambda n: parts(moves[n][0][0], node, (top.rank, top.suit), held, hidden, hands, game.flipped,
+                             plans.get(moves[n][0][0])) + ([" (goes out)"] if out(moves[n][0][0]) else [])
     place = lambda n: 1 + sum(value < moves[n][1] - TOLERANCE for _, value in moves)
     return {"node": node, "loss": max(0.0, options[key] - low), "chosen": plain(pieces(mine)), "best": plain(pieces(0)),
             "value": told(options[key]), "best_value": told(low), "place": place(mine), "moves": len(moves),
@@ -563,7 +664,10 @@ REF_ORDER = {0: 0, 1: 1, "discard": 2, "draw": 3}
 
 
 def action_key(action, index=None, refs=None):
-    """A table move ("swap", "flip", "draw", "discard", "end_turn") as the solver names it."""
+    """A table move ("swap", "flip", "draw", "discard", "end_turn", "pick") as the solver names it."""
+    if action == "pick" and refs:
+        owner, slot = refs[0]
+        return ("burn", ("discard", None) if owner == "discard" else (owner, slot))
     if refs is not None:
         # (a hand's card first, yours before PuzzleBot's: as RoyalSolver.swaps names them)
         first, second = sorted((tuple(ref) for ref in refs), key=lambda ref: (REF_ORDER[ref[0]], ref[1] or 0))
@@ -670,6 +774,34 @@ def _plant(rule, rng, deck):
         for slot in slots:
             hand[slot] = _take(deck, rng, lambda card, slot=slot: red(card) == ((slot == odd) != against))
         discard = _take(deck, rng, lambda card: red(card) == against) if key else None
+    elif rule == "poisoned_card":
+        # (one card of yours stays face down, see make_deal: a low discard tempts you to put it
+        # there and go out, a high card showing to keep it and stay in)
+        discard = _take(deck, rng, lambda card: BP[card[0]] <= 4) if key else None
+        if rng.random() < 0.6:
+            hand[rng.randrange(6)] = _take(deck, rng, lambda card: BP[card[0]] >= 7)
+    elif rule == "colorblind":
+        # (three suits showing, the fourth on the discard)
+        suits = rng.sample("SHDC", 4)
+        for slot, suit in zip(rng.sample(range(6), 3), suits):
+            hand[slot] = _take(deck, rng, lambda card, suit=suit: card[1] == suit)
+        discard = _take(deck, rng, lambda card: card[1] == suits[3]) if key else None
+    elif rule == "v3":
+        v, rank = rng.choice(VS), rng.randint(3, 13)
+        for slot in rng.sample(v, 2):
+            hand[slot] = _take(deck, rng, lambda card: card[0] == rank)
+        discard = _take(deck, rng, lambda card: card[0] == rank) if key else None
+    elif rule == "royal_rows":
+        row, ranks = rng.choice(ROWS), rng.sample((11, 12, 13), 3)
+        for slot, rank in zip(rng.sample(row, 2), ranks):
+            hand[slot] = _take(deck, rng, lambda card, rank=rank: card[0] == rank)
+        discard = _take(deck, rng, lambda card: card[0] == ranks[2]) if key else None
+    elif rule == "burn_card":
+        # (high cards showing, one in each column so none cancel, and a high discard: near
+        # enough BURN_AT that a move may reach it, or be kept from it)
+        for column in rng.sample((0, 1, 2), rng.choice((2, 3, 3))):
+            hand[column + 3 * rng.randrange(2)] = _take(deck, rng, lambda card: BP[card[0]] >= 7)
+        discard = _take(deck, rng, lambda card: BP[card[0]] >= 6) if key else None
     elif rule == "royal_pairs":
         rank, slot = rng.choice((11, 12)), rng.randrange(6)
         hand[slot] = _take(deck, rng, lambda card: card[0] == rank)
@@ -690,7 +822,8 @@ def make_deal(rule, rng):
     planted, discard = _plant(rule, rng, deck)
     if any(card is None for card in planted.values()):
         return None
-    count = 6 if rule == "royal_pairs" else max(len(planted), rng.choice((2, 3, 3, 4, 4, 4, 5, 5, 6)))
+    count = (6 if rule == "royal_pairs" else 5 if rule == "poisoned_card"
+             else max(len(planted), rng.choice((2, 3, 3, 4, 4, 4, 5, 5, 6))))
     up = set(planted) | set(rng.sample([i for i in range(6) if i not in planted], count - len(planted)))
     rng.shuffle(deck)
     for _ in range(20):
@@ -728,7 +861,17 @@ def analyze(deal, samples=SAMPLES):
         return None
     # without the rule: is the best move still the best, and worth the same?
     vanilla = solver_for({**deal, "rule": None, "samples": min(samples, 120)}, {}).root()
-    if set(_best(vanilla)) & set(best) and abs(vanilla[best[0]] - low) < MIN_RULE:
+    if deal["rule"] == "poisoned_card":
+        # (going out always costs its point, so that alone says nothing: the question has to be
+        # whether to. Either the point turns the best move from one that goes out to one that
+        # stays in, or the best move still goes out with a move that stays in close behind it)
+        out = {move for move in root if move[0] in ("swap", "flip") and solver.goes_out(((move[1], None),))}
+        stays = [value for move, value in root.items() if move not in out]
+        turned = bool(set(_best(vanilla)) & out) and not set(best) & out
+        close = set(best) <= out and stays and min(stays) - low < POISON_CLOSE
+        if not (turned or close):
+            return None
+    elif set(_best(vanilla)) & set(best) and abs(vanilla[best[0]] - low) < MIN_RULE:
         return None
     return {**deal, "samples": samples, "root": root, "best": best, "best_value": low, "worst_value": worst,
             "memo": solver.memo}

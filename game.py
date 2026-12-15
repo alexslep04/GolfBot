@@ -646,15 +646,22 @@ class GolfGame:
             self.used_columns, self.burns_used = set(), set()
         return self.ability_queue
 
-    def _earned_abilities(self):
+    def _earned_abilities(self, finish=False):
         """What the cards now earn, each once (never at the final reveal): a lock for each
         face-up column of two 10s, two peeks for each of two 9s, and a burn for a score
-        showing of BURN_AT or more; the player whose turn it is first."""
+        showing of BURN_AT or more; the player whose turn it is first. (A puzzle earns none,
+        but for a rule puzzle about Burn a card: your one move, once made, may earn your burn,
+        used before every card is turned up: see rule_puzzles.Solver.ev.)"""
         self._ability_queue()
-        if self.scoring_reveal or getattr(self, "puzzle", False):
+        players = self.players_from(self.current)
+        if getattr(self, "puzzle", False):
+            if not (getattr(self, "one_move", False) and finish and self.rules.burn_card and self.current == 0):
+                return []
+            players = [0]
+        if self.scoring_reveal:
             return []
         found = []
-        for player in self.players_from(self.current):
+        for player in players:
             layout = self.players[player]
             for rank, kind, rule in ((10, "lock", "interlocking_tens"), (9, "peek", "peeking_nines")):
                 if not getattr(self.rules, rule):
@@ -676,7 +683,7 @@ class GolfGame:
         """Hand out the abilities the cards have just earned, one at a time: True while one is
         waiting to be used (play goes back to `resume` once they all have been, and the turn
         finishes then if `finish`)."""
-        self._ability_queue().extend(self._earned_abilities())
+        self._ability_queue().extend(self._earned_abilities(finish))
         return self._next_ability(resume, finish)
 
     def _next_ability(self, resume, finish):
@@ -1019,8 +1026,13 @@ class GolfGame:
         out = getattr(self, "puzzle", False) and self.current == 0 and self.visible_count(0) == 6
         if getattr(self, "puzzle", False) and (getattr(self, "one_move", False) or out or not self.draw_pile or self.puzzle_moves_left == 0):
             # Golfbot's last move made, the player's last card turned up, or the deck spent:
-            # the puzzle ends here, every card turned up and scored
-            self.finisher = None
+            # the puzzle ends here, every card turned up and scored. (A rule puzzle about the
+            # Poisoned Card: a move that turns your last card up is going out, and is poisoned:
+            # see rule_puzzles.Solver.ev)
+            poisoned = out and getattr(self, "one_move", False) and self.rules.poisoned_card
+            self.finisher = 0 if poisoned else None
+            if poisoned:
+                self.activated_rules[0].add("poisoned_card")
             self.scoring_reveal = True
             self._resolve_scoring_reveal()
             return

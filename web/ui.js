@@ -359,6 +359,7 @@ const prefs = {
   puzzleIntroHidden: "", // the day ("2026-11-27") the sheet before the Daily Puzzle was hidden for ("Don't show again today")
   raceIntroHidden: false, // the sheet before Puzzle Rush, saying what it is: "Don't show again"
   draftIntroHidden: false, // the sheet before Rule Draft, saying what it is: "Don't show again"
+  puzzleAddons: "", // the rules besides the House rules that rule puzzles may be about ("v3,colorblind"): see puzzleRulesHtml
   showOdds: true, // spectating: each player's chance of winning under their points
   patchSeen: "", // the newest patch whose notes this player has been shown
   // the emotes on this player's bar, in order; any of each kind (Settings > Emotes)

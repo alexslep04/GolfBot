@@ -1,7 +1,9 @@
 """Rule puzzles: one move, one rule, judged on the margin over PuzzleBot a move gives on average."""
+import asyncio
 import random
 import time
 import unittest
+import unittest.mock
 from contextlib import ExitStack
 
 from fastapi.testclient import TestClient
@@ -300,11 +302,122 @@ class SolverTests(unittest.TestCase):
         self.assertEqual((rp.told(-3.26), rp.told(3.26)), (-3.3, 3.3))
 
 
+class PoisonedCardTests(unittest.TestCase):
+    """The Poisoned Card's puzzles: one card of yours face down, and a move that turns it up
+    goes out, for a point more."""
+    HAND = [(2, S), (13, H), (7, D), (6, S), (1, D), (13, D)]
+
+    def test_going_out_costs_a_point_and_staying_in_does_not(self):
+        spec = deal("poisoned_card", self.HAND, [0, 1, 3, 4, 5], (3, D))
+        poisoned, plain = rp.solver_for(spec), rp.solver_for({**spec, "rule": None})
+        root, vanilla = poisoned.root(), plain.root()
+        # (the face-down card, swapped or flipped: out; the discard on a card showing, or a draw thrown away: in)
+        for move in (("swap", 2), ("flip", 2)):
+            self.assertAlmostEqual(root[move], vanilla[move] + rp.POISON, msg=move)
+        for move in (("swap", 1), ("swap", 5)):
+            self.assertAlmostEqual(root[move], vanilla[move], msg=move)
+        self.assertTrue(poisoned.goes_out(((2, None),)))
+        self.assertFalse(poisoned.goes_out(((1, None),)))
+        # (with two cards face down, no one move goes out)
+        self.assertFalse(rp.solver_for(deal("poisoned_card", self.HAND, [0, 1, 3, 4], (3, D))).goes_out(((2, None),)))
+
+    def test_the_table_poisons_the_move_that_goes_out(self):
+        spec = deal("poisoned_card", self.HAND, [0, 1, 3, 4, 5], (3, D))
+        game = rp.new_game(spec)
+        self.assertTrue(game.rules.poisoned_card)
+        game.swap(2)  # (the 3 of diamonds on the face-down card: every card up, out)
+        self.assertEqual((game.phase, game.finisher), ("over", 0))
+        cards = list(self.HAND)
+        cards[2] = (3, D)
+        self.assertEqual(game.score(0), rp.hand_score(cards) + rp.POISON)
+        self.assertIn("poisoned_card", game.activated_rules[0])
+        # staying in: the discard on a King showing, the face-down card turned up at the end, unpoisoned
+        game = rp.new_game(spec)
+        game.swap(1)
+        cards = list(self.HAND)
+        cards[1] = (3, D)
+        self.assertEqual((game.phase, game.finisher, game.score(0)), ("over", None, rp.hand_score(cards)))
+
+    def test_its_puzzles_ask_whether_to_go_out(self):
+        for seed in range(4):
+            puzzle = rp.generate("poisoned_card", seed=seed, samples=80)
+            self.assertIsNotNone(puzzle, seed)
+            self.assertEqual(len(puzzle["up"]), 5)
+            solver = rp.solver_for(puzzle)
+            out = {move for move in puzzle["root"] if move[0] in ("swap", "flip") and solver.goes_out(((move[1], None),))}
+            stays = [value for move, value in puzzle["root"].items() if move not in out]
+            vanilla = rp.solver_for({**puzzle, "rule": None, "samples": 80}, {}).root()
+            # (the point either turns the answer from going out to staying in, or going out is
+            # still best with staying in close behind)
+            turned = min(vanilla, key=vanilla.get) in out and not set(puzzle["best"]) & out
+            close = set(puzzle["best"]) <= out and min(stays) - puzzle["best_value"] < rp.POISON_CLOSE
+            self.assertTrue(turned or close, seed)
+
+
+class NewRuleTests(unittest.TestCase):
+    """Colorblind, V3, Royal rows and Burn a card, as puzzles."""
+
+    def test_colorblind_v3_and_royal_rows_score_as_the_game_does(self):
+        cases = {
+            "colorblind": [(13, S), (4, H), (9, D), (2, C), (6, S), (5, H)],  # (all four suits: -4)
+            "v3": [(7, S), (4, H), (7, D), (2, C), (7, H), (5, H)],  # (a V of 7s: 0 each)
+            "royal_rows": [(13, S), (12, H), (11, D), (2, C), (6, S), (5, H)],  # (K-Q-J: two red, one black)
+        }
+        for rule, hand in cases.items():
+            used = set(hand)
+            opp = [card for card in rp.DECK if card not in used and card[0] in (1, 3, 4)][:6]
+            game = rp.new_game(deal(rule, hand, range(6), next(card for card in rp.DECK if card not in used and card not in opp), opp))
+            game._update_combos()
+            self.assertEqual((rp.hand_score(hand, rule, (), rp.attack(opp, rule)), rp.hand_score(opp, rule, (), rp.attack(hand, rule))),
+                             (game.score(0), game.score(1)), rule)
+        hand = cases["royal_rows"]
+        self.assertEqual(rp.hand_score(hand, "royal_rows"), rp.hand_score(hand) - 2)
+        self.assertEqual(rp.attack(hand, "royal_rows"), (4, 1))
+        self.assertEqual(rp.hand_score(cases["colorblind"], "colorblind"), rp.hand_score(cases["colorblind"]) - 4)
+        self.assertEqual(rp.hand_score(cases["v3"], "v3"), 4 + (-2) + 5)
+
+    HAND = [(12, S), (4, H), (3, D), (2, C), (6, S), (5, H)]  # (showing 26)
+    OPP = [(8, C), (1, S), (10, C), (8, D), (1, H), (9, C)]  # (19: a column of 8s, one of Aces)
+
+    def test_a_move_that_brings_the_score_showing_to_thirty_earns_a_burn(self):
+        spec = deal("burn_card", self.HAND, range(6), (9, H), self.OPP)
+        solver = rp.solver_for(spec)
+        self.assertEqual(solver.showing(), 26)
+        self.assertEqual(solver.showing(((3, (9, H)),)), 37)
+        # (the 9 on the 2 of clubs: 37 showing, a burn earned; the best of it is your Queen,
+        # worth more than breaking PuzzleBot's column of 8s)
+        after = solver.burn_options(((3, (9, H)),))
+        self.assertEqual(after[("burn", (0, 0))], 27 - 19)
+        self.assertEqual(after[("burn", (1, 0))], 37 - 27)
+        self.assertEqual(after[("burn", ("discard", None))], 37 - 19)
+        self.assertEqual(solver.place(3, (9, H)), 8)
+        # (a move that stays under 30 earns none: the 9 on the 6 of spades, 29 showing)
+        self.assertEqual(solver.showing(((4, (9, H)),)), 29)
+        self.assertEqual(solver.place(4, (9, H)), 29 - 19)
+
+    def test_the_table_hands_you_the_burn_and_marks_it(self):
+        spec = deal("burn_card", self.HAND, range(6), (9, H), self.OPP)
+        solver, game = rp.solver_for(spec), rp.new_game(spec)
+        self.assertIsNotNone(rp.step(solver, game, "swap", 3))
+        game.swap(3)
+        self.assertEqual((game.phase, game.decision_player), ("burn", 0))
+        marked = rp.step(solver, game, "pick", None, [(1, 0)])
+        self.assertEqual((marked["node"], marked["place"], marked["value"], marked["best_value"]), ("burn", 3, 10.0, 8.0))
+        self.assertEqual(marked["chosen"], "Burn PuzzleBot's top left card (8♣)")
+        game.use_ability((1, 0))
+        self.assertEqual(game.phase, "over")
+        self.assertEqual(game.score(0) - game.score(1), 10)
+        # (PuzzleBot earns no burn of its own, and a move short of 30 earns you none)
+        game = rp.new_game(spec)
+        game.swap(4)
+        self.assertEqual(game.phase, "over")
+
+
 class PuzzleTests(unittest.TestCase):
     def test_no_puzzle_dealt_is_about_the_royal_pairs(self):
         # (J-J / Q-Q is not a rule a puzzle is dealt about: not picked by chance, nor by the server's maker)
         self.assertNotIn("royal_pairs", rp.RULES)
-        self.assertEqual(len(rp.RULES), 9)
+        self.assertEqual(len(rp.RULES), 14)
         maker = RulePuzzleMaker(ahead=0)
         self.assertEqual(sorted(maker.next_rule() for _ in rp.RULES * 3), sorted(rp.RULES * 3))
 
@@ -443,6 +556,26 @@ class TableTests(unittest.TestCase):
         reply.raise_for_status()
         return reply.json()
 
+    def test_puzzles_are_about_the_house_rules_and_the_add_ons_chosen(self):
+        from match_settings import HOUSE_KEYS
+        self.assertEqual(set(rp.HOUSE), set(rp.RULES) & set(HOUSE_KEYS))
+        self.assertEqual(set(rp.ADDONS), {"holdem", "tricky_straights", "colorblind", "v3", "royal_rows", "burn_card"})
+        self.assertEqual(rp.pool(), rp.HOUSE)
+        self.assertEqual(rp.pool(["v3", "socialism", "angel_numbers"]), rp.HOUSE + ("v3",))  # (House rules are in anyway)
+        state = self.client.post('/api/rule-puzzle').json()
+        self.assertEqual((state["puzzle"]["house"], state["puzzle"]["addons"]), (list(rp.HOUSE), list(rp.ADDONS)))
+        with unittest.mock.patch("server.random.choice", side_effect=lambda options: options[-1]):
+            for addons, rule in (([], rp.HOUSE[-1]), (["v3", "colorblind"], "v3")):
+                state = self.client.post('/api/rule-puzzle', json={"addons": addons}).json()
+                self.assertEqual(state["puzzle"]["rule"], rule)
+
+    def test_a_puzzle_made_ahead_is_taken_only_by_a_player_whose_rules_it_is_about(self):
+        maker = RulePuzzleMaker(ahead=0)
+        maker.ready.extend([{"rule": "v3"}, {"rule": "holdem"}, {"rule": "king_queen"}])
+        self.assertEqual(asyncio.run(maker.take(rp.pool(["holdem"]))), {"rule": "holdem"})
+        self.assertEqual(asyncio.run(maker.take(rp.HOUSE)), {"rule": "king_queen"})
+        self.assertEqual(list(maker.ready), [{"rule": "v3"}])
+
     def test_a_puzzle_is_dealt_played_marked_and_followed_by_the_next(self):
         state = self.client.post('/api/rule-puzzle').json()
         puzzle, game = state["puzzle"], state["game"]
@@ -461,6 +594,8 @@ class TableTests(unittest.TestCase):
                 state = self.play(state, "swap", refs=[list(ref) for ref in move[1]])
             elif move[0] == "pass":
                 state = self.play(state, "swap", refs=[[1, 0], [1, 1]])
+            elif move[0] == "burn":
+                state = self.play(state, "pick", refs=[list(move[1])])
             else:
                 state = self.play(state, {"end": "end_turn"}.get(move[0], move[0]), **({"index": move[1]} if len(move) > 1 else {}))
         last = state["puzzle"]["last"]
