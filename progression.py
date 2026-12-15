@@ -32,7 +32,10 @@ RECAP_REVISION = 2
 # from where the last had left it, and so the latest few decided it: ten wins and
 # then three losses to the player they were won from left the winner of ten below.
 # A rating is only worked out again when its own player has a result: nobody's MMR
-# moves while they are away. rating_results holds the split's results.
+# moves while they are away. What their past opponents have done since is taken in then
+# too, and could cancel the result out: so a result always moves a rating by at least
+# LEAST_SHARE of what it is worth by itself. rating_results holds the split's results.
+LEAST_SHARE = .5
 RATING_KINDS = ('series', 'game')
 RATING_FIELDS = ('label', 'rating', 'rd', 'volatility', 'wins', 'draws', 'losses', 'played_at', 'patch')
 
@@ -97,6 +100,8 @@ class Progression:
         rerate_152.run(self)
         # the split under way, rated again from all of its results at once (1.5.5)
         self._adopt_split_fit()
+        # ...and then in the order they came, each of them counting for something
+        self._replay_split()
 
     def _restore_solo_records(self):
         # Recover practice outcomes from pre-counter events and saved identities.
@@ -240,14 +245,16 @@ class Progression:
                            'delta': shown[1] - shown[0], 'rd': round(rd)})
         return self._record(event_id, mode, patch, result)
 
-    def _fitted(self, kind, split, players, patch, now, extra=()):
+    def _fitted(self, kind, split, players, patch, now, extra=(), without=None):
         """The ratings the split's results give `players`, as {id: (rating, rd)}: each from
         all of their own results, against their opponents as they stand now (the players
         here against each other as they come out: worked out together). `extra` is results
-        to count as well, as (a, b, a's score): what a result not yet had would do."""
+        to count as well, as (a, b, a's score): what a result not yet had would do; `without`
+        is the event of one to leave out."""
         marks = ','.join('?' * len(players))
         results = [*self.db.execute(f"""SELECT a, b, score FROM rating_results WHERE kind=? AND split=?
-            AND (a IN ({marks}) OR b IN ({marks}))""", (kind, split, *players, *players)), *extra]
+            AND event_id IS NOT ? AND (a IN ({marks}) OR b IN ({marks}))""",
+            (kind, split, without, *players, *players)), *extra]
         standing = {}
 
         def stands(player):
@@ -268,18 +275,22 @@ class Progression:
                 break
         return {player: standing[player] for player in players}
 
-    def _outcome(self, kind, split, participants, winner, patch, now, extra=()):
-        """Both players' (rating, rd) once the split's results (and `extra`) are all counted,
-        by seat. A result never moves a rating the wrong way: whatever else has changed
-        since they last played, a winner is not left lower than they stood, nor a loser higher."""
+    def _outcome(self, kind, split, participants, winner, patch, now, event_id=None, extra=()):
+        """Both players' (rating, rd) once the split's results are all counted, by seat: the
+        one being rated among them (its `event_id`), or given as `extra` if it is not had yet.
+        Whatever else has changed since they last played, a winner goes up and a loser down,
+        by LEAST_SHARE of what this result is worth at the least: the difference it makes to
+        the rating the split's results give, everyone else as they stand now."""
         ids = [identity['id'] for identity in participants]
         fitted = self._fitted(kind, split, ids, patch, now, extra)
+        others = self._fitted(kind, split, ids, patch, now, without=event_id)
         out = []
         for seat, player in enumerate(ids):
             rating, rd = fitted[player]
             stood = self._rating(player, kind, patch, now)['rating']
             if winner is not None:
-                rating = max(rating, stood) if winner == seat else min(rating, stood)
+                least = stood + LEAST_SHARE * (rating - others[player][0])
+                rating = max(rating, least, stood) if winner == seat else min(rating, least, stood)
             out.append((rating, rd))
         return out
 
@@ -294,7 +305,7 @@ class Progression:
         self.db.execute("INSERT OR REPLACE INTO rating_results(kind,event_id,split,a,b,score,at) VALUES (?,?,?,?,?,?,?)",
                         (kind, event_id, split, participants[0]['id'], participants[1]['id'],
                          .5 if winner is None else float(winner == 0), now))
-        after = self._outcome(kind, split, participants, winner, patch, now)
+        after = self._outcome(kind, split, participants, winner, patch, now, event_id)
         result = []
         for seat, identity in enumerate(participants):
             mine, (rating, rd) = before[seat], after[seat]
@@ -353,6 +364,39 @@ class Progression:
                 moved[kind] = {player: round(rating) for player, (rating, rd) in fitted.items()}
         if moved:
             log.info("Split %s rated again from all of its results: %s", split, moved)
+        return moved
+
+    def _replay_split(self):
+        """Once: the results of the split under way, rated again one after another in the order
+        they were had, as _outcome rates them now (a loss could cost nothing before). Each
+        rating's W-D-L stays as it is, and so does what each result said it moved at the time."""
+        mark = 'split_replayed'  # (in history_meta, once this has run)
+        now = time.time()
+        with self.lock, self.db:
+            if self.db.execute("SELECT 1 FROM history_meta WHERE key=?", (mark,)).fetchone():
+                return None
+            self.db.execute("INSERT INTO history_meta VALUES (?,?)", (mark, now))
+            split = splits.number(now)
+            results = self.db.execute("""SELECT kind, event_id, a, b, score, at FROM rating_results
+                WHERE split=? ORDER BY at, rowid""", (split,)).fetchall()
+            if not results:
+                return None
+            # (kept to the side while they are replayed: each is to be rated knowing only those before it)
+            self.db.execute("DELETE FROM rating_results WHERE split=?", (split,))
+            for player, kind in {(player, kind) for kind, _, a, b, _, _ in results for player in (a, b)}:
+                self.db.execute("UPDATE ratings SET rating=?, rd=?, played_at=NULL WHERE id=? AND kind=? AND split=?",
+                                (glicko.START, glicko.START_RD, player, kind, split))
+            moved = {}
+            for kind, event_id, a, b, score, at in results:
+                self.db.execute("INSERT INTO rating_results(kind,event_id,split,a,b,score,at) VALUES (?,?,?,?,?,?,?)",
+                                (kind, event_id, split, a, b, score, at))
+                winner = None if score == .5 else 0 if score == 1 else 1
+                after = self._outcome(kind, split, [{'id': a}, {'id': b}], winner, PATCH, at, event_id)
+                for player, (rating, rd) in zip((a, b), after):
+                    self.db.execute("UPDATE ratings SET rating=?, rd=?, played_at=? WHERE id=? AND kind=? AND split=?",
+                                    (rating, rd, at, player, kind, split))
+                    moved.setdefault(kind, {})[player] = round(rating)
+        log.info("Split %s replayed, result by result: %s", split, moved)
         return moved
 
     def rate_game(self, event_id, participants, winner, patch=PATCH):
