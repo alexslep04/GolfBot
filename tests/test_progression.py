@@ -438,6 +438,37 @@ class ProgressionPatchAndLegacyTests(unittest.TestCase):
             db.execute("UPDATE ratings SET rating=1234 WHERE id=? AND kind='series'", (a,))
         self.assertEqual(Progression(self.history).mmr(A), 1234)
 
+    def test_a_loss_always_costs_and_a_win_always_pays(self):
+        # B beats A twice for once the other way, then climbs on others while A is away
+        for event, winner in (('1', 0), ('2', 0), ('3', 1)):
+            self.service.rate_series(event, [A, B], winner)
+        for i in range(6):
+            self.service.rate_series(f'x{i}', [B, {'id': f'player:X{i}', 'display_name': f'X{i}'}], 0)
+        # A's old results against B are worth more now: enough to hide the loss, but for the least it costs
+        cost = self.service.forfeit_loss([A, B], 0)
+        loser, winner = self.service.rate_series('last', [A, B], 1)
+        self.assertLess(loser['delta'], -10)
+        self.assertGreater(winner['delta'], 0)
+        self.assertEqual(cost, -loser['delta'])  # (and leaving says the same)
+
+    def test_the_split_under_way_is_replayed_in_order_once(self):
+        C = {'id': 'player:C', 'display_name': 'C'}
+        results = [(A, B, 1), (A, B, 1), (B, C, 1), (C, B, 0), (B, A, 1), (A, C, .5)]
+        # as they come out rated one at a time...
+        for i, (one, two, score) in enumerate(results):
+            self.service.rate_series(str(i), [one, two], {1: 0, 0: 1, .5: None}[score])
+        rated = {who['id']: self.service.ratings(who['id'])['series'] for who in (A, B, C)}
+        # ...so they do replayed, from whatever the ratings had come to
+        with self.history.connection as db:
+            db.execute("DELETE FROM history_meta WHERE key='split_replayed'")
+            db.execute("UPDATE ratings SET rating=1500, rd=99")
+        self.service = Progression(self.history)
+        self.assertEqual({who['id']: self.service.ratings(who['id'])['series'] for who in (A, B, C)}, rated)
+        self.assertEqual(self.history.connection.execute("SELECT count(*) FROM rating_results").fetchone()[0], len(results))
+        with self.history.connection as db:
+            db.execute("UPDATE ratings SET rating=1234 WHERE id=?", (A['id'],))
+        self.assertEqual(Progression(self.history).mmr(A), 1234)  # the once
+
 
 class SplitTests(unittest.TestCase):
     """Ranked splits: both ratings start over every fortnight, at midnight Eastern between a
