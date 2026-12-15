@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 
-from game import upgrade_rule_counts, upgrade_rule_keys, upgrade_rule_values
+from game import rules_dict, upgrade_rule_counts, upgrade_rule_keys, upgrade_rule_values
 
 
 def browser_key(token):
@@ -68,7 +68,7 @@ class MatchHistory:
             return
         payload = {
             "id": room.match_id, "lobby_name": room.name, "names": list(room.names),
-            "solo": room.solo, "local": bool(getattr(room, "local", False)), "best_of": room.best_of, "rules": asdict(room.rules),
+            "solo": room.solo, "local": bool(getattr(room, "local", False)), "best_of": room.best_of, "rules": rules_dict(room.rules),
             "house_rules": room.house_rules, "house_version": room.house_version,
             "patch": room.patch, "series_mode": room.series_mode, "game_type": room.game_type,
             "participants": room.participants,
@@ -78,6 +78,8 @@ class MatchHistory:
             # Quick Play: casual games from its queue (saved and shown, counted in stats,
             # kept out of records, leaderboards and streaks)
             "quick": bool(getattr(room, 'quick', False)),
+            # Rule Draft: Quick Play's games, with their rules drafted (each game says who drafted what)
+            "rule_draft": bool(getattr(room, 'rule_draft', False)),
             # a Ranked series both players agreed to void, and when
             "voided": bool(getattr(room, 'voided', False)),
             "voided_at": getattr(room, 'voided_at', None),

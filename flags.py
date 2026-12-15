@@ -117,7 +117,7 @@ def silly_goose(game, seat):
     return "royal_pairs:queen_kept" in parts and "royal_pairs:queens" not in parts
 
 
-MASKED_BANDITS = 40  # Masked Bandit: PvP games with a pair of Jacks set off (a pair of Queens is not one)
+MASKED_BANDITS = 30  # Masked Bandit: PvP games with a pair of Jacks set off (a pair of Queens is not one)
 
 
 def jack_pair(game, seat):
@@ -127,7 +127,7 @@ def jack_pair(game, seat):
     return "royal_pairs:jacks" in seat_rules(game, seat)
 
 
-BUCKS = 40  # A buck or two: PvP games ended with a King and a 2 in one column
+BUCKS = 30  # A buck or two: PvP games ended with a King and a 2 in one column
 
 
 def king_two(game, seat):

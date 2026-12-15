@@ -839,7 +839,7 @@ function queueLabel() {
 }
 // the two queues: Ranked (a rated series of five) and Quick Play (casual games, one after
 // another, nothing at stake); a player waits in one at a time
-const QUEUE_NAMES = { ranked: "Ranked", quick: "Quick Play", race: "Puzzle Rush" };
+const QUEUE_NAMES = { ranked: "Ranked", quick: "Quick Play", race: "Puzzle Rush", draft: "Rule Draft" };
 const QUICK_PLAY_SUB = "Nothing at stake!";
 const RANKED_SUB = "Play a series, gain MMR!";
 /** Which queue the player is in, or has a match offered from: "Ranked" or "Quick Play". */
@@ -858,7 +858,7 @@ function queueStartLabel() {
 }
 /** How many are waiting to play: in both queues together, and for a Puzzle Rush to start. */
 function queueWaiting() {
-  return (presenceState.queue_size || 0) + (presenceState.quick_queue_size || 0) + (presenceState.race_waiting || 0);
+  return (presenceState.queue_size || 0) + (presenceState.quick_queue_size || 0) + (presenceState.draft_queue_size || 0) + (presenceState.race_waiting || 0);
 }
 /** The count on a home button's corner (hidden at zero). */
 function setCount(id, count, label) {
@@ -877,6 +877,10 @@ function renderHomeLive() {
   }
   const quickSub = document.getElementById("quick-sub");
   if (quickSub) quickSub.textContent = queuedIn("quick") ? queueLabel() : QUICK_PLAY_SUB;
+  const draftSub = document.getElementById("draft-sub");
+  if (draftSub && typeof DRAFT_SUB === "string") draftSub.textContent = queuedIn("draft") ? queueLabel() : DRAFT_SUB;
+  const drafters = presenceState.draft_queue_size || 0;
+  setCount("draft-count", drafters, `${drafters} ${drafters === 1 ? "player" : "players"} waiting for Rule Draft`);
   const ranked = presenceState.queue_size || 0;
   const quick = presenceState.quick_queue_size || 0;
   const waiting = queueWaiting();
@@ -1174,26 +1178,28 @@ window.addEventListener("resize", () => {
  */
 function queuePillHtml(queue, compact = false) {
   const offer = queue.status === "offer";
-  const quick = queue.mode === "quick";
+  const draft = queue.mode === "draft";
+  // (Rule Draft is Quick Play's games, with the rules drafted: its pill is Quick Play's, in lavender)
+  const quick = queue.mode === "quick" || draft;
   const race = queue.mode === "race";
   const name = queueModeName(queue);
   // (each queue's pill in the color of its button in Start a Game: Ranked's yellow, Quick Play's
   // orange, the Puzzle Rush's blue)
-  const color = quick ? "c-s4" : race ? "c-s5" : "c-p3";
-  const tint = quick ? " quick" : race ? " race" : "";
+  const color = draft ? "c-s6" : quick ? "c-s4" : race ? "c-s5" : "c-p3";
+  const tint = draft ? " quick draft" : quick ? " quick" : race ? " race" : "";
   const leave = `<button type="button" class="act side-act queue-leave" ${race ? "data-race-leave" : "data-queue-leave"} aria-label="Leave the ${name} queue"><span class="act-ico">${icon("rectangle.portrait.and.arrow.right", 24, { sw: 3.4 })}</span><span class="side-label">Leave</span></button>`;
   if (offer && !compact) {
     // (a Quick Play match: casual games for as long as you both like, rather than a series)
-    const length = quick ? "Casual games · nothing at stake" : matchLength(queue.lobby || { best_of: 5, series_mode: "points" });
+    const length = draft ? "Casual games · rules drafted" : quick ? "Casual games · nothing at stake" : matchLength(queue.lobby || { best_of: 5, series_mode: "points" });
     const style = `${e(length)}${queue.lobby?.house_rules ? " · House rules" : ""}`;
     // Decline takes Leave's place (and keeps you in the queue); Accept hangs below the pill
     const decline = `<button type="button" class="act side-act queue-leave queue-decline" data-queue-reply="decline" aria-label="Decline this match and keep looking"><span class="act-ico">${icon("xmark.circle.fill", 24, { sw: 3.4 })}</span><span class="side-label">Decline</span></button>`;
     // a sparkle either side of the words, the second one mirrored (Quick Play's are bolts)
-    const sparkle = (mirror) => icon(quick ? "bolt.fill" : "sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
+    const sparkle = (mirror) => icon(draft ? "rectangle.stack.fill" : quick ? "bolt.fill" : "sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
     const accept = queue.accepted
       ? `<button type="button" class="btn ${color} queue-accept" disabled>${sparkle(false)}<span>Waiting for ${e(queue.opponent)}…</span>${sparkle(true)}</button>`
       : `<button type="button" class="btn ${color} queue-accept" data-queue-reply="accept">${sparkle(false)}<span>${padTag("y")}Accept</span>${sparkle(true)}</button>`;
-    return `<div class="queue-pill offer open${tint}" role="dialog" aria-label="${quick ? "Quick Play" : "Classic"} match found"><div class="queue-offer-row"><span class="queue-text"><b>Match found!</b><small>vs <span class="queue-who">${e(queue.opponent)}</span><br>${style}</small></span>${decline}</div>${accept}</div>`;
+    return `<div class="queue-pill offer open${tint}" role="dialog" aria-label="${draft ? "Rule Draft" : quick ? "Quick Play" : "Classic"} match found"><div class="queue-offer-row"><span class="queue-text"><b>Match found!</b><small>vs <span class="queue-who">${e(queue.opponent)}</span><br>${style}</small></span>${decline}</div>${accept}</div>`;
   }
   const status = offer ? "Match found!" : "In queue";
   return `<div class="queue-pill${offer ? " offer" : ""}${tint}"><span class="queue-info" role="status" aria-label="${name}: ${status}"><span class="queue-text"><b>${name}</b><small>${status}</small></span></span>${leave}</div>`;
@@ -1277,7 +1283,7 @@ async function enterQueueMatch() {
     closeSocial();
     renderQueueBanner();
     enterRoom(next);
-    toast(next.quick ? "Quick Play · casual games, one after another. Leave whenever you like." : "Classic match · 5 games, lowest total score.");
+    toast(next.rule_draft ? "Rule Draft · draft your rules before each game." : next.quick ? "Quick Play · casual games, one after another. Leave whenever you like." : "Classic match · 5 games, lowest total score.");
   } finally {
     queueEntering = false;
   }
@@ -1285,7 +1291,7 @@ async function enterQueueMatch() {
 function rulesSummary(rules) {
   const names = catalog
     .filter((rule) => rules[rule.key])
-    .map((rule) => RULE_SHORT[rule.key] || rule.name);
+    .map((rule) => (rule.key === "royal_pairs" && rules.royal_only ? `${rules.royal_only}-${rules.royal_only}` : RULE_SHORT[rule.key] || rule.name));
   return names.length ? names.join(", ") : "Base scoring only";
 }
 function renderSocial() {
@@ -1454,6 +1460,7 @@ async function pollPresence() {
       saveName(presenceState.username);
     renderQueueBanner();
     if (typeof raceWindowTold === "function") raceWindowTold(presenceState.race_window);
+    if (typeof draftWindowTold === "function") draftWindowTold(presenceState.draft_window);
     // a tournament match that is ready takes its players to their table
     await followTournament();
     // (a Puzzle Rush waited for from before this page was opened, or one that has started)
@@ -1842,6 +1849,7 @@ async function subscribeAlerts(ask, wanted = alertsWanted(prefs)) {
     queue: !!wanted.queue,
     records: !!wanted.records,
     invites: !!wanted.invites,
+    drops: !!wanted.drops,
   });
 }
 /**
@@ -1869,7 +1877,7 @@ async function buzzTurnNotification() {
   } catch {}
 }
 /** Which notifications these switches send: a kind only while the main switch is on too. */
-const ALERT_KINDS = { turnAlerts: "turn", queueAlerts: "queue", recordAlerts: "records", inviteAlerts: "invites" };
+const ALERT_KINDS = { turnAlerts: "turn", queueAlerts: "queue", recordAlerts: "records", inviteAlerts: "invites", dropAlerts: "drops" };
 const alertsWanted = (choice) =>
   Object.fromEntries(Object.entries(ALERT_KINDS).map(([pref, kind]) => [kind, !!(choice.alerts && choice[pref])]));
 const anyAlertWanted = (choice) => Object.values(alertsWanted(choice)).some(Boolean);
@@ -1906,6 +1914,7 @@ function alertsHtml() {
     ${prefRow("queueAlerts", "sparkles", "Someone joins Ranked", onOff(prefs.queueAlerts), !!prefs.queueAlerts && !off, undefined, off)}
     ${prefRow("inviteAlerts", "person.fill.badge.plus", "Friend invites", onOff(prefs.inviteAlerts), !!prefs.inviteAlerts && !off, undefined, off)}
     ${prefRow("recordAlerts", "trophy.fill", "Records won or lost", onOff(prefs.recordAlerts), !!prefs.recordAlerts && !off, undefined, off)}
+    ${prefRow("dropAlerts", "calendar", "New splits & limited-time modes", onOff(prefs.dropAlerts), !!prefs.dropAlerts && !off, undefined, off)}
   </div>`;
 }
 /** Golf opened from the Home Screen (as a web app) rather than in a browser tab. */
@@ -4301,6 +4310,7 @@ function ruleHoverText(rule) {
   return [rule.description, ...variants.map(([, text]) => `${text}.`)].join(" ");
 }
 function ruleHelpCard(rule, {player = null, on = true, editable = false} = {}) {
+  rule = ruleAsPlayed(rule);
   const inMatch = player !== null;
   const preview = inMatch ? state.game.rule_previews?.[player]?.[rule.key] : null;
   const active = inMatch && activeRules(player).includes(rule.key);
@@ -4318,7 +4328,7 @@ function ruleHelpCard(rule, {player = null, on = true, editable = false} = {}) {
   } else {
     examples = (RULE_EXAMPLES[rule.key] || []).map(([caption,cards,other,otherCaption]) => `<p class="example-caption">${e(caption)}</p>${exampleHand(cards)}${other ? `<p class="example-caption">${e(otherCaption)}</p>${exampleHand(other)}` : ""}`).join("");
   }
-  return `<div class="rule-card${on ? "" : " off"}"${inMatch ? ` data-flip="rule:${e(rule.key)}" data-on="${on}"` : ""}><span class="rule-ico">${icon(RULE_ICON[rule.key] || "star.fill",30,{idle:false})}</span><div class="rule-help-copy"><strong>${e(rule.name)}${active ? ` <span class="pill rule-state active">active</span>` : near ? ` <span class="pill rule-state near">one move away</span>` : ""}</strong><p>${e(rule.description)}</p>${variantsHtml(rule.key)}<div class="rule-example" id="example-${e(token)}"${expanded ? "" : " hidden"}>${examples}</div></div><div class="rule-side">${editable ? `<button type="button" class="rule-check" role="checkbox" aria-checked="${on}" data-live-rule="${e(rule.key)}" data-enable="${!on}" aria-label="${e(rule.name)}">${icon(on ? "checkmark.circle.fill" : "circle.fill", 24, { idle: false, sw: 2.5, cls: on ? "" : "bare" })}</button>` : ""}<button type="button" class="rule-eye${expanded ? " c-p3" : ""}" data-rule-example="${e(token)}"${inMatch ? ` data-rule-player="${player}" data-rule-key="${e(rule.key)}"` : ""} aria-expanded="${expanded}" aria-controls="example-${e(token)}" aria-label="Show examples for ${e(rule.name)}">${icon("eye.fill",18,{idle:false})}<span class="rule-eye-label" aria-hidden="true">View</span></button></div></div>`;
+  return `<div class="rule-card${on ? "" : " off"}"${inMatch ? ` data-flip="rule:${e(rule.key)}" data-on="${on}"` : ""}><span class="rule-ico">${icon(rule.icon || RULE_ICON[rule.key] || "star.fill",30,{idle:false})}</span><div class="rule-help-copy"><strong>${e(rule.name)}${active ? ` <span class="pill rule-state active">active</span>` : near ? ` <span class="pill rule-state near">one move away</span>` : ""}</strong><p>${e(rule.description)}</p>${variantsHtml(rule.key)}<div class="rule-example" id="example-${e(token)}"${expanded ? "" : " hidden"}>${examples}</div></div><div class="rule-side">${editable ? `<button type="button" class="rule-check" role="checkbox" aria-checked="${on}" data-live-rule="${e(rule.key)}" data-enable="${!on}" aria-label="${e(rule.name)}">${icon(on ? "checkmark.circle.fill" : "circle.fill", 24, { idle: false, sw: 2.5, cls: on ? "" : "bare" })}</button>` : ""}<button type="button" class="rule-eye${expanded ? " c-p3" : ""}" data-rule-example="${e(token)}"${inMatch ? ` data-rule-player="${player}" data-rule-key="${e(rule.key)}"` : ""} aria-expanded="${expanded}" aria-controls="example-${e(token)}" aria-label="Show examples for ${e(rule.name)}">${icon("eye.fill",18,{idle:false})}<span class="rule-eye-label" aria-hidden="true">View</span></button></div></div>`;
 }
 
 let voidTimer;
@@ -4789,6 +4799,11 @@ document.addEventListener("click", async (event) => {
       // Play Ranked or Quick Play: in that queue already, it leaves; with a match found
       // there, it shows the offer; otherwise it joins (leaving the other queue, if in it)
       const mode = data.queueToggle || "ranked";
+      // (Rule Draft, a limited-time mode: before it is out, its button says how long there is to go)
+      if (mode === "draft" && !queuedIn(mode) && typeof draftWindowNow === "function" && !draftWindowNow().open) {
+        const out = draftWindowNow();
+        return toast(out.over ? "Rule Draft has ended." : `Rule Draft unlocks in ${raceUnlockWords(out.opensIn)}.`);
+      }
       if (queuedIn(mode) && shownQueue().status === "waiting") {
         presenceState.queue = await api("/api/queue/leave", "POST");
         renderHomeLive();
@@ -4809,7 +4824,7 @@ document.addEventListener("click", async (event) => {
       state = null;
       home();
       try {
-        await joinQueue("quick");
+        await joinQueue(data.quickRequeue || "quick");
       } catch (error) {
         toast(error.message);
       }
@@ -5028,10 +5043,14 @@ document.addEventListener("click", async (event) => {
       }
       return;
     }
+    if ("guessSave" in data) {
+      board.guessSave = !board.guessSave;
+      haptic("snap");
+      return renderModal();
+    }
     if (data.guess) {
-      await move("guess", {
-        rank: data.guess === "pass" ? null : Number(data.guess),
-      });
+      const save = !!board.guessSave;
+      if (await move("guess", { rank: Number(data.guess), save })) board.guessSave = false;
       return;
     }
     if (data.columns) {
@@ -5041,6 +5060,7 @@ document.addEventListener("click", async (event) => {
       });
       return;
     }
+    if (data.draftPick) return await move("draft_pick", { rule: data.draftPick });
     if (data.action) {
       if (button.closest("[data-actionbar], [data-side-actions]")) await barAction(data.action);
       else await move(data.action);
@@ -5342,6 +5362,7 @@ function bootData() {
     if (typeof offlineBoot === "function") offlineBoot();
     // (the Puzzle Rush, a limited-time mode: when it is released, and when it goes)
     if (typeof raceWindowTold === "function") raceWindowTold(session.race_window);
+    if (typeof draftWindowTold === "function") draftWindowTold(session.draft_window);
     try {
       // signed in, the account's saved display name wins; otherwise this device's
       if (session.account?.display_name) saveName(session.account.display_name);

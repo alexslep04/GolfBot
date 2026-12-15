@@ -10,4 +10,5 @@ HOUSE_KEYS = frozenset({
 
 
 def house_rules():
-    return {key: key in HOUSE_KEYS for key in Rules.__dataclass_fields__}
+    # (the rules themselves, each on or off: not a setting of one, such as royal_only)
+    return {key: key in HOUSE_KEYS for key, field in Rules.__dataclass_fields__.items() if field.type in (bool, "bool")}

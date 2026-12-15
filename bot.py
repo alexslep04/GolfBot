@@ -28,6 +28,7 @@ def public_position(game):
     position.angels_earned = [set(ranks) for ranks in game.angels_earned]
     position.four_offered = [set(ranks) for ranks in game.four_offered]
     position.guess_pending = dict(game.guess_pending) if game.guess_pending else None
+    position.saved_guess = list(getattr(game, "saved_guess", None) or [None] * game.player_count)
     position.arrange_pending = dict(game.arrange_pending) if game.arrange_pending else None
     position.rules = copy(game.rules)
     position.rng = random.Random(0)
@@ -79,7 +80,7 @@ def legal_actions(game):
     if phase in ("over", "setup"):
         return []
     if phase == "guess":
-        return [("guess", rank) for rank in range(1, 14)] + [("guess", None)]
+        return [("guess", rank) for rank in range(1, 14)]  # (a guess must be made: no passing)
     if phase == "guess_trade":
         own, other = game.guess_trade_targets()
         return [("trade", a, b) for a, b in product(own, other)]

@@ -29,14 +29,16 @@ from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from copy import copy
-from game import Card, GolfGame, Rules, RULE_OPTIONS, Slot, upgrade_rule_values, rules_from
+from game import Card, GolfGame, Rules, RULE_OPTIONS, Slot, upgrade_rule_values, rules_dict, rules_from
 from rule_help import load_rule_help
+import rule_draft
+import drops
 from match_history import MatchHistory
 from progression import Progression, GUESTS_ID
 import practice_save
 from player_stats import build_stats
 from records import build_records, held_records, personal_records, player_card
-from scoring import (active_rule_effects, column_score, visible_effect_total, modifier_data, rule_preview_data,
+from scoring import (active_rule_effects, royal_ranks, column_score, visible_effect_total, modifier_data, rule_preview_data,
                      scoring_rule_keys, ANGEL_RANKS)
 from bot import fallback_action, legal_actions, play_action, public_position
 from bot_workers import BotWorkers
@@ -242,9 +244,10 @@ class Presence(Join):
 
 
 class QueueJoin(Join):
-    # which queue: Ranked (a rated series of five) or Quick Play (casual games, one after
-    # another, nothing at stake). A player waits in one of the two at a time.
-    mode: Literal["ranked", "quick"] = "ranked"
+    # which queue: Ranked (a rated series of five), Quick Play (casual games, one after
+    # another, nothing at stake) or Rule Draft (Quick Play's games, with the rules drafted
+    # before each: a limited-time mode). A player waits in one of them at a time.
+    mode: Literal["ranked", "quick", "draft"] = "ranked"
 
 
 class FriendRequest(BaseModel):
@@ -277,11 +280,12 @@ class DebugEdit(BaseModel):
 
 class Move(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["flip", "draw", "swap", "discard", "end_turn", "guess", "arrange", "set_rule", "set_rules", "ready", "start", "next_round", "rematch", "retry"]
+    action: Literal["flip", "draw", "swap", "discard", "end_turn", "guess", "arrange", "set_rule", "set_rules", "ready", "start", "next_round", "rematch", "retry", "draft_pick"]
     version: StrictInt = Field(ge=0)
     index: StrictInt | None = Field(default=None, ge=0, le=5)
     refs: list[list] = Field(default_factory=list, max_length=2)
     rank: StrictInt | None = Field(default=None, ge=1, le=13)
+    save: bool = False  # a Beggars guess kept for the rest of the game ("don't show again")
     columns: list[StrictInt] | None = Field(default=None, min_length=2, max_length=2)
     rule: str | None = None
     enabled: bool | None = None
@@ -448,6 +452,11 @@ class Room:
     # Quick Play: two people from its queue, playing casual games one after another for as
     # long as they like (a running total, no series, nothing rated; leaving costs nothing)
     quick: bool = False
+    # Rule Draft (a limited-time mode): a Quick Play table whose games are each dealt with no
+    # rules, and drafted before anyone turns a card up (see rule_draft.py). `draft` is the
+    # game in play's draft: being picked, or done (what each player drafted)
+    rule_draft: bool = False
+    draft: object = None
     # a Ranked series both players agreed to void, and when (saved with it, even one voided
     # before a game was finished: that is what the Rain check flag is earned by)
     voided: bool = False
@@ -567,6 +576,30 @@ class Room:
         """
         return not (self.solo or self.local or self.demo or self.ai_match or self.puzzle)
 
+    @property
+    def drafting(self):
+        """Whether the game in play is waiting on its rules to be drafted (Rule Draft)."""
+        return bool(self.draft and not self.draft.done and self.game is not None and self.game.phase == "setup")
+
+    def draft_pick(self, seat, key):
+        """A seat keeps one of the two rules in front of it; the last pick puts every drafted
+        rule into play, and the opening flips can begin."""
+        try:
+            self.draft.pick(seat, key)
+        except ValueError as error:
+            raise HTTPException(409, str(error))
+        self.finish_draft()
+
+    def finish_draft(self):
+        if self.draft and self.draft.done and self.game is not None and self.game.phase == "setup":
+            settings = self.draft.settings()
+            # (J-J or Q-Q alone: set before the rule goes on, which starts the game's tallies afresh)
+            self.game.rules.royal_only = settings.pop("royal_only", "")
+            for key, on in settings.items():
+                if on and not getattr(self.game.rules, key):
+                    self.game.set_rule(key, True)
+            self.rules = Rules(**asdict(self.game.rules))
+
     def clock(self, now=None):
         """The move clock running now: who the game waits on, and when their time is up.
 
@@ -579,8 +612,11 @@ class Room:
         now = time.time() if now is None else now
         game = self.game
         seats = []
+        drafting = self.drafting
         if self.timed and game is not None and self.status == "playing" and game.phase != "over":
-            waited = ([p for p in range(game.player_count) if game.visible_count(p) < 2]
+            # (Rule Draft: before the opening flips, whoever is still drafting is on the clock)
+            waited = (self.draft.waiting_on() if drafting else
+                      [p for p in range(game.player_count) if game.visible_count(p) < 2]
                       if game.phase == "setup" else [game.decision_player])
             seats = [p for p in waited if p not in self.bot_seats and p < len(self.seats)]
             here = [p for p, token in enumerate(self.seats)
@@ -590,9 +626,10 @@ class Room:
         if not seats:
             self.move_clock = None
             return None
-        key = (self.round_started_at, "setup") if game.phase == "setup" else (self.round_started_at, game.turns, seats[0])
+        key = ((self.round_started_at, "draft") if drafting else
+               (self.round_started_at, "setup") if game.phase == "setup" else (self.round_started_at, game.turns, seats[0]))
         if self.move_clock is None or self.move_clock["key"] != key:
-            self.move_clock = {"key": key, "deadline": now + MOVE_SECONDS}
+            self.move_clock = {"key": key, "deadline": now + (rule_draft.DRAFT_SECONDS if drafting else MOVE_SECONDS)}
         self.move_clock["seats"] = seats
         return self.move_clock
 
@@ -607,7 +644,12 @@ class Room:
         if game is None or clock is None:
             return []
         seats = list(clock["seats"])
-        if game.phase == "setup":
+        if self.drafting:
+            # (out of time: what each still had to pick is picked for them)
+            for seat in seats:
+                self.draft.pick_for(seat)
+            self.finish_draft()
+        elif game.phase == "setup":
             for seat in seats:
                 for index in range(6):
                     if game.phase != "setup" or game.visible_count(seat) >= 2:
@@ -715,8 +757,12 @@ class Room:
         if self.game_type == 'many':
             secrets.SystemRandom().shuffle(order)
             first = order[0]
+        if self.rule_draft:
+            # (dealt with no rules: the players draft them before the opening flips)
+            self.rules, self.house_rules, self.house_version = Rules(), False, None
         self.game = GolfGame(rules=self.rules, multiplayer=not self.solo, first_player=first,
                              player_count=len(self.seats), turn_order=order)
+        self.draft = rule_draft.Draft(len(self.seats)) if self.rule_draft else None
         if self.tutorial:
             tutorial_deal(self.game)
         self.status = "playing"
@@ -846,7 +892,9 @@ class Room:
                  self.game.turns, ", ".join(f"{name} {score}" for name, score in zip(self.names, scores)),
                  self.names[winner] if winner is not None else "tied")
         self.history.append({"round": len(self.history) + 1, "scores": scores, "winner": winner,
-                             "rules": asdict(self.game.rules),
+                             "rules": rules_dict(self.game.rules),
+                             # Rule Draft: the rules each player drafted for this game
+                             **({"drafted": [list(picks) for picks in self.draft.picks]} if self.draft else {}),
                              "house_rules": self.house_rules, "house_version": self.house_version,
                              "patch": self.patch,
                              "turns": self.game.turns,
@@ -1077,6 +1125,14 @@ class Store:
         # does not forget them), and the last turn it was told about
         self.push_file = None if str(history_path) == ":memory:" else Path(history_path).with_name("push-subscriptions.json")
         self.push_subscriptions = {}
+        # the splits and limited-time modes already announced (see drops.py; None until first looked at)
+        self.drops_file = None if self.push_file is None else self.push_file.with_name("drops-announced.json")
+        self.drops_announced = None
+        if self.drops_file and self.drops_file.exists():
+            try:
+                self.drops_announced = set(json.loads(self.drops_file.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                self.drops_announced = None
         if self.push_file and self.push_file.exists():
             try:
                 self.push_subscriptions = json.loads(self.push_file.read_text(encoding="utf-8"))
@@ -1274,13 +1330,13 @@ def bot_reaction(room, game, before):
 
 def public_room(room):
     return {"id": room.id, "name": room.name, "names": room.names, "status": room.status,
-            "best_of": room.best_of, "first": room.first, "rules": asdict(room.rules),
+            "best_of": room.best_of, "first": room.first, "rules": rules_dict(room.rules),
             "players": sum(seat is not None for seat in room.seats), "solo": room.solo,
             "house_rules": room.house_rules, "house_version": room.house_version,
             "series_mode": room.series_mode, "game_type": room.game_type, "capacity": room.capacity,
             "score_preview": room.shows_previews, "show_odds": room.shows_odds,
             "patch": room.patch, "avatars": room.avatars, "practice": room.practice, "rated": room.rated,
-            "quick": room.quick, "tutorial": room.tutorial,
+            "quick": room.quick, "rule_draft": room.rule_draft, "tutorial": room.tutorial,
             "rematch_votes": sorted(room.rematch_votes),
             "tournament": room.tournament, "ai_match": room.ai_match}
 
@@ -1309,6 +1365,9 @@ def message(room, viewer):
     if game.phase == "over":
         result = room.history[-1]
         return "Game drawn." if result["winner"] is None else f"{room.names[result['winner']]} wins this game."
+    if room.drafting:
+        return ("Draft your rules: keep one of the two." if room.draft.pair(viewer) is not None
+                else "Waiting for your opponent to draft their rules.")
     if game.phase == "setup":
         return "Select and flip two of your cards to start." if game.visible_count(viewer) < 2 else "Waiting for the opponent's opening flips."
     if game.decision_player != viewer:
@@ -1319,7 +1378,7 @@ def message(room, viewer):
         "drawn": "Swap with any of your cards, Flip a hidden card, or Discard.",
         "drawn_revealed": "Swap with the card you flipped, or Discard your draw.",
         "bonus": f"Bonus swap ({game.bonus_remaining} left): select any two table cards.",
-        "guess": "Guess the rank of the selected opponent card, or pass.",
+        "guess": "Guess the rank of the selected opponent card.",
         "guess_trade": "Correct! Select your highest and their lowest highlighted cards; Swap.",
         "arrange": "Choose two columns for four of a kind, or keep the layout.",
     }.get(game.phase, "Waiting...")
@@ -1464,6 +1523,10 @@ def snapshot(room, token, watch=False):
     state['void_offer'] = room.void_offer
     state['void_offered'] = room.void_offered
     state['resume_notice'] = room.resume_notice
+    # Rule Draft: the game in play's draft (the pair in front of this player, and what each has picked)
+    state['draft'] = room.draft.view(viewer) if room.draft else None
+    if room.draft and not room.drafting:
+        state['draft']['done'] = True
     game = room.game
     if game is None:
         return state
@@ -1551,8 +1614,11 @@ def timeout_action(game):
         return ("end",)
     if phase in ("drawn", "drawn_revealed"):
         return ("discard",)
-    if phase in ("guess", "arrange"):
-        return (phase, None)  # (no guess made; the four of a kind left where it lies)
+    if phase == "guess":
+        # (a guess has to be made: out of time, one is made at random)
+        return (phase, random.randint(1, 13))
+    if phase == "arrange":
+        return (phase, None)  # (the four of a kind left where it lies)
     if phase == "bonus":
         # a bonus swap has to be made: two of their own cards, face down if they have two
         # (nobody else's hand is touched, and nothing anyone can see changes)
@@ -1705,6 +1771,12 @@ def apply_move(room, token, move):
         if seat != 0 or room.status != "waiting" or not enough:
             raise HTTPException(409, "The host can start when the guest is ready.")
         room.start_round()
+    elif move.action == "draft_pick":
+        if not room.drafting:
+            raise HTTPException(409, "There is no rule draft right now.")
+        if move.rule is None:
+            raise HTTPException(422, "Choose a rule to keep.")
+        room.draft_pick(seat, move.rule)
     elif move.action == "retry":
         if not room.puzzle or room.rule_puzzle:
             raise HTTPException(409, "Only the Daily Puzzle can be tried again.")
@@ -1751,6 +1823,8 @@ def apply_move(room, token, move):
         # saved game just picked up again has neither, and its first move is not timed)
         since = max(room.moved_at or 0, room.round_started_at or 0)
         waited = time.time() - since if since else 0
+        if room.drafting:
+            raise HTTPException(409, "Draft your rules first: the cards are turned up once both of you have.")
         if move.action == "flip" and game.phase == "setup":
             game.opening_reveal(seat, move.index)
             if room.tutorial and game.phase == "choose":
@@ -1764,7 +1838,8 @@ def apply_move(room, token, move):
                 if move.rules is None:
                     raise HTTPException(422, "Choose the rules to enable.")
                 selected_rules = parse_rules(move.rules)
-                for key, enabled in asdict(selected_rules).items():
+                for key, _ in RULE_OPTIONS:
+                    enabled = getattr(selected_rules, key)
                     game.set_rule(key, enabled)
             else:
                 if move.enabled is None:
@@ -1797,7 +1872,9 @@ def apply_move(room, token, move):
             elif move.action == "end_turn":
                 game.end_turn()
             elif move.action == "guess":
-                game.submit_guess(move.rank)
+                if move.rank is None:
+                    raise HTTPException(422, "Choose a rank to guess.")
+                game.submit_guess(move.rank, save=move.save)
             elif move.action == "arrange":
                 game.arrange_four(tuple(move.columns) if move.columns is not None else None)
             elif move.action == "swap":
@@ -1837,7 +1914,7 @@ def hand_rule_keys(layout, rules, can_go_out):
             if rules.angel_numbers and rank in ANGEL_RANKS:
                 keys.add('angel_numbers')
     if rules.royal_pairs and any(layout[i].visible and layout[i + 3].visible and layout[i].card.rank == layout[i + 3].card.rank
-                                 and layout[i].card.rank in (11, 12) for i in range(3)):
+                                 and layout[i].card.rank in royal_ranks(rules) for i in range(3)):
         keys.add('royal_pairs')
     if rules.poisoned_card and can_go_out and all(slot.visible for slot in layout):
         keys.add('poisoned_card')
@@ -1921,6 +1998,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             puzzles = asyncio.create_task(keep_puzzles_made())
             store.rule_puzzle_maker.keep_ahead()  # (a few rule puzzles made before anyone asks)
             records = asyncio.create_task(watch_records())
+            announcer = asyncio.create_task(watch_drops())
             try:
                 yield
             finally:
@@ -1928,9 +2006,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 monitor.cancel()
                 puzzles.cancel()
                 records.cancel()
+                announcer.cancel()
                 if demos:
                     demos.cancel()
-                await asyncio.gather(monitor, puzzles, records, *([demos] if demos else []), return_exceptions=True)
+                await asyncio.gather(monitor, puzzles, records, announcer, *([demos] if demos else []), return_exceptions=True)
                 store.puzzle_maker.close()
                 store.rule_puzzle_maker.close()
                 for room in store.rooms.values():
@@ -2007,6 +2086,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 "csrf_token": session.csrf_token, "google_nonce": session.google_nonce, "patch": PATCH_VERSION,
                 # the Puzzle Rush, a limited-time mode: when it is released, and when it goes
                 "race_window": puzzle_race.window(time.time(), debug_mode()),
+                "draft_window": rule_draft.window(time.time(), debug_mode()),
                 # this player's own stats profile: their account, or this browser as a guest
                 "player_id": 'account:' + session.account['id'] if session.account else 'browser:' + browser_id(session),
                 # a signed-in player's settings follow them (None until they save any)
@@ -2230,6 +2310,37 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                         told.append((was, False, RECORD_PUSH[key]))
                         notify_record(was, RECORD_PUSH[key], False, name)
         return told
+
+    def announce_drops(now=None):
+        """Send each drop that has begun since the last look (drops.py) to everyone who asked
+        for them; the first look ever only takes in what is on already. Returns the keys told."""
+        now = time.time() if now is None else now
+        new = drops.fresh(now, store.drops_announced)
+        first = store.drops_announced is None
+        if not new and not first:
+            return []
+        store.drops_announced = (store.drops_announced or set()) | set(drops.due(now))
+        if store.drops_file:
+            try:
+                store.drops_file.write_text(json.dumps(sorted(store.drops_announced)), encoding='utf-8')
+            except OSError:
+                log.warning('Could not save the drops announced')
+        loop = asyncio.get_running_loop()
+        for key, payload in new.items():
+            log.info('Announcing %s', key)
+            for token, subscription in list(store.push_subscriptions.items()):
+                if subscription.get('drops'):
+                    loop.run_in_executor(None, send_push, token, subscription, payload)
+        return sorted(new)
+
+    async def watch_drops():
+        """Once a minute: has a split begun, or a limited-time mode been released (announce_drops)?"""
+        while True:
+            try:
+                announce_drops()
+            except Exception:
+                log.exception("Could not announce the drops")
+            await asyncio.sleep(60)
 
     async def watch_records():
         """After each saved match, and each friend made or lost (Well connected), see whether
@@ -2600,6 +2711,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         queue: bool = False  # "someone joined the Ranked queue" notifications
         records: bool = True  # "record broken" and "record lost" notifications
         invites: bool = True  # a friend's invitation to their table
+        drops: bool = False  # a new Ranked split, or a limited-time mode released
 
     @app.get('/api/push/key')
     async def push_key(request: Request):
@@ -2619,6 +2731,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         store.push_subscriptions[session.token] = {'endpoint': endpoint, 'keys': subscription['keys'],
                                                    'turn': body.turn, 'queue': body.queue,
                                                    'records': body.records, 'invites': body.invites,
+                                                   'drops': body.drops,
                                                    # (whose device it is, kept through a restart)
                                                    'player': puzzle_player(session)}
         save_push_subscriptions()
@@ -3136,8 +3249,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         return store.queue_modes.get(token, 'ranked')
 
     def queue_sizes():
-        """How many are waiting in each queue: {"ranked": n, "quick": n}."""
-        sizes = {'ranked': 0, 'quick': 0}
+        """How many are waiting in each queue: {"ranked": n, "quick": n, "draft": n}."""
+        sizes = {'ranked': 0, 'quick': 0, 'draft': 0}
         for token in store.queue:
             sizes[queue_mode(token)] += 1
         return sizes
@@ -3162,8 +3275,9 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         now = time.time()
         for token in list(store.queue):
             player = store.sessions.get(token)
-            if token not in store.queue_switching and (not player or player.online_until <= now or not queue_allowed(player)):
-                cancel_queue(token)
+            gone = queue_mode(token) == 'draft' and not rule_draft.window(now, debug_mode())['open']
+            if token not in store.queue_switching and (not player or player.online_until <= now or not queue_allowed(player) or gone):
+                cancel_queue(token, 'Rule Draft has ended.' if gone else None)
         for offer in list(store.queue_offers.values()):
             if offer['expires'] <= now and not any(token in store.queue_switching for token in offer['seats']):
                 # nobody answered in time: both leave the queue
@@ -3195,6 +3309,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     QUEUE_LOBBIES = {
         'ranked': {'name': 'Classic golf match', 'best_of': 5, 'series_mode': 'points', 'first': 'random', 'house_rules': True},
         'quick': {'name': 'Quick Play', 'best_of': None, 'series_mode': 'points', 'first': 'random', 'house_rules': True},
+        'draft': {'name': 'Rule Draft', 'best_of': None, 'series_mode': 'points', 'first': 'random', 'house_rules': False},
     }
 
     def queue_view(session):
@@ -3206,7 +3321,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 mode = offer.get('mode', 'ranked')
                 return {'status': 'offer', 'id': key, 'opponent': store.sessions[other].username, 'mode': mode,
                         'accepted': session.token in offer['accepted'], 'expires_at': offer['expires'],
-                        'lobby': {**QUEUE_LOBBIES[mode], 'rules': house_rules()}}
+                        'lobby': {**QUEUE_LOBBIES[mode], 'rules': house_rules() if mode != 'draft' else {}}}
         view = {'status': 'off', 'notice': store.queue_notices.pop(session.token, None)}
         if session.token in store.queue:
             view.update(status='waiting', mode=queue_mode(session.token))
@@ -3228,6 +3343,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         async with store.queue_lock:
             if not queue_allowed(session):
                 raise HTTPException(409, 'Leave your multiplayer table before joining the queue.')
+            if body.mode == 'draft' and not rule_draft.window(time.time(), debug_mode())['open']:
+                raise HTTPException(409, 'Rule Draft is not out right now.')
             profile_for(session)
             set_name(session, body.username)
             choose_avatar(session, body.avatar)
@@ -3272,7 +3389,14 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                     # deal never enters history or activation stats.
                     await leave_table(old, player)
             lobby = QUEUE_LOBBIES[mode]
-            if mode == 'quick':
+            if mode == 'draft':
+                # Rule Draft: Quick Play's casual games, each with its rules drafted before it is played
+                room = Room(secrets.token_urlsafe(9), lobby['name'], Rules(),
+                            None, 'random', False, list(seats), [player.username for player in players],
+                            history_store=store.history, participants=profiles, house_rules=False,
+                            house_version=None, series_mode='points',
+                            avatars=[player.avatar for player in players], quick=True, rule_draft=True)
+            elif mode == 'quick':
                 # Quick Play: casual games one after another, a running total and no
                 # series; nothing is rated, and leaving costs nothing
                 room = Room(secrets.token_urlsafe(9), lobby['name'], parse_rules(house_rules()),
@@ -3593,11 +3717,14 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             'race': await race_seen(session),
             'race_waiting': sum(len(race.players) for race in store.races.values() if race.open),
             'race_window': puzzle_race.window(time.time(), debug_mode()),
+            # Rule Draft, a limited-time mode: when it is released, and when it goes
+            'draft_window': rule_draft.window(time.time(), debug_mode()),
             # the tournament this player is in, and their match when it is time to play
             'tournament': tournament_presence(session),
             # how many are waiting for a Ranked match, and for Quick Play
             'queue_size': (sizes := queue_sizes())['ranked'],
             'quick_queue_size': sizes['quick'],
+            'draft_queue_size': sizes['draft'],
             'username': session.username,
         }
 
@@ -4843,7 +4970,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 scores = [0, 0]
                 scores[seat] = 1
                 room.history.append({'round': len(room.history) + 1, 'scores': scores,
-                                     'winner': winner, 'forfeit': True, 'rules': asdict(room.rules),
+                                     'winner': winner, 'forfeit': True, 'rules': rules_dict(room.rules),
                                      'house_rules': room.house_rules, 'house_version': room.house_version,
                                      'patch': room.patch, 'ended_at': time.time(), 'turns': room.game.turns})
                 room.wins[winner] += 1
@@ -5124,7 +5251,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                                 settings.seeding, settings.fill, settings.ranked, settings={
                                     'best_of': settings.best_of, 'series_mode': settings.series_mode,
                                     'first': 'random' if house else settings.first, 'house_rules': house,
-                                    'house_version': HOUSE_VERSION if house else None, 'rules': asdict(rules),
+                                    'house_version': HOUSE_VERSION if house else None, 'rules': rules_dict(rules),
                                     'score_preview': settings.score_preview, 'show_odds': settings.show_odds})
         tournament.host = enter_tournament(tournament, session).id
         store.tournaments[tournament.id] = tournament
@@ -5609,6 +5736,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     host.state.store = store
     host.state.advance_tournaments = advance_tournaments  # the once-a-second pass, for tests
     host.state.check_records = check_records  # (a look at the records' holders, for tests)
+    host.state.announce_drops = announce_drops  # (and at the splits and limited-time modes begun)
 
     @host.api_route('/Golfgame', methods=['GET', 'POST', 'DELETE', 'PATCH', 'PUT', 'OPTIONS', 'HEAD'])
     @host.api_route('/Golfgame/{rest:path}', methods=['GET', 'POST', 'DELETE', 'PATCH', 'PUT', 'OPTIONS', 'HEAD'])

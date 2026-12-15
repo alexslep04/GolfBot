@@ -10,6 +10,14 @@ ANGEL_MULTIPLIERS = (6, 8)  # every opponent's final score times the rank
 ANGEL_DIVISORS = (7, 9)     # your own final score divided by the rank
 ANGEL_RANKS = ANGEL_MULTIPLIERS + ANGEL_DIVISORS
 
+def royal_ranks(rules):
+    """The ranks whose column pair earns a bonus swap under J-J / Q-Q: none with it off;
+    Jacks or Queens alone where Rule Draft dealt just one of its two pairs (royal_only)."""
+    if not rules.royal_pairs:
+        return ()
+    return {"J": (11,), "Q": (12,)}.get(getattr(rules, "royal_only", ""), (11, 12))
+
+
 
 def angel_divisor(rules, earned):
     return prod(rank for rank in ANGEL_DIVISORS if rank in earned) if rules.angel_numbers else 1
@@ -275,7 +283,7 @@ def final_hand_keys(layout, rules):
         keys.add('holdem:flush_hearts')
     if rules.four_kind and max(Counter(slot.card.rank for slot in layout).values(), default=0) >= 4:
         keys.add('four_kind:final')
-    if rules.royal_pairs and any(slot.card.rank == 12 for slot in layout):
+    if 12 in royal_ranks(rules) and any(slot.card.rank == 12 for slot in layout):
         keys.add('royal_pairs:queen_kept')
     if any({layout[col].card.rank, layout[col + 3].card.rank} == {2, 13} for col in range(len(layout) // 2)):
         keys.add('hand:king_two')
@@ -344,7 +352,7 @@ def rule_preview_data(game):
             indices = [i for col in range(3)
                        if layout[col].visible and layout[col + 3].visible
                        and layout[col].card.rank == layout[col + 3].card.rank
-                       and layout[col].card.rank in (11, 12)
+                       and layout[col].card.rank in royal_ranks(rules)
                        for i in (col, col + 3)]
             if indices:
                 entries['royal_pairs'] = {'indices': sorted(indices)}

@@ -108,7 +108,8 @@ class WebTests(unittest.TestCase):
         for path in ('/', '/lobby/invite', '/static/app.js', '/static/style.css', '/health'):
             self.assertEqual(self.host.get(path).status_code, 200)
         catalog = self.host.get('/api/rules').json()
-        self.assertEqual({item['key'] for item in catalog}, set(Rules.__dataclass_fields__))
+        # (every rule there is: royal_only is a setting of J-J / Q-Q's, which Rule Draft alone sets)
+        self.assertEqual({item['key'] for item in catalog}, set(Rules.__dataclass_fields__) - {'royal_only'})
         self.assertTrue(all(item['description'] for item in catalog))
         cookie = self.host.get('/api/session').headers['set-cookie']
         self.assertIn('HttpOnly', cookie)
@@ -536,7 +537,7 @@ class WebTests(unittest.TestCase):
         all_rules = dict.fromkeys(Rules.__dataclass_fields__, True)
         selected = self.move('set_rules', rules=all_rules)
         self.assertTrue(all(selected['rules'].values()))
-        self.assertTrue(all(vars(self.room.game.rules).values()))
+        self.assertTrue(all(on for key, on in vars(self.room.game.rules).items() if key != 'royal_only'))
         before = self.state()
         self.move('set_rules', rules={'not_a_rule': True}, status=422)
         self.move('set_rules', status=422)

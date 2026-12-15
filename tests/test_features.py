@@ -337,8 +337,11 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(game.turns, 1)
         self.assert_cards(game)
 
-    def test_beggars_wrong_guess_and_pass_reveal_without_trade(self):
-        for rank in (None, 9):
+    def test_beggars_wrong_guess_reveals_without_trade_and_there_is_no_passing(self):
+        game = self.setup_beggars()
+        with self.assertRaises(ValueError):
+            game.submit_guess(None)
+        for rank in (9,):
             game = self.setup_beggars()
             before = [slot.card for layout in game.players for slot in layout]
             game.submit_guess(rank)
@@ -347,13 +350,21 @@ class FeatureTests(unittest.TestCase):
             self.assertTrue(game.players[1][4].visible)
             self.assert_cards(game)
 
-    def test_beggars_tied_high_values_do_not_prompt(self):
-        game = self.start(Rules(beggars=True))
-        place_cards(game, 0, {0: Card(12, "S")})
-        place_cards(game, 1, {0: Card(11, "H")})
-        game.players[1][0].visible = True
+    def test_beggars_tied_high_values_go_to_whoever_was_there_first_or_nobody(self):
+        def tied(leader):
+            game = self.start(Rules(beggars=True))
+            place_cards(game, 0, {0: Card(12, "S")})
+            place_cards(game, 1, {0: Card(11, "H")})
+            game.players[1][0].visible = True
+            game.beggar_leader = leader  # (who showed that high a card first; None: tied since the opening flips)
+            return game
+        game = tied(None)
         game.reveal(4)
         self.assertEqual(game.phase, "revealed")
+        game = tied(1)
+        game.current = 0
+        game.reveal(4)
+        self.assertEqual((game.phase, game.decision_player), ("guess", 1))
 
     def test_beggars_at_a_big_table_only_the_next_player_guesses(self):
         def table(highest):
@@ -380,7 +391,7 @@ class FeatureTests(unittest.TestCase):
         game.draw()
         held = game.held_card
         game.reveal(4)
-        game.submit_guess(None)
+        game.submit_guess(game.players[game.current][4].card.rank % 13 + 1)  # (a wrong guess: there is no passing)
         self.assertEqual(game.phase, "drawn_revealed")
         self.assertEqual(game.held_card, held)
         game.discard()
@@ -437,8 +448,9 @@ class FeatureTests(unittest.TestCase):
                 if game.decision_player == 1:
                     game.opponent_turn()
                 elif game.phase == "guess":
-                    # Alternate passes, misses, and successful guesses to cover trade states.
-                    game.submit_guess(game.players[game.current][game.guess_pending["target"]].card.rank if seed % 3 == 0 else None if seed % 3 == 1 else 1)
+                    # Alternate saved, missed and successful guesses to cover trade states (no passing).
+                    game.submit_guess(game.players[game.current][game.guess_pending["target"]].card.rank if seed % 3 == 0 else 2 if seed % 3 == 1 else 1,
+                                      save=seed % 3 == 1)
                 elif game.phase == "guess_trade":
                     own, other = game.guess_trade_targets()
                     game.guess_trade(own[0], other[0])

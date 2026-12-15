@@ -11342,3 +11342,211 @@ button.st-status.st-watch:active {
   justify-content: center;
   margin-top: 1.2rem;
 }
+
+/* ---------- Rule Draft: a limited-time mode (board.js, renderDraft; rule_draft.py) ---------- */
+/* Its queue: Quick Play's pill and table icon, in the lavender of its button in Start a Game */
+.queue-pill.quick.draft {
+  border-color: var(--s6);
+  background: var(--s6b);
+  color: var(--s6t);
+  --c: var(--s6);
+  --c2: var(--s6b);
+  --ct: var(--s6t);
+}
+.queue-pill.quick.draft .queue-info {
+  --fill: var(--s6);
+}
+.queue-pill.quick.draft .side-act.queue-leave {
+  color: var(--s6t);
+  --fill: var(--s6);
+  --stroke: var(--s6-edge, var(--s6t));
+}
+.queue-pill.quick.draft.open {
+  border-color: color-mix(in srgb, var(--s6) 45%, var(--s6b));
+}
+.queue-pill.quick.draft.open .queue-accept {
+  border-color: var(--s6);
+  --fill: var(--s6b);
+  --stroke: var(--s6);
+}
+.board-extra .icon-btn.queue.draft {
+  --fill: var(--s6);
+  --stroke: var(--s6-edge, var(--s6t));
+}
+/* The draft: over the table, dimmed as it is under the Tutorial's coach. Your opponent's
+   rules at the top, the two to choose from in the middle, yours at the bottom. */
+.draft {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: max(1.6rem, env(safe-area-inset-top)) 1.6rem max(1.6rem, env(safe-area-inset-bottom));
+  background: rgb(0 0 0 / 0.6);
+  overflow-y: auto;
+  animation: draft-in 0.3s ease-out;
+}
+.draft[hidden] {
+  display: none;
+}
+@keyframes draft-in {
+  from {
+    opacity: 0;
+  }
+}
+.board.drafting .callout {
+  display: none;
+}
+.draft-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2rem;
+  width: min(52rem, 100%);
+}
+.draft-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+}
+.draft-label {
+  margin: 0;
+  font: 700 1.5rem/1.2 var(--text);
+  color: #fff;
+}
+.draft-row {
+  display: flex;
+  justify-content: center;
+  gap: 0.8rem;
+  width: 100%;
+}
+/* (your opponent's: the same cards, a little smaller and dimmed) */
+.draft-side.theirs {
+  opacity: 0.7;
+  scale: 0.88;
+}
+.draft-choose {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+}
+.draft-title {
+  margin: 0;
+  font: 700 2.2rem/1.2 var(--text);
+  color: #fff;
+  text-align: center;
+}
+.draft-count {
+  margin-left: 0.4rem;
+  font-size: 1.5rem;
+  opacity: 0.8;
+}
+.draft-clock {
+  font: 700 1.5rem/1 var(--text);
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+.draft-clock.low {
+  color: var(--p2);
+}
+.draft-pair {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.8rem;
+  width: 100%;
+}
+.draft-or {
+  align-self: center;
+  font: 700 1.5rem/1 var(--text);
+  color: #fff;
+}
+/* a rule's card: a panel like any other in Golf, its icon on a sticker, its name, what it does */
+.draft-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  text-align: center;
+  box-shadow: 0.4rem 0.4rem 0 var(--shadow);
+}
+.draft-pair .draft-card {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 24rem;
+  padding: 1.4rem 1.1rem;
+  font: inherit;
+  cursor: pointer;
+  transition: transform 0.25s var(--spring);
+}
+.draft-pair .draft-card:hover {
+  transform: translateY(-0.3rem) rotate(-1deg);
+}
+.draft-pair .draft-card:active {
+  transform: scale(0.96);
+}
+.draft-name {
+  font: 700 1.7rem/1.15 var(--text);
+}
+.draft-text {
+  font: 600 1.3rem/1.3 var(--text);
+}
+.draft-card.small {
+  flex: 0 1 11rem;
+  min-width: 0;
+  min-height: 7.4rem;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0.8rem 0.6rem;
+  border-radius: 1.6rem;
+  box-shadow: 0.3rem 0.3rem 0 var(--shadow);
+}
+.draft-card.small .draft-name {
+  font-size: 1.25rem;
+}
+/* (a place for a rule still to be drafted: dashed, and empty) */
+.draft-card.empty {
+  border: 0.3rem dashed rgb(255 255 255 / 0.55);
+  background: transparent;
+  box-shadow: none;
+}
+.draft-wait {
+  margin: 0;
+  max-width: 34rem;
+  font: 700 1.6rem/1.35 var(--text);
+  text-align: center;
+  box-shadow: 0.4rem 0.4rem 0 var(--shadow);
+}
+/* (on a wide screen, the two to choose from at a size to read from a chair) */
+@media (min-width: 900px) {
+  .draft-body {
+    width: min(64rem, 100%);
+  }
+  .draft-pair .draft-card {
+    max-width: 28rem;
+    padding: 1.8rem 1.4rem;
+  }
+  .draft-name {
+    font-size: 2rem;
+  }
+  .draft-text {
+    font-size: 1.5rem;
+  }
+}
+/* Beggars: the guess's "Save choice and don't show again" (a switch, as Settings' are), and what it means */
+.modal .guess-save {
+  width: 100%;
+  margin-top: 0.4rem;
+  font-size: 1.5rem;
+}
+.guess-save-note {
+  margin: 0.6rem 0 0;
+  font: 600 1.3rem/1.3 var(--text);
+  text-align: center;
+  opacity: 0.85;
+}

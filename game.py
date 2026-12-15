@@ -1,11 +1,11 @@
 """UI-independent rules and turn state for six-card Golf."""
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from itertools import combinations, permutations
 from collections import Counter
 from copy import copy
 import random
 from scoring import (score_adjustments, column_score, opponent_adjustment, color_multiplier, scoring_rule_keys,
-                     scoring_subrule_keys,
+                     scoring_subrule_keys, royal_ranks,
                      angel_divisor, angel_multiplier, ANGEL_RANKS, POISON_POINTS)
 
 
@@ -56,7 +56,9 @@ class Rules:
     poisoned_card: bool = False
     suited_rows: bool = False
     all_in_color: bool = False
-
+    # J-J / Q-Q limited to one of its two pairs: "J" (Jacks only) or "Q" (Queens only), as
+    # Rule Draft deals them as two rules of their own; empty, both (everywhere else)
+    royal_only: str = ""
 
 RULE_OPTIONS = [
     ("royal_pairs", "J-J / Q-Q: bonus swap"),
@@ -115,6 +117,15 @@ def upgrade_rule_counts(counts):
         key = LEGACY_RULE_KEYS.get(key, key)
         upgraded[key] = upgraded.get(key, 0) + value
     return upgraded
+
+
+def rules_dict(rules):
+    """A table's rules as a dict, as saved and sent: each rule on or off, and J-J / Q-Q's
+    one pair (royal_only) only where Rule Draft has set one."""
+    values = asdict(rules)
+    if not values.get("royal_only"):
+        values.pop("royal_only", None)
+    return values
 
 
 def rules_from(values):
@@ -191,6 +202,11 @@ class GolfGame:
         self.guess_pending = None
         # the latest Beggars guess, for the table to report: who guessed what at whose card
         self.last_guess = None
+        # Beggars: who has shown the highest card longest, and so has the guess when another
+        # player's card ties it (None: nobody yet, or a tie from the opening flips); and each
+        # player's guess saved for the rest of the game ("save choice and don't show again")
+        self.beggar_leader = None
+        self.saved_guess = [None] * self.player_count
         self.message = "Select one of your cards and Flip. Reveal two to start."
         self.last_move = "Reveal two cards each to start."
         if self.one_move:
@@ -282,6 +298,25 @@ class GolfGame:
             return
         self._update_combos()
         self._mark_finish()
+        self._track_beggar_leader()
+
+    def _beggar_highest(self):
+        """Each player's highest face-up card (base points; -3 with none face up), and the
+        players who show the highest of them all."""
+        highest = [max((slot.card.base_points for slot in layout if slot.visible), default=-3) for layout in self.players]
+        return highest, [p for p, value in enumerate(highest) if value == max(highest)]
+
+    def _track_beggar_leader(self):
+        """Who shows the highest card, as the cards now lie: the one player alone at the top;
+        at a tie, whoever was there first (if they still are); else nobody. The opening flips,
+        turned at once, make whoever is alone at the top the first leader, and a tie there none."""
+        if self.phase == "setup" or not self.rules.beggars:
+            return
+        _, leaders = self._beggar_highest()
+        if len(leaders) == 1:
+            self.beggar_leader = leaders[0]
+        elif getattr(self, "beggar_leader", None) not in leaders:
+            self.beggar_leader = None
 
     def _mark_finish(self):
         if getattr(self, "puzzle", False):
@@ -307,17 +342,22 @@ class GolfGame:
         if slot.visible:
             raise ValueError("Choose a face-down card to flip.")
         if self.phase != "setup" and self.rules.beggars:
-            visible = [[i for i, card_slot in enumerate(layout) if card_slot.visible] for layout in self.players]
-            highest = [max((self.players[p][i].card.base_points for i in visible[p]), default=-3) for p in range(self.player_count)]
-            leaders = [p for p, value in enumerate(highest) if value == max(highest)]
-            other = leaders[0]
+            self._track_beggar_leader()
+            highest, leaders = self._beggar_highest()
+            # (tied at the top: the guess is whoever's who showed that high a card first; tied
+            # since the opening flips, nobody's)
+            other = leaders[0] if len(leaders) == 1 else getattr(self, "beggar_leader", None)
             # at a table of three or more, only the next player in turn can be the one to guess
-            in_line = self.player_count <= 2 or other == self.next_player(self.current)
-            if len(leaders) == 1 and other != self.current and highest[other] > -3 and in_line:
+            in_line = other is not None and (self.player_count <= 2 or other == self.next_player(self.current))
+            if other is not None and other != self.current and highest[other] > -3 and in_line:
                 self.guess_pending = {"player": other, "target": index, "phase": self.phase}
                 self.activated_rules[other].add("beggars")
                 self.phase = "guess"
-                self.message = "Beggars: guess the selected opponent card's rank, or pass."
+                self.message = "Beggars: guess the selected opponent card's rank."
+                saved = (getattr(self, "saved_guess", None) or [None] * self.player_count)[other]
+                if saved is not None:
+                    # (their guess saved for the rest of the game: made for them at once)
+                    self.submit_guess(saved, saved_guess=True)
                 return
         self._reveal_now(index)
 
@@ -346,6 +386,9 @@ class GolfGame:
         if all(self.visible_count(p) == 2 for p in range(self.player_count)):
             self.phase = "choose"
             self.current = self.first_player
+            # (Beggars: whoever the opening flips put alone at the top shows the highest card
+            # first; tied there, nobody does until one of them is alone at the top)
+            self._track_beggar_leader()
             self.message = "Your turn: Flip your card, Draw, or Swap with the discard."
         else:
             self.message = "Both players reveal two cards before play starts."
@@ -388,17 +431,23 @@ class GolfGame:
             return self.arrange_pending["player"]
         return self.current
 
-    def submit_guess(self, rank=None):
-        if self.phase != "guess" or (rank is not None and rank not in range(1, 14)):
-            raise ValueError("Choose a card rank or pass on the guess.")
+    def submit_guess(self, rank=None, save=False, saved_guess=False):
+        """The Beggars guess at the card being flipped: a rank, which has to be chosen (there is
+        no passing). `save`: guess the same, without being asked, for the rest of the game."""
+        if self.phase != "guess" or rank not in range(1, 14):
+            raise ValueError("Choose a card rank to guess.")
         pending = self.guess_pending
+        if save:
+            if not getattr(self, "saved_guess", None):
+                self.saved_guess = [None] * self.player_count
+            self.saved_guess[pending["player"]] = rank
         target = self.players[self.current][pending["target"]]
         correct = rank is not None and rank == target.card.rank
         self.activated_subrules[pending["player"]].add(
             "beggars:" + ("passed" if rank is None else "right" if correct else "wrong"))
         target.visible = True
         self.last_guess = {"player": pending["player"], "owner": self.current, "target": pending["target"],
-                           "rank": rank, "card": target.card.rank, "correct": correct,
+                           "rank": rank, "card": target.card.rank, "correct": correct, "saved": saved_guess,
                            "count": (getattr(self, "last_guess", None) or {}).get("count", 0) + 1}
         self.flipped = pending["target"]
         self.phase = "drawn_revealed" if self.held_card else "revealed"
@@ -606,7 +655,7 @@ class GolfGame:
         count = 0
         for column in range(3):
             first, second = self.players[player][column], self.players[player][column + 3]
-            enabled = self.rules.royal_pairs and first.card.rank in (11, 12)
+            enabled = first.card.rank in royal_ranks(self.rules)
             if first.visible and second.visible and enabled and first.card.rank == second.card.rank:
                 pair = frozenset((first.card, second.card))
                 if not pair & self.used_bonus_cards:

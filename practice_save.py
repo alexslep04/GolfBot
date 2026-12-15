@@ -1,7 +1,7 @@
 """Private, versioned JSON snapshots for signed-in practice games."""
 import random
 from dataclasses import asdict
-from game import GolfGame, Card, Slot, Rules, rules_from
+from game import GolfGame, Card, Slot, Rules, rules_dict, rules_from
 from scoring import ANGEL_RANKS
 
 SCHEMA = 1
@@ -62,7 +62,7 @@ ROOM_FIELDS = ('id', 'name', 'best_of', 'first', 'names', 'status', 'ready', 'wi
 def save(room):
     return {'schema': SCHEMA, 'patch': room.patch,
             'room': {key: getattr(room, key) for key in ROOM_FIELDS},
-            'rules': asdict(room.rules), 'game': encode(vars(room.game))}
+            'rules': rules_dict(room.rules), 'game': encode(vars(room.game))}
 
 
 def restore_game(payload):

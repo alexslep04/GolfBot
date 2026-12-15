@@ -200,8 +200,10 @@ class MoveClockTests(unittest.TestCase):
         self.assertEqual(timeout_action(game), ("draw",))
         game.draw()
         self.assertEqual(timeout_action(game), ("discard",))
-        # a guess left unmade is passed
-        self.assertEqual(timeout_action(SimpleNamespace(phase="guess", decision_player=1)), ("guess", None))
+        # a guess left unmade is made at random (there is no passing)
+        kind, rank = timeout_action(SimpleNamespace(phase="guess", decision_player=1))
+        self.assertEqual(kind, "guess")
+        self.assertIn(rank, range(1, 14))
         # a bonus swap has to be made: two of their own cards, face down while they have two
         game.discard()
         seat = game.current

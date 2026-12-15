@@ -95,7 +95,7 @@ def step(game, rng):
                 return
         raise ValueError("stuck in setup")
     if phase == "guess":
-        game.submit_guess(None)
+        game.submit_guess(rng.randint(1, 13))  # (a guess must be made: one at random)
         return
     if phase == "guess_trade":
         own, other = game.guess_trade_targets()

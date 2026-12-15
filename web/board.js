@@ -99,6 +99,7 @@ const board = {
   lastTap: null,
   primed: new Map(), // cards already turning while the server is asked to flip them
   guessHeld: null, // the card just flipped, held up while an opponent guesses at it
+  guessSave: false, // the guess card's "Save choice and don't show again", as it is switched now
   queuedFlip: null, // a flip asked for while another move was still on its way
   pendingDrop: null,
   staged: null, // a move waiting for the Confirm button
@@ -650,6 +651,7 @@ function mountBoard() {
     <div class="layer" data-emote-layer></div>
     <div class="layer" data-summary></div>
     <div class="layer" data-modal></div>
+    <div class="draft" data-draft hidden></div>
     <div class="tutor" data-tutor hidden><svg class="tutor-dim" aria-hidden="true"><defs><mask id="tutor-mask" maskUnits="userSpaceOnUse"><rect data-mask-all fill="#fff"/><g data-holes fill="#000"></g></mask></defs><rect data-shade class="tutor-shade" mask="url(#tutor-mask)"/><path data-line class="tutor-line" d=""/></svg><div class="tutor-bubble panel c-fw" role="status" aria-live="polite"></div></div>
   </div>`;
   if (board.slide) cancelAnimationFrame(board.slide.frame);
@@ -814,25 +816,119 @@ function renderBoard() {
   renderTags();
   renderChrome();
   renderRace();
+  renderDraft();
   paintSelection();
   drainFlip();
   settlePrimed();
   reportGuess();
 }
-/** An info card for each Beggars guess someone else makes: the rank they called, and what the card was. */
+/* J-J / Q-Q is two rules in Rule Draft, one pair each (rule_draft.py: "royal_jacks" and
+   "royal_queens"); a game with just one of them in play has state.rules.royal_only "J" or
+   "Q", and the rule is named and drawn as that pair alone. */
+const ROYAL_PARTS = {
+  royal_jacks: {
+    only: "J",
+    icon: "j.circle.fill",
+    name: "J-J: bonus swap",
+    description: "A face-up pair of Jacks in a column swaps any two table cards (hands or pile tops), at turn end or the final reveal. Each Jack counts once per game, so a pair needs two unused ones.",
+  },
+  royal_queens: {
+    only: "Q",
+    icon: "q.circle.fill",
+    name: "Q-Q: bonus swap",
+    description: "A face-up pair of Queens in a column swaps any two table cards (hands or pile tops), at turn end or the final reveal. Each Queen counts once per game, so a pair needs two unused ones.",
+  },
+};
+/** A rule as it is played at this table: J-J / Q-Q as the one pair, where only one is in play. */
+function ruleAsPlayed(rule, rules = typeof state === "object" ? state?.rules : null) {
+  const part = rule?.key === "royal_pairs" && Object.values(ROYAL_PARTS).find((one) => one.only === rules?.royal_only);
+  return part ? { ...rule, name: part.name, description: part.description, icon: part.icon } : rule;
+}
+/* ---------- Rule Draft (a limited-time mode: see rule_draft.py) ----------
+   Each game is dealt with no rules, and before a card is turned up both players draft
+   them: six rules each (no rule in both players' six), shown two at a time over the
+   table, dimmed as it is for the Tutorial's coach. Tapping one keeps it. What you have
+   drafted lines up under the two; what your opponent has, over them, a little smaller and
+   dimmed. The slowest to pick is on the clock: out of time, one of the two is taken for
+   them. Once both have drafted, every rule drafted is in play and the cards go up. */
+function draftRuleHtml(key, { pick = false, color = "c-p1", small = false } = {}) {
+  const rule = ROYAL_PARTS[key] ? { key, ...ROYAL_PARTS[key] } : (typeof catalog !== "undefined" && catalog.find((item) => item.key === key)) || { key, name: key, description: "" };
+  const body = `<span class="draft-ico">${icon(ROYAL_PARTS[key]?.icon || RULE_ICON[key] || "star.fill", small ? 22 : 34, { idle: false })}</span><strong class="draft-name">${e(rule.name)}</strong>${small ? "" : `<span class="draft-text">${e(rule.description)}</span>`}`;
+  return pick
+    ? `<button type="button" class="draft-card panel ${color}" data-draft-pick="${e(key)}" aria-label="Keep ${e(rule.name)}: ${e(rule.description)}">${body}</button>`
+    : `<span class="draft-card panel ${color}${small ? " small" : ""}" role="img" aria-label="${e(rule.name)}" title="${e(rule.description)}">${body}</span>`;
+}
+/** A row of drafted rules: those picked, then an empty place for each still to come. */
+function draftRowHtml(picks, steps, color) {
+  const empty = Math.max(0, steps - picks.length);
+  return picks.map((key) => draftRuleHtml(key, { color, small: true })).join("") + `<span class="draft-card panel small empty" aria-hidden="true"></span>`.repeat(empty);
+}
+function renderDraft() {
+  const layer = board.el?.querySelector("[data-draft]");
+  if (!layer) return;
+  const draft = state.draft;
+  const showing = !!draft && !draft.done && state.status === "playing" && state.game?.phase === "setup";
+  layer.hidden = !showing;
+  board.el.classList.toggle("drafting", showing);
+  if (!showing) return;
+  const me = state.spectator ? 0 : state.viewer;
+  const opp = me === 0 ? 1 : 0;
+  const mine = draft.picks[me] || [],
+    theirs = draft.picks[opp] || [];
+  const pair = state.spectator ? null : draft.pair;
+  const step = Math.min(draft.step + 1, draft.steps);
+  const choose = pair
+    ? `<div class="draft-pair">${draftRuleHtml(pair[0], { pick: true })}<span class="draft-or" aria-hidden="true">or</span>${draftRuleHtml(pair[1], { pick: true })}</div>`
+    : `<p class="draft-wait panel c-fw" role="status">${state.spectator ? `${e(state.names[me])} and ${e(state.names[opp])} are drafting their rules…` : `Waiting for ${e(state.names[opp])} to finish drafting…`}</p>`;
+  const html = `<div class="draft-body">
+    <section class="draft-side theirs" aria-label="${e(state.names[opp])}'s rules"><h3 class="draft-label">${e(state.names[opp])}'s rules</h3><div class="draft-row">${draftRowHtml(theirs, draft.steps, colorFor(opp))}</div></section>
+    <section class="draft-choose" aria-label="Draft a rule">
+      <h2 class="draft-title">${pair ? `Pick a rule <span class="draft-count">${step} of ${draft.steps}</span>` : "Rules drafted"}</h2>
+      <span class="draft-clock" data-draft-clock hidden></span>
+      ${choose}
+    </section>
+    <section class="draft-side mine" aria-label="${state.spectator ? `${e(state.names[me])}'s rules` : "Your rules"}"><h3 class="draft-label">${state.spectator ? `${e(state.names[me])}'s rules` : "Your rules"}</h3><div class="draft-row">${draftRowHtml(mine, draft.steps, state.spectator ? colorFor(me) : "c-p1")}</div></section>
+  </div>`;
+  patch("draft", layer, `${state.id}|${state.round}|${html}`, html);
+  renderDraftClock();
+}
+/** The seconds left to pick, beside the two, while it is yours. */
+function renderDraftClock() {
+  const holder = board.el?.querySelector("[data-draft-clock]");
+  if (!holder) return;
+  const left = clockLeft();
+  const mine = left != null && !state.spectator && state.draft?.pair && state.clock.seats.includes(state.viewer);
+  holder.hidden = !mine;
+  if (!mine) return;
+  const seconds = Math.ceil(left);
+  holder.classList.toggle("low", seconds <= 5);
+  const text = `${seconds}s`;
+  if (holder.textContent !== text) holder.textContent = text;
+}
+/** An info card for each Beggars guess someone else makes: the rank they called, and what the card
+ * was. (Your own is told too when it was your saved guess, made for you without asking.) */
 function reportGuess() {
   const guess = state.game.last_guess;
   const key = guess ? `${state.id}|${state.round}|${guess.count}` : "";
   const seen = board.guessSeen;
   board.guessSeen = key;
   // arriving at a table, a guess made before you got here is old news
-  if (seen === undefined || !guess || key === seen || guess.player === state.viewer) return;
+  const mine = guess?.player === state.viewer && !state.spectator;
+  if (seen === undefined || !guess || key === seen || (mine && !guess.saved)) return;
   const named = (rank) => {
     const name = { 1: "Ace", 11: "Jack", 12: "Queen", 13: "King" }[rank] || String(rank);
     return `${[1, 8].includes(rank) ? "an" : "a"} ${name}`;
   };
-  const who = state.names[guess.player];
+  const who = mine ? "you" : state.names[guess.player];
   const whose = guess.owner === state.viewer ? "your card" : `${state.names[guess.owner]}'s card`;
+  if (guess.saved) {
+    const guessed = mine ? `your saved guess, ${named(guess.rank).replace(/^an? /, "")},` : `${named(guess.rank)} (their saved guess)`;
+    return toast(
+      guess.correct
+        ? `Beggars: ${mine ? `${guessed} was right for ${whose}!` : `${who} guessed ${guessed} for ${whose}, and got it right!`}`
+        : `Beggars: ${mine ? `${guessed} missed ${whose}. It was ${named(guess.card)}.` : `${who} guessed ${guessed} for ${whose}. It was ${named(guess.card)}.`}`,
+    );
+  }
   toast(
     guess.rank === null
       ? `Beggars: ${who} passed on guessing ${whose}.`
@@ -1153,7 +1249,7 @@ function ruleStickers(player, effects = state.game.effects[player]) {
         top.visible &&
         bottom.visible &&
         top.card.rank === bottom.card.rank &&
-        [11, 12].includes(top.card.rank)
+        ({ J: [11], Q: [12] }[state.rules.royal_only] || [11, 12]).includes(top.card.rank)
       )
         pairs.push({ rule: "royal_pairs", variant: top.card.rank === 11 ? 0 : 1 });
     }
@@ -1267,6 +1363,7 @@ function clockLeft() {
 }
 function renderClock() {
   if (!board.el || !state?.game) return;
+  renderDraftClock();
   const left = clockLeft();
   const seconds = left == null ? null : Math.ceil(left);
   const on = (player) => seconds != null && player != null && state.clock.seats.includes(player);
@@ -1649,7 +1746,7 @@ function renderChrome() {
     `${queue?.status}:${queue?.mode}`,
     () =>
       queue && ["waiting", "offer"].includes(queue.status)
-        ? `<button type="button" class="icon-btn queue${queue.mode === "quick" ? " quick" : ""}" ${queue.status === "offer" ? "data-queue-view" : "data-queue-peek"} aria-label="Show the ${queueModeName(queue)} queue">${icon(queue.mode === "quick" ? "bolt.fill" : "sparkles", 22)}</button>`
+        ? `<button type="button" class="icon-btn queue${queue.mode === "quick" ? " quick" : queue.mode === "draft" ? " draft" : ""}" ${queue.status === "offer" ? "data-queue-view" : "data-queue-peek"} aria-label="Show the ${queueModeName(queue)} queue">${icon(queue.mode === "quick" ? "bolt.fill" : queue.mode === "draft" ? "rectangle.stack.fill" : "sparkles", 22)}</button>`
         : "",
   );
   const bar = board.el.querySelector("[data-actionbar]");
@@ -2947,7 +3044,7 @@ function renderSummary() {
       // its word on the left, and the move on (Play again) as the full button beside it;
       // otherwise the menu
       if (state.quick && !state.spectator && !state.tournament)
-        return `<section class="summary panel c-p2" role="dialog" aria-label="Results"><h2>${e(title)}</h2><p style="margin:1rem 0;text-align:center">${e(state.message)}</p><div class="summary-actions closed-actions"><button type="button" class="close-btn c-p2" data-leave>${icon("rectangle.portrait.and.arrow.right", 30)}<span>Exit</span></button><button type="button" class="btn c-p1 summary-main" data-quick-requeue>${tilted("bolt.fill", 30)}<span>${padTag("y")}Play again</span></button></div></section>`;
+        return `<section class="summary panel c-p2" role="dialog" aria-label="Results"><h2>${e(title)}</h2><p style="margin:1rem 0;text-align:center">${e(state.message)}</p><div class="summary-actions closed-actions"><button type="button" class="close-btn c-p2" data-leave>${icon("rectangle.portrait.and.arrow.right", 30)}<span>Exit</span></button><button type="button" class="btn c-p1 summary-main" data-quick-requeue="${state.rule_draft ? "draft" : "quick"}">${tilted(state.rule_draft ? "rectangle.stack.fill" : "bolt.fill", 30)}<span>${padTag("y")}Play again</span></button></div></section>`;
       const ways = state.tournament
         ? `<button type="button" class="btn c-p4" data-tournament-open="${e(state.tournament.id)}">${tilted("trophy.fill", 28)} Back to the bracket</button>`
         : `<button type="button" class="btn c-p1" data-leave>${tilted("house.fill", 28)} Back to menu</button>`;
@@ -3045,7 +3142,7 @@ function matchProgress(finished) {
   const played = (state.history || []).length;
   const n = state.best_of;
   const games = (count) => `${count} game${count === 1 ? "" : "s"}`;
-  if (n === null || n === undefined) return `${state.quick ? "Quick Play" : "Play until you leave"} · ${games(played)} played`;
+  if (n === null || n === undefined) return `${state.rule_draft ? "Rule Draft" : state.quick ? "Quick Play" : "Play until you leave"} · ${games(played)} played`;
   if (n === 1) return "Single game";
   const points = state.series_mode === "points";
   const style = points ? `Lowest total over ${n} games` : `Best of ${n}`;
@@ -3099,15 +3196,18 @@ function renderModal() {
   const g = state.game;
   if (g.legal.guess) {
     const target = g.guess_target;
+    // (a guess has to be made: no passing. Switched on, the rank chosen is guessed for you,
+    // without asking, every time a guess is yours for the rest of this game: see submit_guess)
+    const save = !!board.guessSave;
     patch(
       "modal",
       holder,
-      `guess${target}`,
+      `guess${target}|${save}`,
       () =>
-        `<div class="modal-shade"><section class="modal panel c-p4" role="dialog" aria-modal="true" aria-label="Beggars rank guess"><button type="button" class="dialog-x" data-guess="pass" aria-label="Pass on the guess">${icon("xmark.circle.fill", 26)}</button><h2>Beggars Will be Choosers</h2><p>Guess the hidden card in row ${Math.floor(target / 3) + 1}, column ${(target % 3) + 1}.</p><div class="ranks">${Array.from({ length: 13 }, (_, i) => {
+        `<div class="modal-shade"><section class="modal panel c-p4" role="dialog" aria-modal="true" aria-label="Beggars rank guess"><h2>Beggars Will be Choosers</h2><p>Guess the hidden card in row ${Math.floor(target / 3) + 1}, column ${(target % 3) + 1}.</p><div class="ranks">${Array.from({ length: 13 }, (_, i) => {
           const label = { 1: "A", 11: "J", 12: "Q", 13: "K" }[i + 1] || String(i + 1);
           return `<button type="button" class="rank-sticker" data-guess="${i + 1}" aria-label="Guess ${label}">${stickerText(label, { key: `rank:${i}` })}</button>`;
-        }).join("")}</div></section></div>`,
+        }).join("")}</div><button type="button" class="btn c-p4 pref guess-save" role="switch" aria-checked="${save}" data-guess-save>${tilted("checkmark.circle.fill", 24)}<span class="grow">Save choice and don't show again</span><b class="pref-value${save ? " on" : ""}">${save ? "On" : "Off"}</b></button><p class="guess-save-note">${save ? "The rank you pick now is guessed for you for the rest of this game." : "Just for this game."}</p></section></div>`,
     );
   } else if (g.legal.keep_layout) {
     patch(
@@ -4044,7 +4144,10 @@ window.addEventListener("resize", placeCallout);
 
 /* ---------- rules sheet ---------- */
 function variantsHtml(key) {
-  const variants = RULE_VARIANTS[key];
+  let variants = RULE_VARIANTS[key];
+  // (J-J or Q-Q alone, at a Rule Draft table: that pair's sticker only)
+  const only = key === "royal_pairs" && typeof state === "object" && state?.rules?.royal_only;
+  if (variants && only) variants = variants.filter((_, i) => i === (only === "J" ? 0 : 1));
   return variants
     ? `<div class="rule-variants">${variants.map(([glyph, label]) => `<span>${icon(glyph, 22, { idle: false })}${e(label)}</span>`).join("")}</div>`
     : "";

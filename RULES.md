@@ -109,7 +109,7 @@ A V totaling 10 **base points**: final score ÷2, rounded up. Both Vs: ÷4. A=1,
 ### Beggars Will be Choosers
 <!-- rule: beggars -->
 
-Before an opponent's card flips, whoever shows the highest card may guess its rank. Right: their highest face-up card swaps with that opponent's lowest. 3+ players: only the next player in turn, if they hold the highest. Tied highest: no guess. Tied trade cards: guesser picks.
+Before an opponent's card flips, whoever shows the highest card must guess its rank. Right: their highest face-up card swaps with that opponent's lowest. 3+ players: only the next player in turn, if they hold the highest. Tied highest: whoever showed it first guesses; tied since the opening flips, nobody does. Tied trade cards: guesser picks.
 
 ### Fantastic 4
 <!-- rule: four_kind -->
@@ -143,7 +143,7 @@ Sub rules: All red: every opponent's final score ×2. All black: your final scor
 - Score columns first, including ripped-5 cancellation and King-Queen values. Apply all additions and subtractions, then incoming Angel 666/888 and All in red multiplications and own Angel 777/999, V2, V10 engine, and All in black divisions. Effects from different opponents stack. Round upward once at the end, including negative totals. Conditions always use unmodified card ranks, suits, and base points.
 - Visible totals exclude hidden cards and final divisions. The effects panel also shows a provisional total after divisions proven by visible cards; it is not an evaluation of hidden cards or win chance.
 - The ripped 5 is the first uncanceled 5 in the opposite row from left to right. The 5 of diamonds rips one even when it is already in a column pair; no other card can be canceled twice.
-- Beggars compares Golf point values, guesses ranks only, and includes the newly revealed card when finding the lowest visible card. Misses or passes simply continue the reveal. The acting player continues their original turn after a trade.
+- Beggars compares Golf point values, guesses ranks only, and includes the newly revealed card when finding the lowest visible card. A guess cannot be passed; a miss simply continues the reveal. A guesser may save their guess for the rest of the game, and it is then made for them each time without asking. The acting player continues their original turn after a trade.
 - Four-of-a-kind rearrangements keep the newly revealed physical card as the turn's replacement target. Initial opening flips do not activate interactive abilities. Final scoring reveals activate only unused J-J/Q-Q bonuses; they do not earn Angel numbers, 4 of a Kind, Beggars, or Poisoned Card.
 - A bonus swap carries visibility into a hand; the go-fish pile stays face down and the discard pile face up. Unused pairs created by a bonus may earn another bonus. Empty piles have no card to select.
 - V2 keeps the approved **V total of 10** interpretation from the merged game, rather than three cards each worth 10.

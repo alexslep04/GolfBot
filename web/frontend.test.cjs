@@ -1490,7 +1490,7 @@ test('a flag is new for a week: still to do it heads the list, and it wears a NE
   h.run('deckChoices={};myFlags.earned=[];myFlags.cards=[]');
   // Masked Bandit: the Jacks as raccoons, the same way (four cards, face down until it is earned; J-J alone counts)
   const bandit=h.run('flagsPaneHtml()');
-  assert.match(bandit,/<h3>Masked Bandit<\/h3><span class="flag-art f-card">[^]*?<\/span><p class="record-note flag-kind">4 Jack Card Skins<\/p><p>Activate J-J 40 times in PvP games\.<\/p>/);
+  assert.match(bandit,/<h3>Masked Bandit<\/h3><span class="flag-art f-card">[^]*?<\/span><p class="record-note flag-kind">4 Jack Card Skins<\/p><p>Activate J-J 30 times in PvP games\.<\/p>/);
   assert.doesNotMatch(bandit,/class="art (cinnamon-)?raccoon"/);
   h.run('deckChoices={"JS":"raccoon-js","JH":"raccoon-jh"}');assert.equal(h.run('equippedSkin("JS")'),null);assert.equal(h.run('flagUnlocked("card","raccoon-jd")'),false);
   h.run('myFlags.earned=["Masked Bandit"];myFlags.cards=["raccoon-jc","raccoon-jd","raccoon-jh","raccoon-js"]');
@@ -1518,7 +1518,7 @@ test('a flag is new for a week: still to do it heads the list, and it wears a NE
     assert.doesNotMatch(h.run('emoteEditHtml()'),/earn the Washed\? flag/);
     h.run('myFlags.emotes=[]'); }
   // A buck or two: the Kings as bucks, the same way
-  assert.match(h.run('flagsPaneHtml()'),/<h3>A buck or two<\/h3><span class="flag-art f-card">[^]*?<\/span><p class="record-note flag-kind">4 King Card Skins<\/p><p>Stack a King and a 2 in the same column 40 times in PvP games\.<\/p>/);
+  assert.match(h.run('flagsPaneHtml()'),/<h3>A buck or two<\/h3><span class="flag-art f-card">[^]*?<\/span><p class="record-note flag-kind">4 King Card Skins<\/p><p>Stack a King and a 2 in the same column 30 times in PvP games\.<\/p>/);
   h.run('myFlags.earned=["A buck or two"];myFlags.cards=["buck-kc","buck-kd","buck-kh","buck-ks"]');
   assert.match(h.run('flagsPaneHtml()'),/<h3>A buck or two<\/h3><span class="flag-art f-card open">[^]*?class="face front suit-S pictured"><span class="art melanistic-buck"><\/span>/);
   for(const id of ['buck-ks','buck-kc','buck-kh','buck-kd']) assert.equal(h.run(`flagUnlocked("card","${id}")`),true);
@@ -2182,7 +2182,7 @@ test('between Quick Play games the next is asked for and accepted as a Ranked re
   // (back into the queue for another opponent) as the full button beside it
   const closed=draw({status:'closed',message:'Your opponent left. Play again against someone else, or exit to the menu.'});
   assert.match(closed,/<h2>Lobby closed<\/h2>/);assert.match(closed,/Your opponent left/);
-  assert.match(closed,/<div class="summary-actions closed-actions"><button type="button" class="close-btn c-p2" data-leave>[^]*?<span>Exit<\/span><\/button><button type="button" class="btn c-p1 summary-main" data-quick-requeue>[^]*?Play again<\/span><\/button><\/div>/);
+  assert.match(closed,/<div class="summary-actions closed-actions"><button type="button" class="close-btn c-p2" data-leave>[^]*?<span>Exit<\/span><\/button><button type="button" class="btn c-p1 summary-main" data-quick-requeue="quick">[^]*?Play again<\/span><\/button><\/div>/);
   assert.doesNotMatch(closed,/Find another opponent|Back to menu/);
   // (a Ranked table closed stays as it was)
   const ranked=draw({quick:false,rated:true,status:'closed',message:'The other player left.'});
@@ -3065,4 +3065,93 @@ test('someone new to Golf is welcomed first: Learn to Play! goes to the Tutorial
   assert.match(source,/if \("welcomeDemo" in data\) return welcomeAgain\(\);/);
   h.run('welcomeSeen=true;globalThis.shown=[];show=(name)=>shown.push(name)');h.run('welcomeAgain()');
   assert.deepEqual([...h.run('shown')],['welcome']);assert.equal(h.run('welcomeSeen'),false);
+});
+
+// Rule Draft: a limited-time mode, queued for as Quick Play is, with the rules drafted before each game
+test('Rule Draft has a button of its own in Start a Game, locked until it is out, and a lavender queue pill',()=>{
+  const h=harness();
+  h.run('startOpen=true;presenceState.queue={status:"off"};presenceState.draft_queue_size=2');
+  h.run('draftWindowTold({open:true,opens_in:0,closes_in:3*86400+5,days:7})');
+  const html=h.run('startGameHtml()');
+  assert.match(html,/class="btn c-s6 race-mode draft-mode start-mode" data-queue-toggle="draft">[^]*?Rule Draft<span class="sub" id="draft-sub">Draft your rules, then play<\/span>[^]*?data-draft-pill><span>4 days left<\/span>/);
+  assert.equal(h.run('queueWaiting()'),2);
+  // (before it is out: there, but locked, with the time to go)
+  h.run('draftWindowTold({open:false,opens_in:3700,closes_in:3700+7*86400,days:7})');
+  assert.match(h.run('startGameHtml()'),/race-mode draft-mode locked start-mode" data-queue-toggle="draft">[^]*?data-draft-pill><svg[^]*?<span>01:01:40<\/span>/);
+  // (once it has gone, so has its button)
+  h.run('draftWindowTold({open:false,opens_in:0,closes_in:0,days:7})');
+  assert.doesNotMatch(h.run('startGameHtml()'),/data-queue-toggle="draft"/);
+  // (not released yet: no sign of it, whatever the dates; only a debug server says it is)
+  h.run('draftWindowTold({open:false,opens_in:0,closes_in:0,days:7,released:false})');
+  assert.doesNotMatch(h.run('startGameHtml()'),/Rule Draft/);
+  // its pill: Quick Play's, in lavender, naming the mode
+  assert.match(h.run('queuePillHtml({status:"waiting",mode:"draft"})'),/^<div class="queue-pill quick draft">[^]*<b>Rule Draft<\/b>/);
+  const offer=h.run('queuePillHtml({status:"offer",mode:"draft",opponent:"Bo",accepted:false,lobby:{best_of:null,series_mode:"points",house_rules:false}})');
+  assert.match(offer,/aria-label="Rule Draft match found"/);assert.match(offer,/Casual games · rules drafted/);assert.match(offer,/class="btn c-s6 queue-accept"/);
+});
+
+test('the draft: two rules to keep one of, your picks under them, your opponent\'s over them, smaller',()=>{
+  const h=harness();
+  h.run(`catalog=[{key:"holdem",name:"Hold em",description:"Poker"},{key:"king_queen",name:"K-Q",description:"Column"},{key:"v10",name:"V10",description:"Vee"},{key:"beggars",name:"Beggars",description:"Guess"}]`);
+  assert.match(h.run('draftRuleHtml("holdem",{pick:true})'),/^<button type="button" class="draft-card panel c-p1" data-draft-pick="holdem" aria-label="Keep Hold em: Poker">[^]*<strong class="draft-name">Hold em<\/strong><span class="draft-text">Poker<\/span><\/button>$/);
+  // (a drafted rule, small: its name alone; then an empty place for each still to come)
+  const row=h.run('draftRowHtml(["v10"],3,"c-s1")');
+  assert.match(row,/^<span class="draft-card panel c-s1 small" role="img" aria-label="V10" title="Vee">[^]*<strong class="draft-name">V10<\/strong><\/span>/);
+  assert.doesNotMatch(row,/draft-text/);
+  assert.equal((row.match(/draft-card panel small empty/g)||[]).length,2);
+});
+
+test('notifications: a switch for new splits and limited-time modes, sent with the subscription',()=>{
+  const h=harness();
+  h.run('prefs.alerts=true');
+  assert.match(h.run('alertsHtml()'),/New splits &amp; limited-time modes|New splits & limited-time modes/);
+  assert.deepEqual({...h.run('alertsWanted({alerts:true,dropAlerts:true})')}.drops,true);
+  assert.equal(h.run('alertsWanted({alerts:false,dropAlerts:true})').drops,false);
+  assert.ok(h.run('DEVICE_PREFS').includes('dropAlerts'));
+});
+
+test('Rule Draft deals J-J and Q-Q as two rules; a table with one of them names and draws that pair alone',()=>{
+  const h=harness();
+  h.run(`catalog=[{key:"royal_pairs",name:"J-J / Q-Q: bonus swap",description:"A face-up pair..."}]`);
+  assert.match(h.run('draftRuleHtml("royal_jacks",{pick:true})'),/data-draft-pick="royal_jacks" aria-label="Keep J-J: bonus swap: A face-up pair of Jacks[^]*<strong class="draft-name">J-J: bonus swap<\/strong>/);
+  assert.match(h.run('draftRuleHtml("royal_queens",{small:true})'),/<strong class="draft-name">Q-Q: bonus swap<\/strong>/);
+  // at a table that drafted Jacks alone: its name, its words and its one sticker
+  const jacks=h.run('ruleAsPlayed(catalog[0],{royal_pairs:true,royal_only:"J"})');
+  assert.equal(jacks.name,'J-J: bonus swap');assert.match(jacks.description,/pair of Jacks/);
+  assert.equal(h.run('ruleAsPlayed(catalog[0],{royal_pairs:true,royal_only:""})').name,'J-J / Q-Q: bonus swap');
+  h.run('state={rules:{royal_pairs:true,royal_only:"Q"}}');
+  const stickers=h.run('variantsHtml("royal_pairs")');
+  assert.match(stickers,/Queen pair/);assert.doesNotMatch(stickers,/Jack pair/);
+  assert.equal(h.run('rulesSummary({royal_pairs:true,royal_only:"Q"})'),'Q-Q');
+  assert.equal(h.run('rulesSummary({royal_pairs:true})'),'J-J/Q-Q');
+});
+
+test('Beggars: the guess card has no way to pass, and a switch to save the guess for the rest of the game',()=>{
+  const h=harness();
+  h.run(`var modalHolder={innerHTML:""};board.el={querySelector:()=>modalHolder};board.signatures={};board.guessSave=false;
+    state={viewer:0,names:["Ada","Cy"],game:{legal:{guess:true},guess_target:4}}`);
+  h.run('renderModal()');
+  let html=h.run('modalHolder.innerHTML');
+  assert.doesNotMatch(html,/data-guess="pass"|Pass on the guess/);
+  assert.equal((html.match(/class="rank-sticker" data-guess="\d+"/g)||[]).length,13);
+  assert.match(html,/class="btn c-p4 pref guess-save" role="switch" aria-checked="false" data-guess-save>[^]*Save choice and don't show again<\/span><b class="pref-value">Off<\/b>/);
+  assert.match(html,/Just for this game\./);
+  h.run('board.guessSave=true;renderModal()');
+  html=h.run('modalHolder.innerHTML');
+  assert.match(html,/aria-checked="true" data-guess-save>[^]*<b class="pref-value on">On<\/b>/);
+  assert.match(html,/guessed for you for the rest of this game/);
+});
+
+test('Beggars: a saved guess made without asking is told, to the guesser too',()=>{
+  const h=harness();
+  h.run(`var told=[];toast=(text)=>told.push(text);board.guessSeen="";state={id:"t",round:1,viewer:0,names:["Ada","Cy"],game:{last_guess:{player:0,owner:1,rank:12,card:12,correct:true,saved:true,count:3}}}`);
+  h.run('reportGuess()');
+  assert.equal(h.run('told[0]'),"Beggars: your saved guess, Queen, was right for Cy's card!");
+  h.run(`state={id:"t",round:1,viewer:1,names:["Ada","Cy"],game:{last_guess:{player:0,owner:1,rank:7,card:9,correct:false,saved:true,count:4}}};board.guessSeen=""`);
+  h.run('reportGuess()');
+  assert.equal(h.run('told[1]'),"Beggars: Ada guessed a 7 (their saved guess) for your card. It was a 9.");
+  // (a guess of your own you made yourself is not told back to you)
+  h.run(`state.viewer=0;state.game.last_guess={player:0,owner:1,rank:7,card:9,correct:false,saved:false,count:5};board.guessSeen=""`);
+  h.run('reportGuess()');
+  assert.equal(h.run('told.length'),2);
 });

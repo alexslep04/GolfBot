@@ -65,6 +65,7 @@ function rulesIcon(match) {
 function modeIcon(match) {
   if (match.tournament) return ["trophy.fill", "Tournament"];
   if (match.rated) return ["sparkles", "Ranked"];
+  if (match.rule_draft) return ["rectangle.stack.fill", "Rule Draft"];
   if (match.quick) return ["bolt.fill", "Quick Play"];
   if (match.local) return ["person.2.fill", "Pass &amp; Play"];
   if (match.solo) return ["dumbbell.fill", "Solo"];
@@ -1751,6 +1752,52 @@ function paintRacePill() {
   button?.classList.toggle("locked", !out.open);
 }
 if (typeof setInterval === "function") setInterval(paintRacePill, 1000);
+
+/* ---------- Rule Draft: a limited-time mode (see rule_draft.py) ----------
+   Quick Play's casual games, each with its rules drafted first: six rules for each
+   player, two at a time, one of each two kept (the board draws the draft: renderDraft in
+   board.js). It is queued for as Quick Play is, and comes and goes as the Puzzle Rush
+   does: its button has the same pill (a padlock and the time to go, then the days left),
+   and once it has gone the button goes too. */
+const DRAFT_SUB = "Draft your rules, then play";
+let draftWin = null, // {open, opens_in, closes_in, days}, as last told
+  draftWinAt = 0;
+function draftWindowTold(win) {
+  if (!win || typeof win !== "object") return;
+  draftWin = win;
+  draftWinAt = performance.now();
+  paintDraftPill();
+}
+/** The mode as it stands now: {open, over, opensIn, closesIn} (seconds). Not told yet, or not
+ * released (only a debug server has it until then), it is taken to be gone: no button. */
+function draftWindowNow() {
+  if (!draftWin || draftWin.released === false) return { open: false, over: true, opensIn: 0, closesIn: 0, days: 7 };
+  const gone = (performance.now() - draftWinAt) / 1000;
+  const opensIn = Math.max(0, draftWin.opens_in - gone),
+    closesIn = Math.max(0, draftWin.closes_in - gone);
+  return { open: opensIn <= 0 && closesIn > 0, over: closesIn <= 0, opensIn, closesIn, days: draftWin.days || 7 };
+}
+/** What the pill on its button says (as the Puzzle Rush's does). */
+function draftPillHtml() {
+  const out = draftWindowNow();
+  if (out.opensIn > 0) return `${glyph("lock.fill", 12)}<span>${raceUnlockClock(out.opensIn)}</span>`;
+  const days = Math.min(out.days, Math.max(1, Math.ceil(out.closesIn / 86400)));
+  return `<span>${days} ${days === 1 ? "day" : "days"} left</span>`;
+}
+function paintDraftPill() {
+  const pill = typeof document === "object" && document.querySelector?.("[data-draft-pill]");
+  if (!pill) return;
+  const out = draftWindowNow();
+  const button = pill.closest?.(".race-mode");
+  if (out.over && button) return void button.remove();
+  const html = draftPillHtml();
+  if (pill.dataset.html !== html) {
+    pill.dataset.html = html;
+    pill.innerHTML = html;
+  }
+  button?.classList.toggle("locked", !out.open);
+}
+if (typeof setInterval === "function") setInterval(paintDraftPill, 1000);
 let raceLobby = null, // the race being queued for, as last told (null: not in its queue)
   raceTimer = 0;
 /** Whether this player is in the queue for a race (not yet sat at a table for one). */
@@ -2015,6 +2062,7 @@ function startGameHtml() {
       ${mode('data-queue-toggle="quick"', needsSite("c-s4"), "bolt.fill", "Quick Play", queuedIn("quick") ? e(queueLabel()) : QUICK_PLAY_SUB, `<span id="quick-count" class="badge" hidden></span>`, "quick-sub")}
       ${mode('data-nav="solo"', playsHere("c-p2"), "dumbbell.fill", "Play Solo", "")}
       ${mode("data-rule-puzzles", playsHere("c-p4"), "puzzlepiece.fill", "Play Puzzles", "")}
+      ${draftWindowNow().over ? "" : mode('data-queue-toggle="draft"', `${needsSite("c-s6")} race-mode draft-mode${draftWindowNow().open ? "" : " locked"}`, "rectangle.stack.fill", "Rule Draft", queuedIn("draft") ? e(queueLabel()) : DRAFT_SUB, `<span class="flag-new race-limited c-p2" data-draft-pill>${draftPillHtml()}</span><span id="draft-count" class="badge" hidden></span>`, "draft-sub")}
       ${raceWindowNow().over ? "" : mode("data-race-join", `${needsSite("c-s5")} race-mode${raceWindowNow().open ? "" : " locked"}`, "flag.pattern.checkered", "Puzzle Rush", raceSub(), `<span class="flag-new race-limited c-p2" data-race-pill>${racePillHtml()}</span><span id="race-count" class="badge" hidden></span>`, "race-sub")}
       ${document.documentElement.dataset?.debug !== undefined ? mode("data-debug-bots", needsSite("c-fw"), "ladybug.fill", "Debug Table", "You and seven bots") : ""}
     </div>
@@ -3030,9 +3078,9 @@ const FLAGS = [
   { name: "Daily grind", atEnd: true, added: "2026-12-14", reward: "face", emote: "pencil", detail: "Finish the Daily Puzzle 7 days in a row." },
   { name: "Early bird", atEnd: true, added: "2026-12-14", detail: "Finish a game between 5am and 8am." },
   // (its card stands for all four it unlocks: the Jacks as raccoons, in Your Deck)
-  { name: "Masked Bandit", atEnd: true, added: "2026-12-14", reward: "card", skin: "raccoon-js", skins: ["raccoon-js", "raccoon-jc", "raccoon-jh", "raccoon-jd"], rewardName: "4 Jack Card Skins", detail: "Activate J-J 40 times in PvP games." },
+  { name: "Masked Bandit", atEnd: true, added: "2026-12-14", reward: "card", skin: "raccoon-js", skins: ["raccoon-js", "raccoon-jc", "raccoon-jh", "raccoon-jd"], rewardName: "4 Jack Card Skins", detail: "Activate J-J 30 times in PvP games." },
   // (its card stands for all four it unlocks: the Kings as bucks, in Your Deck)
-  { name: "A buck or two", atEnd: true, added: "2026-12-14", reward: "card", skin: "buck-ks", skins: ["buck-ks", "buck-kc", "buck-kh", "buck-kd"], rewardName: "4 King Card Skins", detail: "Stack a King and a 2 in the same column 40 times in PvP games." },
+  { name: "A buck or two", atEnd: true, added: "2026-12-14", reward: "card", skin: "buck-ks", skins: ["buck-ks", "buck-kc", "buck-kh", "buck-kd"], rewardName: "4 King Card Skins", detail: "Stack a King and a 2 in the same column 30 times in PvP games." },
 ];
 /*
  * A flag is new for a week from the day it was added (`added`, above: the day it shipped).
