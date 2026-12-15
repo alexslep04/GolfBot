@@ -1,5 +1,5 @@
 """Release labels stored with results; older unlabelled games stay unlabelled."""
-PATCH_VERSION = "1.6.1"
+PATCH_VERSION = "1.7.0"
 
 PATCH_NOTES = [{
     "version": PATCH_VERSION,

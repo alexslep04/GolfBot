@@ -66,7 +66,7 @@ const POPULAR_RULES = [
   "ripped_five",
   "poisoned_card",
 ];
-// (marked NEW where rules are picked for a game: the rules added in 1.6.1)
+// (marked NEW where rules are picked for a game: the rules added in 1.7.0)
 const NEW_RULES = ["socialism", "capitalism", "colorblind", "interlocking_tens", "peeking_nines", "burn_card", "v3", "royal_rows", "v_color"];
 
 /* ---------- emotes ---------- */

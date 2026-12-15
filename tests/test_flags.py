@@ -120,7 +120,7 @@ class FlagTests(unittest.TestCase):
         # (only games from 1.6.0 on, when it came out, count: not those before, nor any with no patch)
         self.assertEqual(flags.standing([match([pair(i, patch='1.5.4') for i in range(60)])], 'account:me')[name], (None, 0))
         self.assertEqual(flags.standing([match([pair(i, patch=None) for i in range(60)])], 'account:me')[name], (None, 0))
-        self.assertEqual(flags.standing([match([pair(i, patch=None) for i in range(10)], patch='1.6.1')], 'account:me')[name], (None, 10 / 30))
+        self.assertEqual(flags.standing([match([pair(i, patch=None) for i in range(10)], patch='1.7.0')], 'account:me')[name], (None, 10 / 30))
         self.assertEqual(flags.earned([match([pair(i) for i in range(30)])], 'account:me')[name], 29)
         self.assertNotIn(name, flags.earned([match([pair(i) for i in range(29)])], 'account:me'))
         self.assertEqual(flags.standing([match([pair(i) for i in range(10)])], 'account:me')[name], (None, 10 / 30))

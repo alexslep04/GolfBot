@@ -370,9 +370,9 @@ class Web111Tests(unittest.TestCase):
     def test_patch_pages_and_stats_preserve_legacy_and_filter_both_columns(self):
         self.assertEqual(self.host.get('/Golfgame/patch-notes').status_code,200)
         notes = self.host.get('/Golfgame/api/patch-notes').json()
-        self.assertEqual(notes['current'], '1.6.1')
-        self.assertEqual([note['version'] for note in notes['patches']], ['1.6.1', '1.6.0', '1.5.4', '1.5.3', '1.5.2', '1.5.1', '1.5.0', '1.4.0', '1.3.0', '1.2.0', '1.1.2', '1.1.1'])
-        # 1.6.1: the nine new rules (and where to find them), the rule changes, and Rule Draft to come
+        self.assertEqual(notes['current'], '1.7.0')
+        self.assertEqual([note['version'] for note in notes['patches']], ['1.7.0', '1.6.0', '1.5.4', '1.5.3', '1.5.2', '1.5.1', '1.5.0', '1.4.0', '1.3.0', '1.2.0', '1.1.2', '1.1.1'])
+        # 1.7.0: the nine new rules (and where to find them), the rule changes, and Rule Draft to come
         self.assertEqual([section['title'] for section in notes['patches'][0]['sections']], ["9 New Rules!", "Rule Changes", "Coming Soon"])
         self.assertEqual([len(section['notes']) for section in notes['patches'][0]['sections']], [10, 2, 1])
         from game import RULE_OPTIONS
