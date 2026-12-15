@@ -108,7 +108,7 @@ class FriendsServerTests(unittest.TestCase):
         ids = {name: 'account:' + self.store.accounts.by_unique_name(name)['id'] for name in ('ann', 'bobo')}
         self.assertEqual(ann.get('/api/leaderboards').json()['puzzles'], [])
         self.assertEqual(ann.get('/api/profile', params={'player': ids['ann']}).json()['puzzle_level'],
-                         {'level': 1, 'points': 0, 'per_level': 10})
+                         {'level': 1, 'points': 0, 'per_level': 10, 'level_step': 2, 'levels_per_step': 10})
         record = self.store.rule_puzzles.record
         for at in range(4):
             record(ids['bobo'], 'v10', True, True, 0.0, now=100 + at)  # Bo: 12 points, level 2
@@ -123,7 +123,7 @@ class FriendsServerTests(unittest.TestCase):
         self.assertEqual(board[1]['guests'], 2)
         self.assertEqual((board[0]['best_score'], board[2]['best_score'], board[2]['top3_score']), (100.0, 0.0, 100.0))
         self.assertEqual(ann.get('/api/profile', params={'player': ids['bobo']}).json()['puzzle_level'],
-                         {'level': 2, 'points': 12, 'per_level': 10})
+                         {'level': 2, 'points': 12, 'per_level': 10, 'level_step': 2, 'levels_per_step': 10})
 
     def test_a_friend_can_be_challenged_to_a_mode_and_both_are_sat_down_when_they_accept(self):
         from unittest import mock

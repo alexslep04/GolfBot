@@ -2594,8 +2594,7 @@ function renderRulePuzzle(holder, info, last) {
     const piece = (side) => `<span class="result-ico ${side}">${tilted("puzzlepiece.fill", 26, { key: `result-ico:${side}`, sw: 5, tilt: side === "left" ? -8 : 8, mirror: side === "right" })}</span>`;
     const progress = last.progress;
     const animate = board.sawPlay && board.resultShown?.key !== key;
-    const leveledUp = progress && Math.floor(progress.total / progress.per_level) >
-      Math.floor((progress.total - progress.earned) / progress.per_level);
+    const leveledUp = progress && pzLevelAt(progress.total, progress).level > pzLevelAt(progress.total - progress.earned, progress).level;
     const feedback = animate ? (leveledUp || (!progress && last.best) ? "win" : progress?.earned ? "snap" : "lose") : null;
     const heading = resultTitle(mood, title, sub, word, { key, feedback }).replace(/<span class="word" aria-hidden="true">([^]*?)<\/span>(<small|<\/h2>)/, (_, letters, after) => `<span class="word" aria-hidden="true">${piece("left")}${letters}${piece("right")}</span>${after}`);
     const level = progress ? puzzleLevelHtml(progress, animate) : "";
@@ -2964,14 +2963,26 @@ function renderRaceResult(holder, race) {
 /** "5 more points to level up!": how far the next level is. */
 const puzzleLevelLeft = (left) => `${left} more ${left === 1 ? "point" : "points"} to level up!`;
 /**
+ * Where `points` put a player among the Rule Puzzle levels, by the curve the server sends
+ * with them (rule_puzzles.LEVEL_CURVE: `per_level` points a level, `level_step` more for each
+ * `levels_per_step` levels after; a curve without a step is flat): {level, at: the points
+ * into it, need: the points it takes to climb out of it}.
+ */
+function pzLevelAt(points, { per_level: base, level_step: step = 0, levels_per_step: run = 10 } = {}) {
+  let level = 1,
+    at = Math.max(0, points | 0);
+  for (let need = base; at >= need; need = base + step * Math.floor(level / run), level++) at -= need;
+  return { level, at, need: base + step * Math.floor((level - 1) / run) };
+}
+/**
  * A player's Rule Puzzle level: how far the next one is, over a bar filled that far, and
  * the level itself at the bar's end, in sticker letters. Drawn as it stands; the first
  * time a result is shown (`animate`) with points earned, playPuzzleLevel then winds it
  * back to how it stood before them and plays them in.
  */
-function puzzleLevelHtml({ total, earned, per_level: perLevel }, animate) {
-  const level = Math.floor(total / perLevel) + 1;
-  const current = total % perLevel;
+function puzzleLevelHtml(progress, animate) {
+  const { total, earned } = progress;
+  const { level, at: current, need: perLevel } = pzLevelAt(total, progress);
   return `<div class="pz-level"${animate && earned ? ' data-play="1"' : ""} data-pz-level>
     <div class="pz-level-bar">
       <p class="pz-level-label" data-pz-left>${puzzleLevelLeft(perLevel - current)}</p>
@@ -3011,8 +3022,8 @@ function fxSparks(fx, rem, x, y, colors, count, reach) {
 }
 const PZ_LEVEL = { wait: 620, gap: 190, flight: 620, levelUp: 760 };
 function playPuzzleLevel(meter, progress) {
-  const { total, earned, per_level: perLevel } = progress || {};
-  if (!earned || !perLevel) return;
+  const { total, earned, per_level: base } = progress || {};
+  if (!earned || !base) return;
   // (with motion reduced the bar stands as it will, and the points are felt all the same:
   // a quick tick for each, one after another)
   if (reducedMotion.matches || !meter.animate) return void hapticFlurry(earned, PZ_LEVEL.gap, PZ_LEVEL.wait);
@@ -3025,11 +3036,13 @@ function playPuzzleLevel(meter, progress) {
     num = meter.querySelector("[data-pz-num]");
   if (!tile || !fill || !track || !words || !badge || !num) return;
   const before = total - earned;
-  const levelOf = (points) => Math.floor(points / perLevel) + 1;
+  // (where a number of points stands: its level, the points into it, and what that level's bar holds)
+  const where = (points) => pzLevelAt(points, progress);
+  const levelOf = (points) => where(points).level;
   const setFill = (points, glide = true) => {
-    const at = points % perLevel;
+    const { at, need } = where(points);
     fill.classList.toggle("live", glide);
-    fill.style.setProperty("--pz-to", at / perLevel);
+    fill.style.setProperty("--pz-to", at / need);
   };
   const setWords = (text) => {
     words.textContent = text;
@@ -3037,7 +3050,7 @@ function playPuzzleLevel(meter, progress) {
   };
   // wound back to how it stood before these points
   setFill(before, false);
-  words.textContent = puzzleLevelLeft(perLevel - (before % perLevel));
+  words.textContent = puzzleLevelLeft(where(before).need - where(before).at);
   const climbing = levelOf(total) > levelOf(before);
   let old = null;
   if (climbing) {
@@ -3106,19 +3119,22 @@ function playPuzzleLevel(meter, progress) {
     // three points and one for a single point)
     haptic("point");
     sparks(x, y, ["var(--paper)", "var(--c)"], 5, 1.7);
-    if (points % perLevel === 0) {
+    const { at: into, need } = where(points);
+    if (into === 0) {
       // (the bar's last point: full, and so a level up)
       fill.classList.add("live");
       fill.style.setProperty("--pz-to", 1);
       setTimeout(() => alive() && levelUp(), 240);
       // (the words for the new bar, once the level has had its moment)
-      setTimeout(() => alive() && i === earned && setWords(puzzleLevelLeft(perLevel)), 240 + PZ_LEVEL.levelUp);
+      setTimeout(() => alive() && i === earned && setWords(puzzleLevelLeft(need)), 240 + PZ_LEVEL.levelUp);
     } else {
       setFill(points);
       bump();
-      setWords(puzzleLevelLeft(perLevel - (points % perLevel)));
+      setWords(puzzleLevelLeft(need - into));
     }
-    track.setAttribute("aria-valuenow", points % perLevel);
+    // (the bar now counts to the level it is in: a new level's may hold more)
+    track.setAttribute("aria-valuenow", into);
+    track.setAttribute("aria-valuemax", need);
   };
   /** Point `i` is tossed from the tile to the end of the bar's filling. */
   const toss = (i) => {
@@ -3128,7 +3144,8 @@ function playPuzzleLevel(meter, progress) {
       height = fill.offsetHeight || bar.h,
       over = (height - bar.h) / 2;
     // (where the filling will end once this point is in it; the last of a bar lands at its far end)
-    const share = (((before + i - 1) % perLevel) + 1) / perLevel;
+    const { at: into, need } = where(before + i - 1);
+    const share = (into + 1) / need;
     const x1 = bar.x - over + height + share * (bar.w + over * 2 - height) - height / 2,
       y1 = bar.y + bar.h / 2;
     const x0 = from.x + from.w / 2,
@@ -3159,7 +3176,7 @@ function playPuzzleLevel(meter, progress) {
   let at = PZ_LEVEL.wait;
   for (let i = 1; i <= earned; i++) {
     setTimeout(toss, at, i);
-    at += PZ_LEVEL.gap + ((before + i) % perLevel === 0 ? PZ_LEVEL.levelUp : 0);
+    at += PZ_LEVEL.gap + (where(before + i).at === 0 ? PZ_LEVEL.levelUp : 0);
   }
   // (the layer goes once the last of it has landed and settled)
   setTimeout(() => fx.remove(), at + PZ_LEVEL.flight + PZ_LEVEL.levelUp + 900);

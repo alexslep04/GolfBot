@@ -818,7 +818,8 @@ def grade(spec, steps):
             "expected": told(spec["best_value"] + loss), "best_expected": told(spec["best_value"])}
 
 
-POINTS_PER_LEVEL = 10
+POINTS_PER_LEVEL = 10  # the points each of the first levels takes to climb out of...
+LEVEL_STEP, LEVELS_PER_STEP = 2, 10  # ...and LEVEL_STEP more for each LEVELS_PER_STEP levels after (11 to 20: 12 each)
 BEST_MOVE_POINTS = 3
 OTHER_TOP_THREE_POINTS = 1
 
@@ -828,16 +829,39 @@ def points(best, top3):
     return best * BEST_MOVE_POINTS + (top3 - best) * OTHER_TOP_THREE_POINTS
 
 
+# (what a level's bar holds is given to the app as LEVEL_CURVE, which works levels out the same way: web/board.js, pzLevelAt)
+LEVEL_CURVE = {"per_level": POINTS_PER_LEVEL, "level_step": LEVEL_STEP, "levels_per_step": LEVELS_PER_STEP}
+
+
+def level_cost(level):
+    """The points it takes to climb from `level` to the next: POINTS_PER_LEVEL, and LEVEL_STEP
+    more for every LEVELS_PER_STEP levels before it (1 to 10: 10 each; 11 to 20: 12...)."""
+    return POINTS_PER_LEVEL + LEVEL_STEP * ((level - 1) // LEVELS_PER_STEP)
+
+
+def level_start(level):
+    """The points that make `level` (level 1: none)."""
+    steps, rest = divmod(level - 1, LEVELS_PER_STEP)
+    # (each whole run of levels at its own cost, then the levels of the run under way)
+    return (LEVELS_PER_STEP * (POINTS_PER_LEVEL * steps + LEVEL_STEP * steps * (steps - 1) // 2)
+            + rest * (POINTS_PER_LEVEL + LEVEL_STEP * steps))
+
+
 def level_of(total):
-    """The level `total` points make: level 1 with none, one more for every POINTS_PER_LEVEL."""
-    return total // POINTS_PER_LEVEL + 1
+    """The level `total` points make: level 1 with none, one more each time a level's cost is met."""
+    level = 1
+    while level_start(level + LEVELS_PER_STEP) <= total:  # (a run of levels at a time, then one at a time)
+        level += LEVELS_PER_STEP
+    while level_start(level + 1) <= total:
+        level += 1
+    return level
 
 
 def level_progress(totals, result):
     """Rule Puzzle points from saved grades, including the result just recorded."""
     total = points(totals["best"], totals["top3"])
     earned = BEST_MOVE_POINTS if result["best"] else OTHER_TOP_THREE_POINTS if result["top3"] else 0
-    return {"total": total, "earned": earned, "per_level": POINTS_PER_LEVEL}
+    return {"total": total, "earned": earned, **LEVEL_CURVE}
 
 
 class PuzzleResults:
@@ -868,7 +892,7 @@ class PuzzleResults:
 
     def level_standing(self, level, player=None):
         """Each player's first time reaching this level and progress toward it."""
-        target = (level - 1) * POINTS_PER_LEVEL
+        target = level_start(level)
         where, params = (" AND player=?", (player,)) if player is not None else ("", ())
         with self.lock:
             rows = self.db.execute(f"""
@@ -919,12 +943,12 @@ class PuzzleResults:
         return sorted(found, key=lambda row: (-row["points"], row["at"] or 0, row["id"]))
 
     def level(self, player):
-        """A player's Rule Puzzle level and the points behind it: {"level", "points", "per_level"}."""
+        """A player's Rule Puzzle level and the points behind it: {"level", "points"}, and LEVEL_CURVE."""
         with self.lock:
             best, top3 = self.db.execute('SELECT COALESCE(SUM(best), 0), COALESCE(SUM(top3), 0) FROM rule_puzzle_results '
                                          'WHERE player=?', (player,)).fetchone()
         total = points(best, top3)
-        return {"level": level_of(total), "points": total, "per_level": POINTS_PER_LEVEL}
+        return {"level": level_of(total), "points": total, **LEVEL_CURVE}
 
     def stats(self, player, now=None):
         """A player's scores over every puzzle and over the last seven days: {"all": {...},

@@ -1842,6 +1842,19 @@ test('Puzzle Rush: only its player asks for the next puzzle, never someone watch
   assert.equal(h.run('raced(false)'),1);
 });
 
+test('Rule Puzzle levels take 2 more points each 10 levels: the server\'s curve, worked out the same way here',()=>{
+  const h=harness();
+  const curve='{per_level:10,level_step:2,levels_per_step:10}';
+  const at=(points)=>JSON.parse(h.run(`JSON.stringify(pzLevelAt(${points},${curve}))`));
+  // levels 1 to 10: 10 points each; 11 to 20: 12; 21 on: 14 (as rule_puzzles.level_of has it)
+  assert.deepEqual([0,9,10,99,100,111,112,219,220,233,234,235].map((points)=>at(points).level),[1,1,2,10,11,11,12,20,21,21,22,22]);
+  assert.deepEqual(at(105),{level:11,at:5,need:12});assert.deepEqual(at(99),{level:10,at:9,need:10});assert.deepEqual(at(225),{level:21,at:5,need:14});
+  // (a curve without a step, as from a server before it: 10 a level throughout)
+  assert.deepEqual(JSON.parse(h.run('JSON.stringify(pzLevelAt(235,{per_level:10}))')),{level:24,at:5,need:10});
+  // the bar counts to its own level's points
+  const html=h.run(`puzzleLevelHtml({total:105,earned:0,${curve.slice(1,-1)}},false)`);
+  assert.match(html,/data-pz-left>7 more points to level up!<\/p>/);assert.match(html,/aria-label="Rule Puzzle level 11" aria-valuemin="0" aria-valuemax="12" aria-valuenow="5"/);assert.match(html,/aria-label="Level 11"/);
+});
 test('Rule Puzzle progress: the points earned take the verdict\'s place, the level and its bar are drawn as they stand, and each result plays once',()=>{
   const h=harness();
   h.run(`fitSummary=()=>{}; globalThis.cues=[]; haptic=kind=>cues.push(kind); globalThis.played=[]; playPuzzleLevel=(meter,progress)=>played.push(progress.total+':'+progress.earned);
