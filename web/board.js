@@ -881,6 +881,7 @@ function burnField(w, h) {
 function burnCard(slot) {
   const card = slot.querySelector(":scope > .card");
   if (!card || reducedMotion.matches || typeof document.createElement("canvas").getContext !== "function") return;
+  tableBusy(BURN_MS + 60);
   const ghost = card.cloneNode(true);
   ghost.classList.add("burner");
   // (lying as it lay, face up or face down, and burning that way: the slot itself turns to its
@@ -2473,6 +2474,7 @@ function evalChart() {
   return `<figure class="eval-chart" data-eval-chart><figcaption><span class="chart-title">${cycle}${CHART_VIEWS[view]}</span> <small>lower is better</small></figcaption><div class="eval-plot"><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${CHART_VIEWS[view]}. ${e(summary)}">${grid}${axis}${lines}<line class="cross" x1="0" x2="0" y1="${top}" y2="${h - bottom}"/>${arrows}<rect class="hit" x="${left}" y="${top}" width="${w - left - right}" height="${h - top - bottom}"/></svg>${tags}<div class="eval-tip" hidden></div></div></figure>`;
 }
 const RESULTS_DELAY = 750; // ms between a game's last move and its results
+const RESULTS_SETTLE = 350; // ms more once the table's cards have come to rest (see tableSettleIn)
 /** The big result word: sticker letters that celebrate, or droop. */
 function resultTitle(mood, sentence, sub, word = { win: "You Win!", lose: "You Lose", draw: "Draw" }[mood], {
   key = `${state.id}|${state.round}|${state.status}`,
@@ -2562,7 +2564,12 @@ function renderPuzzle() {
   // (the last move is left on the table a moment before the result comes up)
   const holdKey = `${state.id}|puzzle|${info.attempts ?? info.count}`;
   if (board.summaryHold?.key !== holdKey) board.summaryHold = { key: holdKey, until: board.sawPlay ? performance.now() + RESULTS_DELAY : 0 };
-  const wait = board.summaryHold.until - performance.now();
+  // (and until the table has come to rest: a Burn a card puzzle's card burning away, the reveal's flips)
+  // (once up, the results stay up: nothing that moves later takes them down again)
+  const moving = board.summaryHold.until && !board.summaryHold.shown ? tableSettleIn() : 0;
+  const settle = moving ? moving + RESULTS_SETTLE : 0;
+  const wait = board.summaryHold.shown ? 0 : Math.max(board.summaryHold.until - performance.now(), settle);
+  if (wait <= 0) board.summaryHold.shown = true;
   if (wait > 0) {
     patch("summary", holder, "", "");
     clearTimeout(board.summaryTimer);
@@ -3304,7 +3311,13 @@ function renderSummary() {
   const holdKey = `${state.id}|${state.history.length}`;
   if (board.summaryHold?.key !== holdKey)
     board.summaryHold = { key: holdKey, until: board.sawPlay && state.status !== "closed" ? performance.now() + RESULTS_DELAY : 0 };
-  const wait = board.summaryHold.until - performance.now();
+  // (and, a game seen to its end, until what its last moves set moving has come to rest: the
+  // final reveal's flips, a card burning away; then a beat more, for it to be seen settled)
+  // (once up, the results stay up: nothing that moves later takes them down again)
+  const moving = board.summaryHold.until && !board.summaryHold.shown ? tableSettleIn() : 0;
+  const settle = moving ? moving + RESULTS_SETTLE : 0;
+  const wait = board.summaryHold.shown ? 0 : Math.max(board.summaryHold.until - performance.now(), settle);
+  if (wait <= 0) board.summaryHold.shown = true;
   if (wait > 0) {
     patch("summary", holder, "", "");
     clearTimeout(board.summaryTimer);

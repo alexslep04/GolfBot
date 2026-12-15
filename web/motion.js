@@ -193,6 +193,17 @@ function poseOf(slot) {
 }
 
 /**
+ * How long the table's cards are still moving (a flip, a flight, a burn): each says how long
+ * it will run as it starts, and a game's results wait for the last of them (see tableSettleIn).
+ */
+let tableBusyUntil = 0;
+function tableBusy(ms) {
+  tableBusyUntil = Math.max(tableBusyUntil, performance.now() + ms);
+}
+/** The time until the table's cards have all come to rest (0 once they have). */
+const tableSettleIn = () => Math.max(0, tableBusyUntil - performance.now());
+
+/**
  * Balatro-style flip: the card pops off the table, spins over, and settles.
  * A card that had already begun to turn (see primeFlip) carries on from the
  * angle it had reached.
@@ -202,6 +213,7 @@ function flipSlot(slot, faceUp, delay = 0, from = faceUp ? 180 : 0) {
   // a card already turning keeps its momentum rather than starting over
   if (motion.values.face?.value !== from) motion.jump({ face: from });
   slot.classList.toggle("is-face", faceUp);
+  if (!reducedMotion.matches) tableBusy(delay + 650);
   const run = () => {
     if (!slot.isConnected) return;
     motion.to({ face: faceUp ? 0 : 180, lift: 1, scale: 1.1 });
@@ -266,6 +278,7 @@ function flyCard({ html, from, to, faceFrom, faceTo, delay = 0, onLand }) {
     dy = from.y - target.y;
   const distance = Math.hypot(dx, dy);
   const duration = Math.min(560, 300 + distance * 0.55);
+  tableBusy(delay + duration + 60);
   const midAngle = (from.angle + target.angle) / 2 + (dx > 0 ? -5 : 5);
   const start = `translate(${dx}px, ${dy}px) rotate(${from.angle}deg) scale(${from.scale || 1})`;
   const middle = `translate(${dx * 0.42}px, ${dy * 0.42 - Math.min(26, distance * 0.08)}px) rotate(${midAngle}deg) scale(1.14)`;
