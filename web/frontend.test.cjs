@@ -3394,3 +3394,19 @@ test('Leaving a queue takes you and your count off its badges at once, and a pre
   await h.run('pollPresence()');
   assert.equal(h.run('presenceState.queue_size'),4);
 });
+
+test('a card burning burns over the table, out of its slot: nothing the slot does next hides or cuts it short',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'board.js'),'utf8');
+  const burn=source.slice(source.indexOf('function burnCard('),source.indexOf('function cssColor('));
+  // (laid over the table as a card in flight is, not inside the slot, which the stylesheet hides
+  // while a card flies into it or its pile is empty, and which a flip or a pop sets moving)
+  assert.match(burn,/layer\.className = "flyer burn-layer"/);
+  assert.match(burn,/layer\.append\(ghost\)/);
+  assert.doesNotMatch(burn,/slot\.append\(ghost\)/);
+  // (and the results wait for it)
+  assert.match(burn,/tableBusy\(BURN_MS \+ 60\)/);
+  // cut by a clip-path, not a mask picture: Safari showed the card as all cut away (gone) while
+  // each frame's new mask was still being decoded
+  assert.match(burn,/ghost\.style\.clipPath = ghost\.style\.webkitClipPath = /);
+  assert.doesNotMatch(burn,/maskImage|toDataURL/);
+});

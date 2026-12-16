@@ -860,13 +860,14 @@ function applySlot(slot, entry, ref) {
    The card as it lay is copied over its slot and burns away: a fire caught at one spot
    spreads out across it through a noise texture, so its front is ragged. Drawn as the rest
    of Golf is, in flat colors with an ink line: the burning edge is a band of yellow, then
-   the flame's orange, then a thin line of the cards' ink. What is eaten away is cut out of the copy by a mask, drawn frame by
-   frame (small, and stretched over the card); the edge is drawn the same way over it. */
+   the flame's orange, then a thin line of the cards' ink. What is eaten away is cut out of the
+   copy by a clip-path, frame by frame; the edge is drawn over it on a canvas (small, and
+   stretched over the card). */
 const BURN_MS = 1250,
   BURN_W = 84,
   BURN_H = 118,
   BURN_EDGE = 0.1; // (how deep the glowing edge is, in the field's 0 to 1)
-/** Where the fire reaches when: 0 (first) to 1 (last) for each of the mask's points. */
+/** Where the fire reaches when: 0 (first) to 1 (last) for each of the field's points (the card's, small). */
 function burnField(w, h) {
   // value noise: a grid of random values, eased between, three octaves of it
   const grid = (cells) => {
@@ -899,33 +900,100 @@ function burnField(w, h) {
   for (let i = 0; i < field.length; i++) field[i] = (field[i] - low) / (high - low);
   return field;
 }
-/** Burn the card lying in this slot away (it is copied: the slot itself moves on at once). */
+/**
+ * Burn the card lying in this slot away. It is copied, and the copy laid over the table
+ * where the card lay, as a card in flight is (see flyCard): nothing the slot goes on to do
+ * reaches it, so it burns all the way through whatever else the move sets going there (the
+ * slot turned to its empty place, popped or turned over, a card flown into it, the pile
+ * emptied, the table drawn again as the game ends) and the results wait for it to finish.
+ */
 function burnCard(slot) {
   const card = slot.querySelector(":scope > .card");
   if (!card || reducedMotion.matches || typeof document.createElement("canvas").getContext !== "function") return;
+  const rect = card.getBoundingClientRect();
+  if (!rect.width) return;
   tableBusy(BURN_MS + 60);
+  const pose = poseOf(slot);
+  const width = slot.offsetWidth,
+    height = slot.offsetHeight;
+  const layer = document.createElement("div");
+  layer.className = "flyer burn-layer";
+  layer.setAttribute("aria-hidden", "true");
+  layer.style.cssText = `left:${pose.x - width / 2}px;top:${pose.y - height / 2}px;width:${width}px;height:${height}px;--rot:${pose.angle}deg;--scale:${pose.scale}`;
   const ghost = card.cloneNode(true);
   ghost.classList.add("burner");
-  // (lying as it lay, face up or face down, and burning that way: the slot itself turns to its
-  // empty place at once, and may be set turning over as it does, which the copy must not follow)
+  ghost.removeAttribute("style");
+  // (lying as it lay, face up or face down, and burning that way)
   const faceUp = slot.classList.contains("is-face");
   ghost.classList.toggle("is-face", faceUp);
   ghost.querySelector(".card-flip")?.style.setProperty("--face", faceUp ? "0deg" : "180deg");
-  ghost.setAttribute("aria-hidden", "true");
-  const mask = document.createElement("canvas"),
-    glow = document.createElement("canvas");
-  mask.width = glow.width = BURN_W;
-  mask.height = glow.height = BURN_H;
+  const glow = document.createElement("canvas");
+  glow.width = BURN_W;
+  glow.height = BURN_H;
   glow.className = "burn-glow";
   ghost.append(glow);
-  slot.append(ghost);
+  layer.append(ghost);
+  // (under the shade with the rest of the table, where the Tutorial's coach or a Rule Draft has dimmed it)
+  (slot.closest(".board.tutoring, .board.drafting") || document.body).append(layer);
   slot.classList.add("burning");
-  const maskCtx = mask.getContext("2d"),
-    glowCtx = glow.getContext("2d");
-  if (!maskCtx || !glowCtx) return finish();
+  const glowCtx = glow.getContext("2d");
+  if (!glowCtx) return finish();
   const field = burnField(BURN_W, BURN_H);
-  const maskImage = maskCtx.createImageData(BURN_W, BURN_H),
-    glowImage = glowCtx.createImageData(BURN_W, BURN_H);
+  const glowImage = glowCtx.createImageData(BURN_W, BURN_H);
+  // What is eaten away is cut out of the copy by a clip-path: the outline of the field's points
+  // still whole, traced between them (marching squares: each square of four points gives the
+  // part of it still whole, its edge cut where the fire's front falls between two of them, and
+  // a row's run of whole squares one box), over the same box the glow covers (a little past the
+  // card's edge, as its face is). Not a mask: a mask is a picture, a new one each frame, and
+  // Safari shows a card none of whose mask it has decoded yet as all cut away, so the card
+  // blinked out of sight as it burned. A clip-path is cut as it is set.
+  const pad = -glow.offsetLeft || 0;
+  const sx = (ghost.offsetWidth + pad * 2) / (BURN_W - 1),
+    sy = (ghost.offsetHeight + pad * 2) / (BURN_H - 1);
+  const X = (x) => (x * sx - pad).toFixed(1),
+    Y = (y) => (y * sy - pad).toFixed(1);
+  function clipTo(front) {
+    const parts = [];
+    for (let y = 0; y < BURN_H - 1; y++) {
+      let run = -1;
+      const flush = (end) => {
+        if (run >= 0) parts.push(`M${X(run)} ${Y(y)}H${X(end)}V${Y(y + 1)}H${X(run)}z`);
+        run = -1;
+      };
+      for (let x = 0; x < BURN_W - 1; x++) {
+        const top = y * BURN_W + x;
+        // (how far the front is from each of its corners, clockwise from the top left)
+        const a = field[top] - front,
+          b = field[top + 1] - front,
+          c = field[top + BURN_W + 1] - front,
+          d = field[top + BURN_W] - front;
+        if (a > 0 && b > 0 && c > 0 && d > 0) {
+          if (run < 0) run = x;
+          continue;
+        }
+        flush(x);
+        if (a <= 0 && b <= 0 && c <= 0 && d <= 0) continue;
+        const corners = [
+          [x, y, a],
+          [x + 1, y, b],
+          [x + 1, y + 1, c],
+          [x, y + 1, d],
+        ];
+        const points = [];
+        corners.forEach(([px, py, d], k) => {
+          const [qx, qy, e] = corners[(k + 1) % 4];
+          if (d > 0) points.push(`${X(px)} ${Y(py)}`);
+          if (d > 0 !== e > 0) {
+            const t = d / (d - e);
+            points.push(`${X(px + (qx - px) * t)} ${Y(py + (qy - py) * t)}`);
+          }
+        });
+        parts.push(`M${points.join("L")}z`);
+      }
+      flush(BURN_W - 1);
+    }
+    ghost.style.clipPath = ghost.style.webkitClipPath = parts.length ? `path("${parts.join("")}")` : "inset(50%)";
+  }
   // the edge's flat bands, from the fire's front back into the card: yellow, the flame's
   // orange (the game's own --flame), and a thin ink line where the card is still whole
   const flame = cssColor("--flame", [255, 138, 61]);
@@ -937,19 +1005,18 @@ function burnCard(slot) {
   const colorAt = (k) => BANDS.find(([upTo]) => k <= upTo)[1];
   const start = performance.now();
   function finish() {
-    ghost.remove();
+    layer.remove();
     slot.classList.remove("burning");
   }
   const frame = (now) => {
-    if (!ghost.isConnected) return slot.classList.remove("burning");
+    // (gone with the table, should the player leave it)
+    if (!layer.isConnected || !board.el?.isConnected) return finish();
     const t = Math.min(1, (now - start) / BURN_MS);
     // (catching slowly, then taking hold: the front sweeps from before the first point to past the last)
     const front = -BURN_EDGE + (1 + 2 * BURN_EDGE) * (t * t * (1.6 - 0.6 * t));
-    const m = maskImage.data,
-      g = glowImage.data;
+    const g = glowImage.data;
     for (let i = 0; i < field.length; i++) {
       const d = field[i] - front; // (below 0: burned away; 0 to BURN_EDGE: burning; beyond: not yet)
-      m[i * 4 + 3] = d <= 0 ? 0 : 255;
       if (d > 0 && d < BURN_EDGE) {
         const [r, gr, b, a] = colorAt(d / BURN_EDGE);
         g[i * 4] = r;
@@ -958,10 +1025,8 @@ function burnCard(slot) {
         g[i * 4 + 3] = a;
       } else g[i * 4 + 3] = 0;
     }
-    maskCtx.putImageData(maskImage, 0, 0);
     glowCtx.putImageData(glowImage, 0, 0);
-    const url = `url(${mask.toDataURL()})`;
-    ghost.style.maskImage = ghost.style.webkitMaskImage = url;
+    clipTo(front);
     ghost.style.setProperty("--burn", String(t));
     if (t < 1) requestAnimationFrame(frame);
     else finish();

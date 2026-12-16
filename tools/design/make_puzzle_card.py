@@ -1,15 +1,16 @@
-"""Build the puzzle card's faces (Puzzle Master's design): the card cut into four puzzle pieces.
+"""Build the puzzle card's faces (Puzzle Master's design): the card with the cuts of four puzzle pieces across it.
 
     uv run --python 3.13 --with playwright==1.49.1 --with pillow --with numpy python tools/design/make_puzzle_card.py
 
 card-art/puzzle-card.svg is the design as Figma exports it, in the red card's two colors (its
-paper #FDE6E6, its border #F47979), under Figma's texture effect and its noise effect. It is
+paper #FDE6E6, its border #F47979), under Figma's texture effect and its noise effect: the
+whole card, its border, and the pieces' cuts drawn across it in the border's color. It is
 drawn here once for each color a card comes in (make_card_faces.FACES: the same two colors
 swapped in), as a whole face, the size and place of the ordinary one, and written as
-card-face-<color>-puzzle.png; and its border alone, as card-rim-<color>-puzzle.png, to be laid
-back over the rank and suit as every card's border is (web/style.css, .rim). The export's own
-noise is left out: the game lays its noise over every card (.grain), this one too, cut to the
-pieces (the gaps between them are the table's).
+card-face-<color>-puzzle.png; and its border and cuts alone, as card-rim-<color>-puzzle.png, to
+be laid back over the rank and suit as every card's border is (web/style.css, .rim). The
+export's rank and suit (a 2 of hearts, to show the design) are left out: the game draws each
+card's own. So is the export's noise: the game lays its noise over every card (.grain).
 """
 import re
 from pathlib import Path
@@ -27,9 +28,13 @@ def puzzle_svg(paper, border, width, height, units, card, rim=False):
     svg = SOURCE.read_text()
     # (the texture effect alone: its noise is the game's to lay over the card)
     svg = re.sub(r'(<feMerge result="effect1_texture[^"]*">.*?</feMerge>).*?</filter>', r'\1</filter>', svg, flags=re.S)
+    # (the export's rank and suit, each a glyph and the paper-colored edge round it: the game draws its own)
+    svg, marks = re.subn(r'<use xlink:href="#(stroke\d_[\d_]+)" fill="#F47979"/>\s*<mask id="(stroke\d_[\d_]+)".*?</mask>\s*'
+                         r'<path [^>]*mask="url\(#\2\)"/>', '', svg, flags=re.S)
+    assert marks == 4, marks
     if rim:
-        # (the pieces left unfilled: what is drawn is their border, inside their edge)
-        svg = re.sub(r'(<use xlink:href="#stroke\d_[\d_]+") fill="#FDE6E6"/>', r'\1 fill="none"/>', svg)
+        # (the paper left out: what is drawn is the border and the cuts)
+        svg = svg.replace(f'fill="{PAPER}"', 'fill="none"')
     svg = svg.replace(PAPER, paper).replace(BORDER, border)
     body = svg[svg.index('>', svg.index('<svg')) + 1:svg.rindex('</svg>')]
     # (set down where the ordinary card is, and stretched the little it is narrower than it)

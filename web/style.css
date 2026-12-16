@@ -2703,16 +2703,12 @@ button.tag-rules:active > .tag-in {
 .slot.burned .card:not(.burner) {
   visibility: hidden;
 }
-/* The card burning away (burnCard in board.js): a copy of it, eaten away through a mask drawn
-   frame by frame, its burning edge drawn over it; the empty place it leaves shows once it
+/* The card burning away (burnCard in board.js): a copy of it, eaten away through a clip-path
+   cut frame by frame, its burning edge drawn over it; the empty place it leaves shows once it
    has burned up */
 .card.burner {
   z-index: 2;
   pointer-events: none;
-  -webkit-mask-size: 100% 100%;
-  mask-size: 100% 100%;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
 }
 .burn-glow {
   position: absolute;
@@ -2909,59 +2905,59 @@ button.tag-rules:active > .tag-in {
 :root.contrast-cards[data-theme="night"] .face.front.ripped {
   --rip-face: url(assets/card-face-orange-night-ripped.png?v=2);
 }
-/* The puzzle card (Puzzle Master's, on a card of each player's own): the card cut into four
-   puzzle pieces, the table showing between them. Its faces are made by
-   tools/design/make_puzzle_card.py, one for each color a card comes in, with the pieces'
-   border alone beside each (laid back over the rank and suit, as every card's border is), and
-   the noise is cut to the pieces. (Each theme's face rule outranks these, hence !important.) */
+/* The puzzle card (Puzzle Master's, on a card of each player's own): the card with the cuts of
+   four puzzle pieces across it, in its border's color. Its faces are made by
+   tools/design/make_puzzle_card.py, one for each color a card comes in, with the border and
+   cuts alone beside each (laid back over the rank and suit, as every card's border is), and
+   the noise is cut to the face. (Each theme's face rule outranks these, hence !important.) */
 .face.front.puzzle {
-  --puzzle-face: url(assets/card-face-black-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-black-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-black-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-black-puzzle.png?v=2);
   background-image: var(--puzzle-face) !important;
 }
 .face.front.puzzle.red {
-  --puzzle-face: url(assets/card-face-red-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-red-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-red-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-red-puzzle.png?v=2);
 }
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle {
-  --puzzle-face: url(assets/card-face-black-dark-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-black-dark-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-black-dark-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-black-dark-puzzle.png?v=2);
 }
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle.red {
-  --puzzle-face: url(assets/card-face-red-dark-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-red-dark-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-red-dark-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-red-dark-puzzle.png?v=2);
 }
 :root[data-theme="night"] .face.front.puzzle {
-  --puzzle-face: url(assets/card-face-black-night-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-black-night-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-black-night-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-black-night-puzzle.png?v=2);
 }
 :root[data-theme="night"] .face.front.puzzle.red {
-  --puzzle-face: url(assets/card-face-red-night-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-red-night-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-red-night-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-red-night-puzzle.png?v=2);
 }
 :root.contrast-cards .face.front.puzzle.suit-D {
-  --puzzle-face: url(assets/card-face-orange-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-orange-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-orange-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-orange-puzzle.png?v=2);
 }
 :root.contrast-cards .face.front.puzzle.suit-C {
-  --puzzle-face: url(assets/card-face-blue-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-blue-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-blue-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-blue-puzzle.png?v=2);
 }
 :root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle.suit-D {
-  --puzzle-face: url(assets/card-face-orange-dark-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-orange-dark-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-orange-dark-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-orange-dark-puzzle.png?v=2);
 }
 :root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle.suit-C {
-  --puzzle-face: url(assets/card-face-blue-dark-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-blue-dark-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-blue-dark-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-blue-dark-puzzle.png?v=2);
 }
 :root.contrast-cards[data-theme="night"] .face.front.puzzle.suit-D {
-  --puzzle-face: url(assets/card-face-orange-night-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-orange-night-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-orange-night-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-orange-night-puzzle.png?v=2);
 }
 :root.contrast-cards[data-theme="night"] .face.front.puzzle.suit-C {
-  --puzzle-face: url(assets/card-face-blue-night-puzzle.png?v=1);
-  --puzzle-rim: url(assets/card-rim-blue-night-puzzle.png?v=1);
+  --puzzle-face: url(assets/card-face-blue-night-puzzle.png?v=2);
+  --puzzle-rim: url(assets/card-rim-blue-night-puzzle.png?v=2);
 }
 .face.front.puzzle > .rim {
   background-image: var(--puzzle-rim);
