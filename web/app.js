@@ -747,7 +747,7 @@ function closeSheet() {
   // (a new patch's notes, put away: seen)
   if (sheetRoot.querySelector(".patch-sheet")) {
     markPatchSeen();
-    document.querySelector(".patch-chip")?.remove();
+    document.querySelector(".patch-chip:not(.notes-chip)")?.remove();
   }
   rememberRulesScroll();
   // (a finished split's recap, put away however it was: seen, on every device)
@@ -768,7 +768,7 @@ function rememberRulesScroll() {
   if (sheet) rulesScroll.set(rulesScrollKey(player), sheet.scrollTop);
 }
 function topbar() {
-  return `<header class="topbar"><button type="button" class="icon-btn" data-settings aria-label="Settings">${icon("gear", 44)}${padTag("start", "under")}</button><div class="queue-slot"></div>${logoHtml()}</header>`;
+  return `<header class="topbar"><button type="button" class="icon-btn" data-settings aria-label="Settings">${icon("gear", 44)}${newBadgeHtml("gear")}${padTag("start", "under")}</button><div class="queue-slot"></div>${logoHtml()}</header>`;
 }
 /**
  * Every page but the home menu: Back where the home menu has Settings, the Golf
@@ -1447,8 +1447,7 @@ function challengeSheet(uniqueName, displayName) {
   const racing = typeof raceWin !== "undefined" && raceWin?.open;
   const modes = Object.entries(CHALLENGE_MODES).filter(([mode]) => mode !== "race" || racing);
   openSheet(`<section class="sheet c-fw challenge-sheet" role="dialog" aria-modal="true" aria-label="Challenge ${e(displayName || uniqueName)}">
-    <div class="sheet-head"><h2>Challenge ${e(displayName || `@${uniqueName}`)}</h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
-    <p class="hint dark">Pick what to play. They're asked at once, or by a notification if they aren't on Golf.</p>
+    <div class="sheet-head"><h2>Challenge ${e(displayName || `@${uniqueName}`)}<span class="sheet-sub">${e(displayName || `@${uniqueName}`)} will get a notification that you challenged them!</span></h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
     <div class="menu-list">${modes.map(([mode, { name, sub, symbol, color }]) => `<button type="button" class="btn ${color} challenge-mode" data-challenge-send="${mode}" data-challenge-to="${e(uniqueName)}">${tilted(symbol, 26)}<span class="grow">${name}<small>${sub}</small></span></button>`).join("")}</div>
   </section>`);
 }
@@ -1492,6 +1491,7 @@ async function pollPresence() {
     const casualBefore = casualSizesSeen;
     const quiet = quietOffer();
     const moves = queueMoves;
+    const notesAsked = notesMoves;
     const seen = await api("/api/presence", "POST", {
       username: name(),
       avatar: session.avatar,
@@ -1515,6 +1515,7 @@ async function pollPresence() {
     if (session.account && presenceState.username && presenceState.username !== session.username)
       saveName(presenceState.username);
     renderQueueBanner();
+    notesTold(presenceState.notifications_unread || 0, notesAsked);
     if (typeof raceWindowTold === "function") raceWindowTold(presenceState.race_window);
     if (typeof draftWindowTold === "function") draftWindowTold(presenceState.draft_window);
     // a tournament match that is ready takes its players to their table
@@ -1861,8 +1862,9 @@ function home(tab = "play") {
   homePage(tab);
 }
 /** One setting's row: its name, and its value in a pill that lights up when on. */
-const prefRow = (key, symbol, label, value, on, lit = on, disabled = false) =>
-  `<button type="button" class="btn c-fw pref" role="switch" aria-checked="${on}" data-pref="${key}"${disabled ? " disabled" : ""}>${tilted(symbol, 26)}<span class="grow">${label}</span><b class="pref-value${lit ? " on" : ""}">${value}</b></button>`;
+// (`size`: a wide symbol, as the challenge's two flags, drawn smaller so its label lines up with the rest)
+const prefRow = (key, symbol, label, value, on, lit = on, disabled = false, size = 26) =>
+  `<button type="button" class="btn c-fw pref" role="switch" aria-checked="${on}" data-pref="${key}"${disabled ? " disabled" : ""}>${tilted(symbol, size)}<span class="grow">${label}</span><b class="pref-value${lit ? " on" : ""}">${value}</b></button>`;
 const onOff = (on) => (on ? "On" : "Off");
 /** On/off and choice rows for the settings kept on this device. */
 function prefsHtml() {
@@ -1924,6 +1926,7 @@ async function subscribeAlerts(ask, wanted = alertsWanted(prefs)) {
     casual: !!wanted.casual,
     records: !!wanted.records,
     invites: !!wanted.invites,
+    challenges: !!wanted.challenges,
     drops: !!wanted.drops,
   });
 }
@@ -1951,8 +1954,140 @@ async function buzzTurnNotification() {
     }, 4000);
   } catch {}
 }
+/* ---------- what is new in Settings, and notifications not yet read ----------
+   Something new is marked at each step of the way to it: on the Settings gear (a red dot, with
+   no number), on the Notifications button in Settings, and on that page's Preferences or
+   History. A setting added lately is new until Preferences has been opened: there it has a NEW
+   pill for five seconds (what has been seen is kept on this device). A notification is unread
+   until History has been opened (the server keeps that, for an account on every device): the
+   button and History count them, the rows are marked, and the home screen has a chip for them. */
+const NEW_SETTINGS = { notifications: ["casualAlerts", "dropAlerts", "challengeAlerts"] };
+const NEW_PILL_MS = 5000;
+const settingsSeen = (() => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem("golf-settings-seen") || "[]"));
+  } catch {
+    return new Set();
+  }
+})();
+let freshSettings = new Set(); // the ones whose NEW pill is up now (their page just opened)
+let notesUnread = 0; // notifications in History not yet read (presence says how many)
+let notesList = null; // History as last fetched: {items, unread}
+let notesMoves = 0; // History read here: an update asked for before then is out of date
+/** The new settings not yet seen: on page `where`, or anywhere. */
+const unseenSettings = (where) => (where ? NEW_SETTINGS[where] || [] : Object.values(NEW_SETTINGS).flat()).filter((key) => !settingsSeen.has(key));
+/** What a badge on the way shows: {count} (unread notifications) or {dot} (something new, no number). */
+function newBadgeState(spot) {
+  const settings = unseenSettings(spot === "gear" ? undefined : "notifications").length;
+  if (spot === "gear") return { dot: settings + notesUnread > 0 };
+  if (spot === "notifications") return notesUnread ? { count: notesUnread } : { dot: settings > 0 };
+  if (spot === "prefs") return { dot: settings > 0 };
+  return { count: notesUnread }; // (History)
+}
+const newBadgeLabel = ({ count }) => (count ? `${count} unread ${count === 1 ? "notification" : "notifications"}` : "Something new");
+function newBadgeHtml(spot) {
+  const state = newBadgeState(spot);
+  const shown = state.count || (state.dot ? 1 : 0);
+  return `<span class="badge c-p2${state.count ? "" : " new-dot"}" data-new-badge="${spot}" aria-label="${newBadgeLabel(state)}"${shown ? "" : " hidden"}>${state.count || ""}</span>`;
+}
+function renderNewBadges() {
+  document.querySelectorAll("[data-new-badge]").forEach((badge, i) => {
+    const state = newBadgeState(badge.dataset.newBadge);
+    badge.classList.toggle("new-dot", !state.count);
+    showBadge(badge, state.count || (state.dot ? 1 : 0), `new-badge:${badge.dataset.newBadge}:${i}`);
+    badge.setAttribute("aria-label", newBadgeLabel(state));
+  });
+}
+/** A row, with its NEW pill while that is up: beside the row, not in it, so a switch greyed out
+ *  (notifications off) leaves the pill bright. */
+const withNewPill = (key, row) =>
+  freshSettings.has(key) ? `<div class="pref-slot">${row}<span class="flag-new pref-new c-s4" data-new-pill="${key}" aria-hidden="true">NEW</span></div>` : row;
+/** Page `where` is open: its new settings are seen (the dots go), and show NEW for five seconds. */
+function seeNewSettings(where) {
+  const keys = unseenSettings(where);
+  if (!keys.length) return;
+  for (const key of keys) settingsSeen.add(key), freshSettings.add(key);
+  try {
+    localStorage.setItem("golf-settings-seen", JSON.stringify([...settingsSeen]));
+  } catch {}
+  renderNewBadges();
+  setTimeout(() => {
+    for (const key of keys) freshSettings.delete(key);
+    for (const pill of document.querySelectorAll("[data-new-pill]")) {
+      if (!keys.includes(pill.dataset.newPill)) continue;
+      const gone = () => pill.remove();
+      if (!pill.animate || reducedMotion.matches) gone();
+      else pill.animate([{ scale: "1", opacity: 1 }, { scale: "0.4", opacity: 0 }], { duration: 260, easing: "ease-in", fill: "forwards" }).finished.then(gone, gone);
+    }
+  }, NEW_PILL_MS);
+}
+/** The count of unread notifications, as a presence update has it (`asked`: notesMoves when it was asked). */
+function notesTold(unread, asked) {
+  if (asked !== notesMoves || unread === notesUnread) return;
+  notesUnread = unread;
+  renderNewBadges();
+  // (History open: what has come is fetched, shown and read; otherwise the home screen's chip says how many)
+  if (page === "notifications" && notesView === "history") readNotes();
+  else renderNotesCard();
+}
+async function loadNotes() {
+  try {
+    notesList = await api("/api/notifications");
+  } catch {
+    return;
+  }
+  renderNotesCard();
+}
+/** History is open: fetch it, show it, and mark it all read (the rows read just now stay marked as they were). */
+async function readNotes() {
+  await loadNotes();
+  const shown = document.querySelector("[data-notes-shown='history']");
+  if (shown) shown.innerHTML = notesHistoryHtml();
+  if (!notesList?.unread) return;
+  notesMoves++;
+  try {
+    await api("/api/notifications/read", "POST");
+  } catch {
+    return;
+  }
+  notesUnread = 0;
+  renderNewBadges();
+  renderNotesCard();
+}
+// each kind of notification History keeps: its symbol and color (and size: the challenge's two flags are wide)
+const NOTE_KINDS = {
+  records: ["trophy.fill", "c-p3"],
+  invites: ["person.fill.badge.plus", "c-p1"],
+  challenges: ["flag.2.crossed.fill", "c-p4", 16],
+  drops: ["calendar", "c-s5"],
+};
+function noteRowHtml(item, i) {
+  const [symbol, color, size = 24] = NOTE_KINDS[item.kind] || ["bell.fill", "c-fw"];
+  return `<div class="note-row${item.unread ? " unread" : ""}" style="--i:${Math.min(i, 6)}"><span class="note-ico ${color}">${tilted(symbol, size, { key: `note:${item.id}` })}</span><span class="note-text"><b>${e(item.title)}</b>${item.body ? `<span>${e(item.body)}</span>` : ""}</span><time class="note-when" datetime="${new Date(item.at * 1000).toISOString()}">${e(agoShort(item.at))}</time></div>`;
+}
+function notesHistoryHtml() {
+  if (!notesList) return boxed("c-fw", "History", `<div class="loading">${offlineNote("Loading…")}</div>`, "notes-box");
+  const rows = notesList.items.map((item, i) => `${i ? `<hr class="mh-rule">` : ""}${noteRowHtml(item, i)}`).join("");
+  // (with notifications off, nothing was sent to a device: they are all here)
+  const off = prefs.alerts ? "" : `<p class="hint dark notes-off">Notifications are off, so these weren't sent to your device. They're all kept here.</p>`;
+  return `${off}${boxed("c-fw", "History", rows || `<p class="friends-empty">Nothing yet. Records you win or lose, friends' invites and challenges, and new splits and modes show up here.</p>`, "notes-box")}`;
+}
+/** The home screen's chip while there are notifications not yet read, as the patch notes' is: how many, and a way to History. */
+function notesCardHtml() {
+  if (!notesUnread) return "";
+  const words = `${notesUnread} new ${notesUnread === 1 ? "notification" : "notifications"}`;
+  return `<button type="button" class="chip patch-chip notes-chip c-p2" data-notes-open>${icon("bell.fill", 20, { idle: false })}<span>${words}</span>${glyph("chevron.right", 12)}</button>`;
+}
+function renderNotesCard() {
+  const holder = document.querySelector("[data-notes-card]");
+  if (!holder) return;
+  const html = notesCardHtml();
+  if (holder.dataset.drawn === html) return;
+  holder.dataset.drawn = html;
+  holder.innerHTML = html;
+}
 /** Which notifications these switches send: a kind only while the main switch is on too. */
-const ALERT_KINDS = { turnAlerts: "turn", queueAlerts: "queue", casualAlerts: "casual", recordAlerts: "records", inviteAlerts: "invites", dropAlerts: "drops" };
+const ALERT_KINDS = { turnAlerts: "turn", queueAlerts: "queue", casualAlerts: "casual", recordAlerts: "records", inviteAlerts: "invites", challengeAlerts: "challenges", dropAlerts: "drops" };
 const alertsWanted = (choice) =>
   Object.fromEntries(Object.entries(ALERT_KINDS).map(([pref, kind]) => [kind, !!(choice.alerts && choice[pref])]));
 const anyAlertWanted = (choice) => Object.values(alertsWanted(choice)).some(Boolean);
@@ -1987,10 +2122,11 @@ function alertsHtml() {
     ${prefRow("alerts", "bell.fill", "Notifications", onOff(prefs.alerts), !!prefs.alerts)}
     ${prefRow("turnAlerts", "hand.tap.fill", "Your turn", onOff(prefs.turnAlerts), !!prefs.turnAlerts && !off, undefined, off)}
     ${prefRow("queueAlerts", "sparkles", "Someone joins Ranked", onOff(prefs.queueAlerts), !!prefs.queueAlerts && !off, undefined, off)}
-    ${prefRow("casualAlerts", "bolt.fill", "Someone joins Quick Play or an LTM", onOff(prefs.casualAlerts), !!prefs.casualAlerts && !off, undefined, off)}
+    ${withNewPill("casualAlerts", prefRow("casualAlerts", "bolt.fill", "Someone joins Quick Play or an LTM", onOff(prefs.casualAlerts), !!prefs.casualAlerts && !off, undefined, off))}
     ${prefRow("inviteAlerts", "person.fill.badge.plus", "Friend invites", onOff(prefs.inviteAlerts), !!prefs.inviteAlerts && !off, undefined, off)}
+    ${withNewPill("challengeAlerts", prefRow("challengeAlerts", "flag.2.crossed.fill", "A friend challenges you", onOff(prefs.challengeAlerts), !!prefs.challengeAlerts && !off, undefined, off, 18))}
     ${prefRow("recordAlerts", "trophy.fill", "Records won or lost", onOff(prefs.recordAlerts), !!prefs.recordAlerts && !off, undefined, off)}
-    ${prefRow("dropAlerts", "calendar", "New splits & limited-time modes", onOff(prefs.dropAlerts), !!prefs.dropAlerts && !off, undefined, off)}
+    ${withNewPill("dropAlerts", prefRow("dropAlerts", "calendar", "New splits & limited-time modes", onOff(prefs.dropAlerts), !!prefs.dropAlerts && !off, undefined, off))}
   </div>`;
 }
 /** Golf opened from the Home Screen (as a web app) rather than in a browser tab. */
@@ -2033,9 +2169,19 @@ async function addToHomeScreen() {
   // (the browser has made no offer: not one that installs websites, or Golf is installed already)
   toast("Open your browser's menu and choose Install Golf or Add to Home Screen.");
 }
-function notificationsPage() {
-  document.title = "Notifications · Golf";
-  history.replaceState({}, "", appPath("/notifications"));
+/* The Notifications page: Preferences (the switches, and how to let Golf send them) and History
+   (what has been kept for the player), picked on a strip at the top as You's views are. It opens
+   on History while there is something unread there. */
+const NOTE_VIEWS = [
+  { key: "prefs", label: "Preferences", symbol: "gear" },
+  { key: "history", label: "History", symbol: "clock.arrow.circlepath" },
+];
+let notesView = "prefs";
+function notesTabsHtml() {
+  const at = Math.max(0, NOTE_VIEWS.findIndex((view) => view.key === notesView));
+  return `<nav class="aces-tabs top-tabs you-tabs notes-tabs c-fw" aria-label="Notifications" style="--at:${at}"><span class="aces-pointer c-p2" aria-hidden="true">${icon("chevron.up", 15, { idle: false, sw: 4.2 })}</span>${NOTE_VIEWS.map((view, i) => `<button type="button" class="aces-tab${view.key === notesView ? " on c-p2" : ""}" data-notes-view="${view.key}" aria-pressed="${view.key === notesView}">${tilted(view.symbol, 26, { key: `notes:${view.key}`, tilt: [-6, 6][i] })}<span>${view.label}</span>${newBadgeHtml(view.key)}</button>`).join("")}</nav>`;
+}
+function notesPrefsHtml() {
   const guide = homeScreenApp()
     ? `<section class="panel c-fw"><h2>${tilted("checkmark.circle.fill", 26)} On your Home Screen</h2><p>Golf is open from your Home Screen, so its notifications can reach you.</p></section>`
     : `<section class="panel c-p3"><h2>${tilted("house.fill", 26)} On iPhone</h2>
@@ -2047,14 +2193,53 @@ function notificationsPage() {
     : `<section class="panel c-p1"><h2>${tilted("house.fill", 26)} On Android</h2>
       <p>Put Golf on your Home Screen in one tap: it opens like an app, and its notifications reach you there.</p>
       <button type="button" class="btn small c-p1 panel-action" data-home-screen>${tilted("plus.circle.fill", 22)}<span>Add to Home Screen</span></button></section>`;
+  return `${alertsHtml()}${android}${guide}`;
+}
+/** The view's own parts: Preferences sees what is new there first (its pills are drawn with it). */
+function notesViewHtml() {
+  if (notesView === "history") return notesHistoryHtml();
+  seeNewSettings("notifications");
+  return notesPrefsHtml();
+}
+function notificationsPage(view = null) {
+  document.title = "Notifications · Golf";
+  history.replaceState({}, "", appPath("/notifications"));
+  notesView = view || (notesUnread ? "history" : "prefs");
   show(
     "notifications",
     `<div class="page scroll">${subHeader("Notifications")}<div class="stack wide">
-      ${alertsHtml()}
-      ${android}
-      ${guide}
+      ${notesTabsHtml()}
+      <div class="notes-view" data-notes-shown="${notesView}">${notesViewHtml()}</div>
     </div></div>`,
   );
+  if (notesView === "history") readNotes();
+}
+/** Show the Notifications page's `view`: the arrow slides across to it, and it is drawn below. */
+function setNotesView(view) {
+  if (view === notesView) return;
+  notesView = view;
+  const strip = document.querySelector(".notes-tabs"),
+    pointer = strip?.querySelector(".aces-pointer");
+  if (pointer) {
+    const was = pointer.getBoundingClientRect().left;
+    strip.style.setProperty("--at", Math.max(0, NOTE_VIEWS.findIndex((item) => item.key === view)));
+    const dx = was - pointer.getBoundingClientRect().left;
+    pointer.slide?.cancel();
+    if (Math.abs(dx) > 0.5 && pointer.animate && !reducedMotion.matches)
+      pointer.slide = pointer.animate([{ translate: `${dx}px 0` }, { translate: "0 0" }], { duration: 420, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+  }
+  strip?.querySelectorAll("[data-notes-view]").forEach((button) => {
+    const on = button.dataset.notesView === view;
+    button.classList.toggle("on", on);
+    button.classList.toggle("c-p2", on);
+    button.setAttribute("aria-pressed", String(on));
+  });
+  const shown = document.querySelector("[data-notes-shown]");
+  if (!shown) return;
+  shown.dataset.notesShown = view;
+  shown.innerHTML = notesViewHtml();
+  shown.animate?.([{ opacity: 0, translate: "0 0.8rem" }, { opacity: 1, translate: "0 0" }], { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+  if (view === "history") readNotes();
 }
 function togglePref(key) {
   if (key === "alerts" || key in ALERT_KINDS) return toggleAlerts(key);
@@ -2084,7 +2269,7 @@ function settingsBodyHtml({ resume = true, pages = true } = {}) {
       ${resume && session.room_id && page !== "room" ? `<button type="button" class="btn c-p1" data-nav="resume">${tilted("play.fill", 26)} Resume your table</button>` : ""}
       ${howToPlayButton()}
       <button type="button" class="btn c-p3" data-nav="history">${tilted("clock.arrow.circlepath", 26)} Match history</button>
-      <button type="button" class="btn c-p2" data-nav="notifications">${tilted("bell.fill", 26)} Notifications</button>
+      <button type="button" class="btn c-p2" data-nav="notifications">${tilted("bell.fill", 26)} Notifications${newBadgeHtml("notifications")}</button>
       <button type="button" class="btn c-p4" data-nav="patches">${tilted("newspaper.fill", 26)} Patch notes</button>
       <a class="btn c-fw" href="privacy">${tilted("lock.fill", 26)} Privacy</a>
     </div>` : ""}
@@ -4780,6 +4965,8 @@ document.addEventListener("click", async (event) => {
         tapSlot(JSON.parse(data.ref), button);
       return;
     }
+    if (data.notesView) return setNotesView(data.notesView);
+    if ("notesOpen" in data) return notificationsPage("history");
     if (data.bracketRound !== undefined) return showRound(Number(data.bracketRound));
     if (data.listTab) return historyGo(data.listTab);
     if (data.listStep) return historyGo(LIST_TABS[historyIndex(historyTab) + Number(data.listStep)]?.key);

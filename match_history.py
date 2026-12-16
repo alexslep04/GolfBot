@@ -43,6 +43,14 @@ class MatchHistory:
                 PRIMARY KEY(player, match_id, round))''')
             # each player's custom card designs (Your Deck), kept across restarts: {"AS": "hole-in-one"}
             self.connection.execute('CREATE TABLE IF NOT EXISTS decks (player TEXT PRIMARY KEY, choices TEXT NOT NULL)')
+            # each player's notifications, kept for the History on the Notifications page whether or
+            # not their devices were sent them (player '*': one for everyone, as a new split is)
+            self.connection.execute('''CREATE TABLE IF NOT EXISTS notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, player TEXT NOT NULL, at REAL NOT NULL,
+                kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL DEFAULT '')''')
+            self.connection.execute('CREATE INDEX IF NOT EXISTS notifications_player ON notifications(player, at)')
+            # when each player was first looked for (those for everyone count from then) and last read them
+            self.connection.execute('CREATE TABLE IF NOT EXISTS notifications_read (player TEXT PRIMARY KEY, since REAL NOT NULL, read_at REAL NOT NULL)')
             # Older hosts may still have a pre-reset series in memory. Prevent
             # those summaries from repopulating the database after a reset.
             for event in ('INSERT', 'UPDATE'):
@@ -65,6 +73,51 @@ class MatchHistory:
                                         (player, json.dumps(choices, sort_keys=True)))
             else:
                 self.connection.execute('DELETE FROM decks WHERE player=?', (player,))
+
+    NOTIFICATIONS_KEPT = 100  # each player's newest; older ones go
+
+    def note(self, player, kind, title, body, url='', at=None):
+        """Keep a notification for `player` ('*': for everyone)."""
+        at = time.time() if at is None else at
+        with self.lock, self.connection:
+            self.connection.execute('INSERT INTO notifications (player, at, kind, title, body, url) VALUES (?, ?, ?, ?, ?, ?)',
+                                    (player, at, kind, title, body, url or ''))
+            self.connection.execute('DELETE FROM notifications WHERE player=? AND id NOT IN '
+                                    '(SELECT id FROM notifications WHERE player=? ORDER BY at DESC, id DESC LIMIT ?)',
+                                    (player, player, self.NOTIFICATIONS_KEPT))
+
+    def _read_marks(self, player):
+        """(since, read_at) for a player, noted the first time they are looked for: from then on
+        the notifications for everyone are theirs too, and all of their own are unread."""
+        self.connection.execute('INSERT OR IGNORE INTO notifications_read VALUES (?, ?, 0)', (player, time.time()))
+        return self.connection.execute('SELECT since, read_at FROM notifications_read WHERE player=?', (player,)).fetchone()
+
+    def notifications(self, player, limit=50):
+        """A player's notifications, newest first, each saying whether it is unread; and how many are."""
+        with self.lock, self.connection:
+            since, read_at = self._read_marks(player)
+            rows = self.connection.execute(
+                "SELECT id, at, kind, title, body, url FROM notifications WHERE player=? OR (player='*' AND at>=?) "
+                "ORDER BY at DESC, id DESC LIMIT ?", (player, since, limit)).fetchall()
+            unread = self._unread(player, since, read_at)
+        return {'items': [{'id': id_, 'at': at, 'kind': kind, 'title': title, 'body': body, 'url': url, 'unread': at > read_at}
+                          for id_, at, kind, title, body, url in rows], 'unread': unread}
+
+    def _unread(self, player, since, read_at):
+        return self.connection.execute(
+            "SELECT COUNT(*) FROM notifications WHERE (player=? OR (player='*' AND at>=?)) AND at>?",
+            (player, since, read_at)).fetchone()[0]
+
+    def unread_notifications(self, player):
+        with self.lock, self.connection:
+            return self._unread(player, *self._read_marks(player))
+
+    def read_notifications(self, player, at=None):
+        """Everything up to now (or `at`) has been seen."""
+        with self.lock, self.connection:
+            self._read_marks(player)
+            self.connection.execute('UPDATE notifications_read SET read_at=MAX(read_at, ?) WHERE player=?',
+                                    (time.time() if at is None else at, player))
 
     def interrupt_open_matches(self):
         """Called when the serving application starts, not by read-only importers."""

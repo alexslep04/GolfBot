@@ -169,7 +169,13 @@ class FriendsServerTests(unittest.TestCase):
             who.post(f'/api/lobbies/{room.id}/leave')
         self.store.sessions[next(token for token, other in self.store.sessions.items() if other.username == 'Bo')].looking_until = 0
         bo_id = 'account:' + self.store.accounts.by_unique_name('bobo')['id']
-        self.store.push_subscriptions['bo-phone'] = {'endpoint': 'https://push.example/x', 'keys': {}, 'player': bo_id}
+        # (challenges have a switch of their own: a phone with them off is not sent one, while
+        # friend invites being off does not stop them)
+        self.store.push_subscriptions['bo-phone'] = {'endpoint': 'https://push.example/x', 'keys': {}, 'player': bo_id, 'challenges': False}
+        with mock.patch.object(server, 'send_push', create=True) as push:
+            self.assertFalse(send('quick').json()['notified'])
+        push.assert_not_called()
+        self.store.push_subscriptions['bo-phone'] = {'endpoint': 'https://push.example/x', 'keys': {}, 'player': bo_id, 'invites': False}
         with mock.patch.object(server, 'send_push', create=True):
             self.assertTrue(send('quick').json()['notified'])
         quick = self.store.rooms[reply(True).json()['queue']['room_id']]

@@ -72,6 +72,18 @@ function modeIcon(match) {
   return ["figure.2", "With friends"];
 }
 /**
+ * A session against Golfbot: the longest win streak it reached (each game saves the streak
+ * as it left it; a match saved before that is counted on its own games, the most won in a row).
+ */
+function sessionStreak(match) {
+  const saved = (match.rounds || []).map((game) => game.streak).filter((count) => typeof count === "number");
+  if (saved.length) return Math.max(...saved);
+  let run = 0,
+    best = 0;
+  for (const game of match.rounds || []) best = Math.max(best, (run = game.winner === 0 ? run + 1 : 0));
+  return best;
+}
+/**
  * Who a saved match is with: its winner, or with none decided whoever leads it as the
  * series is counted (see Room.series_leaders): on games won where games decide it, with
  * the fewest points between those level on games; on the fewest points alone in a series
@@ -1466,7 +1478,9 @@ function playPaneHtml() {
   // (with no connection there is nothing here to show: only that, and what can still be played)
   if (offlineNow()) return offlineHomeHtml();
   const credit = `<p class="credit">Designed by ${madeBy("Spencer")} &amp; ${madeBy("Alex")}</p>`;
-  return `<div class="tab-body play-body">${patchChip()}${puzzleHtml()}${friendsHtml()}${matchesHtml()}${credit}</div>`;
+  // (notifications not yet read: a chip for them under the patch notes', while there are any)
+  const notes = typeof notesCardHtml === "function" ? notesCardHtml() : "";
+  return `<div class="tab-body play-body">${patchChip()}<div class="notes-slot" data-notes-card data-drawn="${e(notes)}">${notes}</div>${puzzleHtml()}${friendsHtml()}${matchesHtml()}${credit}</div>`;
 }
 /**
  * The Best Margins rows (or, with none yet, a line saying so). `ranked` puts each
@@ -1707,7 +1721,7 @@ function welcomeHtml() {
       <p class="tab-sub welcome-sub">A custom version of the classic card game, designed by ${madeBy("Spencer")} and ${madeBy("Alex")}.</p>
     </div>
     <div class="welcome-foot">
-      <button type="button" class="close-btn c-fw welcome-skip" data-welcome-skip aria-label="Skip the tutorial">${icon("rectangle.portrait.and.arrow.right", 30, { idle: false })}<span>skip</span></button>
+      <button type="button" class="close-btn c-fw welcome-skip" data-welcome-skip aria-label="Skip the tutorial">${icon("rectangle.portrait.and.arrow.right", 30, { idle: false })}<span>Skip</span></button>
       <button type="button" class="btn c-p3 grow welcome-learn" data-welcome-learn>${twin[0]}<span>Learn to Play!</span>${twin[1]}</button>
     </div>
   </div>`;
@@ -2065,7 +2079,13 @@ function matchesHtml() {
     // (and whether that is you: the mode's icon is in the color the end of a game says it in,
     // a win's yellow or a loss's purple; a match you were not in, or with nobody ahead, is neither)
     const outcome = match.viewer == null || winner == null ? "" : winner === match.viewer ? "won" : "lost";
-    const kindSays = `${kindName}${outcome ? `, you ${outcome}` : ""}`;
+    // (against Golfbot, the longest streak the session reached in the mode's place: a flame, lit
+    // once there is one, over the number, as the table shows the streak)
+    const streak = kind === "dumbbell.fill" ? sessionStreak(match) : null;
+    const kindSays = `${kindName}${streak != null ? `, best streak ${streak}` : ""}${outcome ? `, you ${outcome}` : ""}`;
+    const kindMark = streak != null
+      ? `<span class="mh-kind mh-streak${streak ? " hot" : ""}" role="img" aria-label="${kindSays}" title="${kindSays}"><span class="flame">${icon("flame.fill", 24, { idle: false })}</span><span class="mh-streak-n">${stickerText(String(streak), { split: true, idle: false })}</span></span>`
+      : `<span class="mh-kind c-p1${outcome ? ` ${outcome}` : ""}" role="img" aria-label="${kindSays}" title="${kindSays}">${tilted(kind, 21, { key: `mh:${i}` })}</span>`;
     // a Ranked series moved each player's MMR: by how much, beside what it is now
     const moved = [...match.rounds].reverse().find((game) => Array.isArray(game.mmr))?.mmr;
     const players = names.map((name, seat) => {
@@ -2078,7 +2098,7 @@ function matchesHtml() {
     }).join("");
     // when its last game ended, on the right
     const ended = match.last_game_ended_at || Math.max(0, ...match.rounds.map((game) => game.ended_at || 0)) || match.updated_at;
-    return `${i ? `<hr class="mh-rule">` : ""}<button type="button" class="mh-row" style="--i:${Math.min(i, 3)}" data-match-open="${i}" aria-label="Match details"><span class="mh-kind c-p1${outcome ? ` ${outcome}` : ""}" role="img" aria-label="${kindSays}" title="${kindSays}">${tilted(kind, 21, { key: `mh:${i}` })}</span><div class="mh-players">${players}</div><time class="mh-when" datetime="${new Date(ended * 1000).toISOString()}">${e(agoShort(ended))}</time></button>`;
+    return `${i ? `<hr class="mh-rule">` : ""}<button type="button" class="mh-row" style="--i:${Math.min(i, 3)}" data-match-open="${i}" aria-label="Match details">${kindMark}<div class="mh-players">${players}</div><time class="mh-when" datetime="${new Date(ended * 1000).toISOString()}">${e(agoShort(ended))}</time></button>`;
   }).join("");
   // (with more of them saved, the next few are fetched as the end of the card comes into view)
   const more = homeData.matchesNext != null ? `<div class="mh-more" data-mh-more><span class="loading">Loading more…</span></div>` : "";

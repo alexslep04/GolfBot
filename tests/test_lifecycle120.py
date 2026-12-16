@@ -52,9 +52,23 @@ class LifecycleTests(unittest.TestCase):
         room = self.store.rooms[state['id']]
         self.assertTrue(room.counts_streak)
         room.game.phase = 'over'
-        with patch.object(self.store.progression, 'practice_result') as result:
+        with patch.object(self.store.progression, 'practice_result', return_value={'current': 1, 'best': 1, 'draws': 0}) as result:
             room.record_result()
         result.assert_called_once()
+
+    def test_each_game_against_golfbot_saves_the_streak_it_left(self):
+        # (the run goes on from before this session: Match history shows the longest it reached)
+        state = self.practice()
+        room = self.store.rooms[state['id']]
+        self.store.progression.practice_result('before', room.progression_players[0], 0)
+        for scores in ([1, 9], [2, 8], [5, 5], [9, 1]):
+            room.start_round()
+            room.game.phase = 'over'
+            with patch.object(room.game, 'score', side_effect=lambda player: scores[player]):
+                room.record_result()
+        self.assertEqual([game['streak'] for game in room.history], [2, 3, 3, 0])
+        saved = self.store.history.for_browser(next(iter(self.client.cookies.values())), kind='solo', mine=True)
+        self.assertEqual([game['streak'] for game in saved[0]['rounds']], [2, 3, 3, 0])
 
     def test_practice_info_reports_no_saved_game_for_guests(self):
         self.assertEqual(self.client.get('/api/practice').json(), {'saved': False})

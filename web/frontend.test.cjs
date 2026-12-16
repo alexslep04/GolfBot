@@ -1699,6 +1699,21 @@ test('the Play tab\'s matches show what a Ranked series did to each player\'s MM
   assert.doesNotMatch(html,/988|1012/);assert.match(html,/Ann<\/b><span class="mh-delta down"[^>]*>−12 MMR</);
   assert.match(html,/mh-player won"[^]*?Bo<\/b><span class="mh-delta up"[^>]*>\+12 MMR</);
 });
+test('a session against Golfbot shows the longest streak it reached, in place of the mode\'s icon',()=>{
+  const h=harness();
+  const games=(list)=>JSON.stringify(list.map((game,i)=>({round:i+1,scores:[1,2],ended_at:i+1,...game})));
+  // each game saves the streak as it left it (carried on from earlier sessions): the most of those
+  assert.equal(h.run(`sessionStreak({rounds:${games([{winner:0,streak:6},{winner:0,streak:7},{winner:1,streak:0},{winner:0,streak:1}])}})`),7);
+  // a session saved before games kept it: the most it won in a row
+  assert.equal(h.run(`sessionStreak({rounds:${games([{winner:0},{winner:0},{winner:null},{winner:0}])}})`),2);
+  assert.equal(h.run(`sessionStreak({rounds:${games([{winner:1}])}})`),0);
+  h.run(`homeData.matches=[{id:'m',solo:true,names:['Ann','Bo'],viewer:0,winner:null,points:[3,9],wins:[2,1],rounds:${games([{winner:0,streak:4},{winner:0,streak:5},{winner:1,streak:0}])},updated_at:1}]`);
+  const html=h.run('matchesHtml()');
+  assert.match(html,/<span class="mh-kind mh-streak hot" role="img" aria-label="Solo, best streak 5, you won"[^>]*><span class="flame">[^]*?<span class="mh-streak-n"><span class="stk"[^>]*>5<\/span><\/span><\/span>/);
+  assert.doesNotMatch(html,/dumbbell/);
+  h.run(`homeData.matches[0].rounds=${games([{winner:1,streak:0}])}`);
+  assert.match(h.run('matchesHtml()'),/<span class="mh-kind mh-streak" role="img" aria-label="Solo, best streak 0/);
+});
 test('the Play tab\'s matches: the mode\'s icon, a trophy by whoever is ahead as the series is counted, yellow only when that is you',()=>{
   const h=harness();
   // the kind of game it was, by the icon its way to play has in Start a Game (not the rules it was played with)
@@ -1706,11 +1721,11 @@ test('the Play tab\'s matches: the mode\'s icon, a trophy by whoever is ahead as
   for(const [more,name] of kinds) assert.equal(h.run(`modeIcon(${JSON.stringify(more)})[1]`),name);
   assert.deepEqual(kinds.map(([more])=>h.run(`modeIcon(${JSON.stringify(more)})[0]`)),['sparkles','bolt.fill','dumbbell.fill','person.2.fill','trophy.fill','figure.2']);
   const row=(more)=>{h.run(`homeData.matches=[${JSON.stringify({id:'m',names:['Ann','Bo'],avatars:['dog','cat'],viewer:0,winner:null,points:[20,9],wins:[0,1],rounds:[{round:1,scores:[20,9],winner:1,ended_at:1}],updated_at:1,house_rules:true,...more})}]`);return h.run('matchesHtml()');};
-  assert.match(row({solo:true,viewer:null}),/<span class="mh-kind c-p1" role="img" aria-label="Solo" title="Solo">/);assert.doesNotMatch(row({solo:true}),/House rules/);
+  assert.match(row({viewer:null}),/<span class="mh-kind c-p1" role="img" aria-label="With friends" title="With friends">/);assert.doesNotMatch(row({solo:true}),/House rules/);
   // the icon is in the color the end of a game says the result in: a win of yours yellow, a loss purple (each theme's
   // own, as "You Win!" and "You Lose" are); a match you were not in, or with nobody ahead, keeps the icon's own blue
-  assert.match(row({solo:true,winner:0}),/<span class="mh-kind c-p1 won" role="img" aria-label="Solo, you won" title="Solo, you won">/);
-  assert.match(row({solo:true,winner:1}),/<span class="mh-kind c-p1 lost" role="img" aria-label="Solo, you lost" title="Solo, you lost">/);
+  assert.match(row({winner:0}),/<span class="mh-kind c-p1 won" role="img" aria-label="With friends, you won" title="With friends, you won">/);
+  assert.match(row({winner:1}),/<span class="mh-kind c-p1 lost" role="img" aria-label="With friends, you lost" title="With friends, you lost">/);
   assert.match(row({rated:true}),/<span class="mh-kind c-p1 lost" role="img" aria-label="Ranked, you lost"/); // (undecided: whoever leads it)
   assert.match(row({rated:true,points:[9,9],wins:[1,1]}),/<span class="mh-kind c-p1" role="img" aria-label="Ranked" title="Ranked">/);
   assert.match(row({winner:1,viewer:null}),/<span class="mh-kind c-p1" role="img" aria-label="With friends"/);
@@ -2584,6 +2599,68 @@ test('before a limited-time mode, a sheet says what it is, with Play and "Don\'t
   assert.match(h.run('puzzleIntroToggle()'),/Don't show again today/);
 });
 
+test('a friend\'s challenge: a notification switch of its own, on unless turned off; the sheet says they are told',()=>{
+  const h=harness();
+  assert.equal(h.run('prefs.challengeAlerts'),true);
+  assert.ok(h.run('DEVICE_PREFS').includes('challengeAlerts'));
+  h.run('prefs.alerts=true');
+  assert.match(h.run('alertsHtml()'),/data-pref="challengeAlerts"[^>]*>[^]*A friend challenges you/);
+  assert.equal(h.run('alertsWanted(prefs).challenges'),true);
+  h.run('prefs.challengeAlerts=false');assert.equal(h.run('alertsWanted(prefs).challenges'),false);
+  h.run('prefs.challengeAlerts=true;prefs.alerts=false');assert.equal(h.run('alertsWanted(prefs).challenges'),false);
+  // (the subscription says so)
+  assert.match(fs.readFileSync(path.join(__dirname,'app.js'),'utf8'),/challenges: !!wanted\.challenges,/);
+  // the sheet: under its title, that they will be told
+  h.run('globalThis.__sheet="";openSheet=(html)=>__sheet=html;challengeSheet("lily","Lily")');
+  assert.match(h.run('__sheet'),/<h2>Challenge Lily<span class="sheet-sub">Lily will get a notification that you challenged them!<\/span><\/h2>/);
+  assert.doesNotMatch(h.run('__sheet'),/Pick what to play/);
+});
+test('new settings: a red dot with no number on the gear and on their page\'s button until Preferences is opened, then NEW on each for five seconds',()=>{
+  const h=harness();
+  assert.deepEqual(JSON.parse(h.run('JSON.stringify(unseenSettings())')),['casualAlerts','dropAlerts','challengeAlerts']);
+  assert.match(h.run('topbar()'),/data-settings[^>]*>[^]*<span class="badge c-p2 new-dot" data-new-badge="gear" aria-label="Something new"><\/span>/);
+  assert.match(h.run('settingsBodyHtml()'),/Notifications<span class="badge c-p2 new-dot" data-new-badge="notifications"[^>]*><\/span><\/button>/);
+  assert.match(h.run('notesTabsHtml()'),/data-notes-view="prefs"[^]*?<span class="badge c-p2 new-dot" data-new-badge="prefs" aria-label="Something new"><\/span>/);
+  // Preferences shown: seen (kept on this device), the dots gone, and the pills up beside their rows (not in them: a greyed switch leaves its pill bright)
+  h.run('globalThis.__timers=[];setTimeout=(fn,ms)=>__timers.push([fn,ms]);globalThis.__kept={};localStorage.setItem=(k,v)=>__kept[k]=v;notesView="prefs"');
+  const page=h.run('notesViewHtml()');
+  assert.deepEqual(JSON.parse(h.run('JSON.stringify(unseenSettings())')),[]);
+  assert.match(h.run('__kept["golf-settings-seen"]'),/challengeAlerts/);
+  assert.match(h.run('topbar()'),/data-new-badge="gear" aria-label="Something new" hidden>/);
+  assert.equal((page.match(/data-new-pill=/g)||[]).length,3);
+  assert.match(page,/<div class="pref-slot"><button[^]*?A friend challenges you[^]*?<\/button><span class="flag-new pref-new c-s4" data-new-pill="challengeAlerts"/);
+  assert.equal(h.run('__timers.at(-1)[1]'),5000);
+  h.run('__timers.at(-1)[0]()');
+  assert.doesNotMatch(h.run('alertsHtml()'),/data-new-pill|pref-slot/);
+  h.run('seeNewSettings("notifications")');assert.equal(h.run('__timers.length'),1); // (once only)
+});
+test('notifications not yet read: counted on the way to History, a dot on the gear, marked in History, and a chip on the home screen',()=>{
+  const h=harness();
+  h.run('for (const key of unseenSettings()) settingsSeen.add(key)');
+  h.run('notesUnread=2;notesList={unread:2,items:[{id:2,at:Date.now()/1000-60,kind:"challenges",title:"Ann challenged you!",body:"To Quick Play. Open Golf to answer.",unread:true},{id:1,at:Date.now()/1000-120,kind:"records",title:"Record broken!",body:"You now hold Lowest score.",unread:true},{id:0,at:1,kind:"drops",title:"Old news",body:"",unread:false}]}');
+  // (the gear: a dot, no number; the Notifications button and History: the count)
+  assert.match(h.run('topbar()'),/<span class="badge c-p2 new-dot" data-new-badge="gear" aria-label="Something new"><\/span>/);
+  assert.match(h.run('settingsBodyHtml()'),/Notifications<span class="badge c-p2" data-new-badge="notifications" aria-label="2 unread notifications">2<\/span>/);
+  assert.match(h.run('notesTabsHtml()'),/data-new-badge="prefs"[^>]*hidden>[^]*data-new-badge="history" aria-label="2 unread notifications">2</);
+  // History: each row with its kind's symbol, the unread ones marked; with notifications off, a word that they are all kept here
+  h.run('prefs.alerts=false');
+  const list=h.run('notesHistoryHtml()');
+  assert.match(list,/Notifications are off, so these weren't sent to your device/);
+  assert.equal((list.match(/class="note-row unread"/g)||[]).length,2);
+  assert.match(list,/class="note-row" [^]*Old news/);
+  assert.match(list,/Ann challenged you![^]*To Quick Play\. Open Golf to answer\./);
+  h.run('prefs.alerts=true');assert.doesNotMatch(h.run('notesHistoryHtml()'),/notes-off/);
+  // the home screen's chip, as the patch notes' is: how many, and a way to History
+  assert.match(h.run('notesCardHtml()'),/<button type="button" class="chip patch-chip notes-chip c-p2" data-notes-open>[^]*<span>2 new notifications<\/span>/);
+  assert.match(h.run('playPaneHtml()'),/data-notes-card[^>]*><button type="button" class="chip patch-chip notes-chip c-p2"/);
+  h.run('notesUnread=1');assert.match(h.run('notesCardHtml()'),/<span>1 new notification<\/span>/);
+  h.run('notesUnread=0');assert.equal(h.run('notesCardHtml()'),'');
+  // (a presence update asked for before History was read is out of date: it changes nothing)
+  h.run('notesMoves=3;notesTold(5,2)');assert.equal(h.run('notesUnread'),0);
+  assert.match(fs.readFileSync(path.join(__dirname,'app.js'),'utf8'),/notesTold\(presenceState\.notifications_unread \|\| 0, notesAsked\)/);
+  // opened on History while there is something unread there
+  assert.match(fs.readFileSync(path.join(__dirname,'app.js'),'utf8'),/notesView = view \|\| \(notesUnread \? "history" : "prefs"\);/);
+});
 test('someone joining Quick Play, Rule Draft or a Puzzle Rush: a switch of its own, and a toast with Golf open',()=>{
   const h=harness();
   // (its own switch on the Notifications page, and its own kind on the subscription)
@@ -3206,7 +3283,7 @@ test('someone new to Golf is welcomed first: Learn to Play! goes to the Tutorial
   // (the same two links as the home screen's credit)
   assert.equal(h.run('madeBy("Spencer")').startsWith('<a href="https://spencersteadman.com" target="_blank" rel="noopener">Spencer<'),true);
   assert.match(css0,/\.welcome-sub a \{\n  color: inherit;\n  text-decoration: none;\n  white-space: nowrap;\n\}/);
-  assert.match(html,/<div class="welcome-foot">\s*<button type="button" class="close-btn c-fw welcome-skip" data-welcome-skip aria-label="Skip the tutorial"><svg[^>]*>(?:(?!<\/svg>)[^])*<\/svg><span>skip<\/span><\/button>\s*<button type="button" class="btn c-p3 grow welcome-learn" data-welcome-learn>[^]*?<span>Learn to Play!<\/span>[^]*?<\/button>/);
+  assert.match(html,/<div class="welcome-foot">\s*<button type="button" class="close-btn c-fw welcome-skip" data-welcome-skip aria-label="Skip the tutorial"><svg[^>]*>(?:(?!<\/svg>)[^])*<\/svg><span>Skip<\/span><\/button>\s*<button type="button" class="btn c-p3 grow welcome-learn" data-welcome-learn>[^]*?<span>Learn to Play!<\/span>[^]*?<\/button>/);
   // Learn to Play!: remembered, and into the Tutorial; skip: remembered, and to the home screen. Either way, once
   h.run('globalThis.went=[];page="welcome";reducedMotion={matches:true};root.querySelector=()=>null;startTutorial=async()=>{went.push("tutorial");};home=()=>{went.push("home");};toast=(text)=>went.push("toast:"+text)');
   await h.run('leaveWelcome(true)');

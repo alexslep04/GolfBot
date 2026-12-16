@@ -32,6 +32,12 @@ def puzzle_svg(paper, border, width, height, units, card, rim=False):
     svg, marks = re.subn(r'<use xlink:href="#(stroke\d_[\d_]+)" fill="#F47979"/>\s*<mask id="(stroke\d_[\d_]+)".*?</mask>\s*'
                          r'<path [^>]*mask="url\(#\2\)"/>', '', svg, flags=re.S)
     assert marks == 4, marks
+    # (each cut ends halfway into the border, not at the card's outer edge, where the texture
+    # effect pushed its end out past the card)
+    for edge, inset in (('d="M42 0V15', 'd="M42 2V15'), (' 71.5 44.5H88"', ' 71.5 44.5H86"'),
+                        ('d="M46 122.5L46 107.5', 'd="M46 121L46 107.5'), ('L3.89031e-06 78"', 'L2 78"')):
+        assert svg.count(edge) == 1, edge
+        svg = svg.replace(edge, inset)
     if rim:
         # (the paper left out: what is drawn is the border and the cuts)
         svg = svg.replace(f'fill="{PAPER}"', 'fill="none"')

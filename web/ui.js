@@ -352,6 +352,7 @@ const prefs = {
   casualAlerts: true, // with it: a notification when someone joins Quick Play, Rule Draft or a Puzzle Rush
   recordAlerts: true, // with it: a notification when you take a record, or lose one
   inviteAlerts: true, // with it: a notification when a friend invites you to their table
+  challengeAlerts: true, // with it: a notification when a friend challenges you (on unless turned off)
   dropAlerts: true, // with it: a notification when a new Ranked split starts, or a limited-time mode comes out
   theme: "golf", // the look of the whole game: see THEMES
   contrastCards: false, // four-color suits: orange diamonds and blue clubs
@@ -441,7 +442,7 @@ function applyPrefs() {
 }
 // Settings that belong to this device alone (notifications need its own
 // permission), so they are never saved to or taken from an account.
-const DEVICE_PREFS = ["alerts", "turnAlerts", "queueAlerts", "casualAlerts", "recordAlerts", "inviteAlerts", "dropAlerts"];
+const DEVICE_PREFS = ["alerts", "turnAlerts", "queueAlerts", "casualAlerts", "recordAlerts", "inviteAlerts", "challengeAlerts", "dropAlerts"];
 let onPrefsSaved = null; // app.js: save the change to a signed-in account too
 function storePrefs() {
   try {

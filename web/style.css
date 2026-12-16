@@ -2911,53 +2911,53 @@ button.tag-rules:active > .tag-in {
    cuts alone beside each (laid back over the rank and suit, as every card's border is), and
    the noise is cut to the face. (Each theme's face rule outranks these, hence !important.) */
 .face.front.puzzle {
-  --puzzle-face: url(assets/card-face-black-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-black-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-black-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-black-puzzle.png?v=3);
   background-image: var(--puzzle-face) !important;
 }
 .face.front.puzzle.red {
-  --puzzle-face: url(assets/card-face-red-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-red-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-red-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-red-puzzle.png?v=3);
 }
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle {
-  --puzzle-face: url(assets/card-face-black-dark-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-black-dark-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-black-dark-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-black-dark-puzzle.png?v=3);
 }
 :root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle.red {
-  --puzzle-face: url(assets/card-face-red-dark-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-red-dark-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-red-dark-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-red-dark-puzzle.png?v=3);
 }
 :root[data-theme="night"] .face.front.puzzle {
-  --puzzle-face: url(assets/card-face-black-night-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-black-night-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-black-night-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-black-night-puzzle.png?v=3);
 }
 :root[data-theme="night"] .face.front.puzzle.red {
-  --puzzle-face: url(assets/card-face-red-night-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-red-night-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-red-night-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-red-night-puzzle.png?v=3);
 }
 :root.contrast-cards .face.front.puzzle.suit-D {
-  --puzzle-face: url(assets/card-face-orange-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-orange-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-orange-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-orange-puzzle.png?v=3);
 }
 :root.contrast-cards .face.front.puzzle.suit-C {
-  --puzzle-face: url(assets/card-face-blue-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-blue-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-blue-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-blue-puzzle.png?v=3);
 }
 :root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle.suit-D {
-  --puzzle-face: url(assets/card-face-orange-dark-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-orange-dark-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-orange-dark-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-orange-dark-puzzle.png?v=3);
 }
 :root.contrast-cards:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) .face.front.puzzle.suit-C {
-  --puzzle-face: url(assets/card-face-blue-dark-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-blue-dark-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-blue-dark-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-blue-dark-puzzle.png?v=3);
 }
 :root.contrast-cards[data-theme="night"] .face.front.puzzle.suit-D {
-  --puzzle-face: url(assets/card-face-orange-night-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-orange-night-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-orange-night-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-orange-night-puzzle.png?v=3);
 }
 :root.contrast-cards[data-theme="night"] .face.front.puzzle.suit-C {
-  --puzzle-face: url(assets/card-face-blue-night-puzzle.png?v=2);
-  --puzzle-rim: url(assets/card-rim-blue-night-puzzle.png?v=2);
+  --puzzle-face: url(assets/card-face-blue-night-puzzle.png?v=3);
+  --puzzle-rim: url(assets/card-rim-blue-night-puzzle.png?v=3);
 }
 .face.front.puzzle > .rim {
   background-image: var(--puzzle-rim);
@@ -7559,11 +7559,12 @@ button:disabled > .haptic-switch {
 .pb-row.first .pb-score {
   --fill: var(--p3);
 }
+/* (in its box's own text color: the blue's, each theme's) */
 .pb-empty {
   margin: 0;
   font: 700 1.4rem/1.35 var(--text);
   text-align: center;
-  color: var(--fw-text);
+  color: var(--ct, var(--fw-text));
 }
 .solve-btn {
   min-height: 6.4rem;
@@ -7781,6 +7782,27 @@ button:disabled > .haptic-switch {
 .mh-kind.lost {
   --fill: var(--sad);
   --stroke: var(--paper);
+}
+/* (against Golfbot: the longest streak the session reached, the table's flame over its number,
+   gray and faded at none) */
+.mh-kind.mh-streak {
+  grid-template-rows: auto auto;
+  --fill: var(--gray);
+  --stroke: var(--paper);
+  opacity: 0.55;
+}
+.mh-kind.mh-streak.hot {
+  --fill: var(--flame);
+  --stroke: var(--flame-edge);
+  opacity: 1;
+}
+.mh-streak .flame {
+  display: grid;
+}
+.mh-streak-n {
+  margin-top: -0.6rem;
+  font: 700 2.2rem/1 var(--round);
+  --sw: 0.5rem;
 }
 .mh-players {
   display: flex;
@@ -8335,6 +8357,120 @@ button:disabled > .haptic-switch {
   box-shadow: 0.15rem 0.15rem 0 var(--shadow);
   translate: var(--dx, 0px) var(--dy, 0px);
 }
+/* (the same pill on a setting added lately, on its row's top right corner: up for five
+   seconds when its page opens) */
+.pref-slot {
+  position: relative;
+  display: grid;
+}
+.flag-new.pref-new {
+  top: -1rem;
+  right: -0.6rem;
+  padding: 0.15rem 0.6rem 0.05rem;
+  border-width: 0.25rem;
+  font-size: 1.2rem;
+}
+/* Something new in Settings: a red dot, with no number, on the gear's corner (and on the
+   button for its page, in Settings) */
+.badge.new-dot {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.2rem;
+  width: 1.8rem;
+  min-width: 0;
+  height: 1.8rem;
+  padding: 0;
+  border: 0.3rem solid var(--paper);
+  border-radius: 50%;
+  background: var(--c);
+  font-size: 0; /* (the count it is given is not shown) */
+  box-shadow: 0.15rem 0.15rem 0 var(--shadow);
+  pointer-events: none;
+}
+.btn .badge.new-dot {
+  top: -0.6rem;
+  right: -0.4rem;
+}
+.badge.new-dot[hidden] {
+  display: none;
+}
+/* (a dot on Preferences, on the strip at the top of Notifications: beside its icon, as a count is) */
+.aces-tab .badge.new-dot {
+  top: -0.1rem;
+  right: calc(50% - 3.2rem);
+}
+
+/* ---------- Notifications: History, and the home screen's card for what is unread ---------- */
+.notes-view {
+  display: contents;
+}
+.notes-off {
+  margin: 0;
+  text-align: center;
+}
+/* each notification: its kind's symbol, what it said, and when */
+.note-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 0.2rem;
+  text-align: left;
+  animation: row-in 0.4s var(--spring) calc(var(--i, 0) * 60ms) both;
+}
+.note-ico {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 3.4rem;
+  --fill: var(--c2);
+  --stroke: var(--c);
+}
+/* (one not yet read: a red dot on its symbol's corner) */
+.note-row.unread .note-ico::after {
+  content: "";
+  position: absolute;
+  top: -0.3rem;
+  right: -0.4rem;
+  width: 1.2rem;
+  height: 1.2rem;
+  border: 0.2rem solid var(--paper);
+  border-radius: 50%;
+  background: var(--p2);
+}
+.note-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  font: 700 1.7rem/1.25 var(--text);
+}
+.note-text > span {
+  font-size: 1.4rem;
+  opacity: 0.8;
+}
+.note-when {
+  align-self: start;
+  padding-top: 0.3rem;
+  color: var(--fw);
+  font: 700 1.3rem/1.2 var(--text);
+  white-space: nowrap;
+}
+.notes-box .note-text {
+  color: var(--fw-text);
+}
+.notes-slot {
+  display: flex;
+  justify-content: center;
+}
+.notes-slot:empty {
+  display: none;
+}
+/* (under the patch notes' chip: the two close together, as one group) */
+.patch-chip + .notes-slot {
+  margin-top: -1.2rem;
+}
+
 /* (the note under the flags, on which games count) */
 .flags-note {
   margin-top: 0.4rem;

@@ -948,6 +948,9 @@ class Room:
         self.last_winner = winner
         if self.solo:
             self.streak = self.streak + 1 if winner == 0 else 0
+            # (the win streak against Golfbot as this game left it: Match history shows the
+            # longest a session's reached; Practice's own count replaces it below)
+            self.history[-1]['streak'] = self.streak
         self.round_recorded = True
         self.ready = [False] * len(self.seats)
         if self.solo:
@@ -992,7 +995,8 @@ class Room:
                             self.match_id + ':series', self.progression_players, self.champion, self.patch)
                         self.history[-1]['series_winner'] = self.champion
                 if self.counts_streak:
-                    self.progression.practice_result(event_id, self.progression_players[0], winner, self.patch)
+                    practice = self.progression.practice_result(event_id, self.progression_players[0], winner, self.patch)
+                    self.history[-1]['streak'] = practice['current']
             if self.history_store and not self.debug_edited:
                 self.history_store.save(self)
                 self.record_spectators(ended_at)
@@ -2397,6 +2401,15 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         except Exception:
             log.exception('Turn notification failed')
 
+    def keep_notification(player, kind, payload):
+        """Keep a notification in the player's History (the Notifications page), whether or not
+        any device of theirs is sent it. (Only those worth reading later: records, friends'
+        invitations and challenges, and new splits and modes; not "your turn", nor a queue's.)"""
+        try:
+            store.history.note(player, kind, payload['title'], payload.get('body', ''), payload.get('url', ''))
+        except Exception:
+            log.exception('Could not keep a notification')
+
     def notify_turn(room):
         """Tell the player whose turn it is, once per turn, if no page of theirs is in front."""
         game = room.game
@@ -2487,6 +2500,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         payload = ({'title': 'Record broken!', 'body': f'You now hold {title}.'} if won else
                    {'title': 'Record lost', 'body': f'{taker or "Someone"} took your {title} record.'})
         payload.update(tag=f'golf-record-{title}', url='aces')
+        keep_notification(player, 'records', payload)
         loop = asyncio.get_running_loop()
         for token, subscription in subscriptions_for(player):
             if subscription.get('records') is False:
@@ -2528,6 +2542,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         loop = asyncio.get_running_loop()
         for key, payload in new.items():
             log.info('Announcing %s', key)
+            keep_notification('*', 'drops', payload)
             for token, subscription in list(store.push_subscriptions.items()):
                 if subscription.get('drops'):
                     loop.run_in_executor(None, send_push, token, subscription, payload)
@@ -2949,8 +2964,22 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         queue: bool = False  # "someone joined the Ranked queue" notifications
         records: bool = True  # "record broken" and "record lost" notifications
         invites: bool = True  # a friend's invitation to their table
+        challenges: bool = True  # a friend's challenge (on for every device that has not said otherwise)
         drops: bool = False  # a new Ranked split, or a limited-time mode released
         casual: bool = False  # "someone joined" notifications for Quick Play, Rule Draft and Puzzle Rush
+
+    @app.get('/api/notifications')
+    async def notification_history(request: Request, limit: int = 50):
+        """The player's notifications (newest first, each saying whether it is unread)."""
+        session = session_for(request)
+        return await asyncio.to_thread(store.history.notifications, puzzle_player(session), max(1, min(limit, 100)))
+
+    @app.post('/api/notifications/read')
+    async def notifications_read(request: Request):
+        """The player has looked at their History: what is there is read."""
+        session = session_for(request)
+        await asyncio.to_thread(store.history.read_notifications, puzzle_player(session))
+        return {'unread': 0}
 
     @app.get('/api/push/key')
     async def push_key(request: Request):
@@ -2970,6 +2999,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         store.push_subscriptions[session.token] = {'endpoint': endpoint, 'keys': subscription['keys'],
                                                    'turn': body.turn, 'queue': body.queue,
                                                    'records': body.records, 'invites': body.invites,
+                                                   'challenges': body.challenges,
                                                    'drops': body.drops, 'casual': body.casual,
                                                    # (whose device it is, kept through a restart)
                                                    'player': puzzle_player(session)}
@@ -3994,6 +4024,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             'tournament': tournament_presence(session),
             # how many are waiting for a Ranked match, for Quick Play, for Rule Draft and for a Puzzle Rush
             **queue_counts(),
+            # notifications in their History not yet read (the Notifications page's, and the home screen's card)
+            'notifications_unread': await asyncio.to_thread(store.history.unread_notifications, puzzle_player(session)),
             'username': session.username,
         }
 
@@ -4020,15 +4052,17 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             raise HTTPException(404, 'You can only invite your friends this way.')
         devices = [(token, subscription) for token, subscription in subscriptions_for('account:' + friend['id'])
                    if subscription.get('invites', True)]
-        if not devices:
-            raise HTTPException(409, f"{friend.get('display_name') or friend['unique_name']} hasn't turned on notifications.")
         session.invite_times = [stamp for stamp in session.invite_times if stamp > time.time() - 60]
         if len(session.invite_times) >= 10:
             raise HTTPException(429, 'Please wait before sending more invitations.')
         session.invite_times.append(time.time())
-        room.friend_invites = {*getattr(room, 'friend_invites', set()), friend['unique_name']}
         payload = {'title': f'{session.username} invited you to play!',
                    'body': f'Join them at {room.name}.', 'tag': f'golf-invite-{room.id}', 'url': f'lobby/{room.id}'}
+        # (kept in their History either way: with no device to tell, they see it when they next open Golf)
+        keep_notification('account:' + friend['id'], 'invites', payload)
+        if not devices:
+            raise HTTPException(409, f"{friend.get('display_name') or friend['unique_name']} hasn't turned on notifications. They'll see your invite when they next open Golf.")
+        room.friend_invites = {*getattr(room, 'friend_invites', set()), friend['unique_name']}
         loop = asyncio.get_running_loop()
         for token, subscription in devices:
             loop.run_in_executor(None, send_push, token, subscription, payload)
@@ -4099,13 +4133,14 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         theirs = [other for other in store.sessions.values() if other.account and other.account['id'] == friend['id']]
         online = any(other.online_until > now for other in theirs)
         notified = False
+        payload = {'title': f'{session.username} challenged you!',
+                   'body': f'To {CHALLENGE_MODES[body.mode]}. Open Golf to answer.', 'tag': 'golf-challenge', 'url': ''}
+        keep_notification('account:' + friend['id'], 'challenges', payload)
         if not any(other.looking_until > now for other in theirs):
             # (Golf is not in front of them: a notification to their devices, which opens it)
-            payload = {'title': f'{session.username} challenged you!',
-                       'body': f'To {CHALLENGE_MODES[body.mode]}. Open Golf to answer.', 'tag': 'golf-challenge', 'url': ''}
             loop = asyncio.get_running_loop()
             for token, subscription in subscriptions_for('account:' + friend['id']):
-                if subscription.get('invites', True):
+                if subscription.get('challenges', True):
                     loop.run_in_executor(None, send_push, token, subscription, payload)
                     notified = True
         return {'sent': True, 'online': online, 'notified': notified, 'name': name, 'challenges': challenge_view(session)}
