@@ -750,18 +750,7 @@ class TableTests(unittest.TestCase):
         opp_up = room.puzzle["spec"].get("opp_up")
         self.assertEqual([slot["visible"] for slot in game["players"][1]], [opp_up is None or i in opp_up for i in range(6)])
         best = room.puzzle["spec"]["best"][0]
-        # the best first move, then the best at each point after it
-        while state["game"]["phase"] != "over":
-            node, options = room.puzzle["solver"].options(room.game)
-            move = min(options, key=options.get)
-            if move[0] == "bonus":
-                state = self.play(state, "swap", refs=[list(ref) for ref in move[1]])
-            elif move[0] == "pass":
-                state = self.play(state, "swap", refs=[[1, 0], [1, 1]])
-            elif move[0] == "burn":
-                state = self.play(state, "pick", refs=[list(move[1])])
-            else:
-                state = self.play(state, {"end": "end_turn"}.get(move[0], move[0]), **({"index": move[1]} if len(move) > 1 else {}))
+        state = self.play_best(state, room)
         last = state["puzzle"]["last"]
         self.assertEqual((state["status"], last["best"], last["top3"], last["loss"]), ("finished", True, True, 0.0))
         self.assertNotIn("accuracy", last)
@@ -788,14 +777,47 @@ class TableTests(unittest.TestCase):
         retry = self.client.post(f"/api/lobbies/{after['id']}/action", json={"action": "retry", "version": after["version"]})
         self.assertEqual(retry.status_code, 409)
 
+    def play_best(self, state, room):
+        """The best first move, then the best at each point after it, to the end."""
+        while state["game"]["phase"] != "over":
+            node, options = room.puzzle["solver"].options(room.game)
+            move = min(options, key=options.get)
+            if move[0] == "bonus":
+                state = self.play(state, "swap", refs=[list(ref) for ref in move[1]])
+            elif move[0] == "pass":
+                state = self.play(state, "swap", refs=[[1, 0], [1, 1]])
+            elif move[0] == "burn":
+                state = self.play(state, "pick", refs=[list(move[1])])
+            else:
+                state = self.play(state, {"end": "end_turn"}.get(move[0], move[0]), **({"index": move[1]} if len(move) > 1 else {}))
+        return state
+
+    def test_a_puzzle_about_every_rule_is_dealt_played_to_the_end_and_marked_correct(self):
+        # (each rule's in turn, add-ons and all: the rule a puzzle is made about is the one picked)
+        for rule in rp.RULES:
+            with self.subTest(rule=rule), unittest.mock.patch(
+                    "server.random.choice", side_effect=lambda options, rule=rule: rule if rule in options else list(options)[0]):
+                state = self.client.post('/api/rule-puzzle', json={"addons": list(rp.ADDONS)}).json()
+                self.assertEqual(state["puzzle"]["rule"], rule)
+                room = self.store.rooms[state["id"]]
+                state = self.play_best(state, room)
+                last = state["puzzle"]["last"]
+                self.assertEqual((state["status"], last["best"], last["loss"]), ("finished", True, 0.0))
+                # (every card turned up and scored, PuzzleBot's face-down ones too: but a burned card's empty place)
+                self.assertTrue(all(slot["visible"] or slot.get("burned") for hand in state["game"]["players"] for slot in hand),
+                                state["game"]["players"])
+
     def test_a_poor_move_is_marked_down_and_told_what_was_better(self):
         state = self.client.post('/api/rule-puzzle').json()
         room = self.store.rooms[state["id"]]
         spec = room.puzzle["spec"]
         worst = max((move for move in spec["root"] if move[0] == "swap"), key=spec["root"].get)
         state = self.play(state, "swap", index=worst[1])
-        while state["game"]["phase"] != "over":  # (a pair it happened to make: any swap ends it)
-            state = self.play(state, "swap", refs=[[1, 0], [1, 1]])
+        while state["game"]["phase"] != "over":
+            if state["game"]["phase"] == "burn":  # (a burn it earned: on the discard, which changes neither hand)
+                state = self.play(state, "pick", refs=[["discard", None]])
+            else:  # (a pair it happened to make: any swap ends it)
+                state = self.play(state, "swap", refs=[[1, 0], [1, 1]])
         last = state["puzzle"]["last"]
         self.assertFalse(last["best"])
         self.assertEqual(last["top3"], last["place"] <= 3)
