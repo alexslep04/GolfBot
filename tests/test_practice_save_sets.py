@@ -47,9 +47,13 @@ class PracticeSaveSetTests(unittest.TestCase):
         self.assertEqual(restored._new_bonuses(0), 0)
 
     def test_a_failed_save_does_not_raise_into_the_move(self):
-        room = practice_room(Broken())
-        with self.assertLogs('server', level='ERROR'):
+        # (the storage breaks once the table is dealt: dealing saves too, and its failure, logged
+        # outside assertLogs, printed a traceback into the test output as if something had gone wrong)
+        room = practice_room(Recorder())
+        room.progression = Broken()
+        with self.assertLogs('server', level='ERROR') as logged:
             room.save_practice()
+        self.assertIn('storage failed', logged.output[0])
 
     def test_a_single_legal_move_is_played_without_searching(self):
         class Position:

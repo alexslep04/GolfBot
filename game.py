@@ -87,7 +87,7 @@ RULE_OPTIONS = [
     ("holdem", "Hold 'em"),
     ("v10", "V10 engine"),
     ("tricky_straights", "Tricky straights"),
-    ("ripped_five", "The ripped 5"),
+    ("ripped_five", "Ripped 5"),
     ("roman_fives", "V2"),
     ("beggars", "Beggars Will be Choosers"),
     ("four_kind", "Fantastic 4"),

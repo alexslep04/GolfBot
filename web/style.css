@@ -11208,7 +11208,7 @@ button.deck-card:not(.selected):active {
   box-shadow: 0.15rem 0.15rem 0 var(--shadow);
 }
 .pz-level-fill.live {
-  transition: width 0.5s cubic-bezier(0.34, 1.45, 0.5, 1);
+  transition: width 0.32s cubic-bezier(0.34, 1.45, 0.5, 1);
 }
 /* the level: "level" over its number, yellow sticker letters, the number the bigger */
 .pz-level-badge {

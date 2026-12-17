@@ -96,7 +96,7 @@ A row of three consecutive ranks moves its rightmost card's base points. Per row
 
 Sub rules: Ascending: added to your opponent's score. Descending: subtracted from your score.
 
-### The ripped 5
+### Ripped 5
 <!-- rule: ripped_five -->
 
 5♦ zeroes itself and one 5 in the other row, any column, even if already paired in its own. Column pairs first, then the leftmost uncanceled 5.
