@@ -1954,7 +1954,7 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   // the best move made: a tick on the first of the three
   const best=draw({...base,best:true,top3:true,loss:0,expected:-12.5,top:mine(0),place:1,moves:9,value:-12.5,played:top[0].text,better:null});
   assert.deepEqual(labels(best),[['good','Best move · Your move',top[0].text,'-12.5 pts'],['other','','Go fish','-4 pts'],['other','',top[2].text,'+3.2 pts']]);
-  assert.match(best,/You 9 pts · PuzzleBot 20 pts/);assert.match(best,/margin vs PuzzleBot · lower is better/);
+  assert.match(best,/You 9 pts · PuzzleBot 20 pts/);assert.match(best,/Lower is better!/);
   assert.deepEqual(marks(best),[['2nd best','2'],['3rd best','3']]);assert.equal(sign(best),'checkmark.circle.fill');
   assert.doesNotMatch(best,/Your move was/); // (no line under the moves saying where yours came: its row says)
   // the second best: among the three, with a gray dash (not the best move, but no mistake)
@@ -2007,7 +2007,7 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   // (a hyphen in a move's words is no place to break the line)
   assert.match(h.run(`moveWords(['Swap discard with face-down ',{owner:0,slot:1,card:null}])`),/^Swap discard with face\u2011down <span class="pz-spot">/);assert.ok(drawn.includes('>Go fish</b>'));
   // how a move is judged: a note under the moves, in their card; none in the panel
-  assert.match(drawn,/<\/div><p class="pz-note">Judged on the average margin vs PuzzleBot \(your points minus its\)[^<]*<\/p><\/figure>/);
+  assert.match(drawn,/<\/div><p class="pz-note">Judged on average margin vs PuzzleBot, so luck doesn't count\. Lower is better!<\/p><\/figure>/);
   assert.doesNotMatch(drawn.slice(drawn.indexOf('summary-panel')),/pz-note/);
   // your two scores, where there was an accuracy: how often the best move, how often one of the
   // best three, each over all time (a dash with nothing to go on), and nothing small under them
@@ -2021,7 +2021,7 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   h.run(`globalThis.keptCatalog=catalog;catalog=[{key:"holdem",name:"Hold 'em"}]`);
   assert.match(draw({...base,top,place:1,moves:9,value:-3,played:top[0].text}),/<p class="summary-match">Puzzle 3 · Hold &#39;em<\/p>/);
   h.run('catalog=keptCatalog');
-  assert.match(scored,/<figcaption><small>margin vs PuzzleBot · lower is better<\/small><\/figcaption>/);assert.doesNotMatch(scored,/Your scores/);assert.doesNotMatch(scored,/accuracy/i);
+  assert.match(scored,/<figure class="eval-chart pz-review c-p4"><div class="pz-move/);assert.doesNotMatch(scored,/figcaption/);assert.doesNotMatch(scored,/Your scores/);assert.doesNotMatch(scored,/accuracy/i);
   // (and How puzzles work tells of the two scores)
   h.run('rulePuzzleHelpSheet()');
   const help=h.nodes.get('sheet').innerHTML;

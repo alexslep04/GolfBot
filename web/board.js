@@ -2831,8 +2831,8 @@ function renderRulePuzzle(holder, info, last) {
       top.map((row) => line(row.yours ? (row.place === 1 ? "good" : "near") : "other", row.yours ? `${placed(row.place)} · Your move` : "", row.text, row.value, row.place, row.parts)).join("") +
       (top.length && !listed ? line("bad", `Your move · #${last.place} of ${last.moves}`, last.played, last.value, last.place, last.played_parts) : "");
     // (how a move is judged: a note under the moves, in the card's small gray)
-    const judged = `<p class="pz-note">Judged on the average margin vs PuzzleBot (your points minus its): luck doesn't count.</p>`;
-    const review = `<figure class="eval-chart pz-review c-p4"><figcaption><small>margin vs PuzzleBot · lower is better</small></figcaption>${rows}${judged}</figure>`;
+    const judged = `<p class="pz-note">Judged on average margin vs PuzzleBot, so luck doesn't count. Lower is better!</p>`;
+    const review = `<figure class="eval-chart pz-review c-p4">${rows}${judged}</figure>`;
     const piece = (side) => `<span class="result-ico ${side}">${tilted("puzzlepiece.fill", 26, { key: `result-ico:${side}`, sw: 5, tilt: side === "left" ? -8 : 8, mirror: side === "right" })}</span>`;
     const progress = last.progress;
     const animate = board.sawPlay && board.resultShown?.key !== key;
