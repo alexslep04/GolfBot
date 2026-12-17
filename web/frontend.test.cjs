@@ -2007,7 +2007,8 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   // (a hyphen in a move's words is no place to break the line)
   assert.match(h.run(`moveWords(['Swap discard with face-down ',{owner:0,slot:1,card:null}])`),/^Swap discard with face\u2011down <span class="pz-spot">/);assert.ok(drawn.includes('>Go fish</b>'));
   // how a move is judged: a note under the moves, in their card; none in the panel
-  assert.match(drawn,/<\/div><p class="pz-note">Judged on average margin vs PuzzleBot, so luck doesn't count\. Lower is better!<\/p><\/figure>/);
+  assert.match(drawn,/<\/div><p class="pz-note">Judged on average margin vs PuzzleBot, so luck is ruled out\. Lower is better!<\/p><\/figure>/);
+  assert.match(drawn,/<small>on avg<\/small>/);assert.doesNotMatch(drawn,/<small>on average/);
   assert.doesNotMatch(drawn.slice(drawn.indexOf('summary-panel')),/pz-note/);
   // your two scores, where there was an accuracy: how often the best move, how often one of the
   // best three, each over all time (a dash with nothing to go on), and nothing small under them
