@@ -3262,7 +3262,7 @@ function fxSparks(fx, rem, x, y, colors, count, reach) {
     ).finished.then(() => dot.remove(), () => dot.remove());
   }
 }
-const PZ_LEVEL = { wait: 380, gap: 110, flight: 380, levelUp: 600 };
+const PZ_LEVEL = { wait: 620, gap: 190, flight: 620, levelUp: 760 };
 function playPuzzleLevel(meter, progress) {
   const { total, earned, per_level: base } = progress || {};
   if (!earned || !base) return;
@@ -3320,7 +3320,7 @@ function playPuzzleLevel(meter, progress) {
   const bump = (much = 1) =>
     track.animate(
       [{ transform: "none" }, { transform: `translateY(${0.14 * much}rem) scale(${1 + 0.012 * much}, ${1 - 0.16 * much})`, offset: 0.28 }, { transform: `translateY(${-0.05 * much}rem) scale(1, ${1 + 0.07 * much})`, offset: 0.62 }, { transform: "none" }],
-      { duration: 300, easing: "ease-out" },
+      { duration: 420, easing: "ease-out" },
     );
   /** The level changes: the old number leaves upward, the new one drops in with a burst. */
   const levelUp = () => {
