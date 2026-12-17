@@ -3471,6 +3471,145 @@ button.tag-rules:active > .tag-in {
   line-height: 1.25;
   color: color-mix(in srgb, var(--c) 30%, #fff);
 }
+/* a rule puzzle's difficulty (difficultyPill): a small pill in its own color, ringed in the
+   page's paper so it stands clear of whatever it sits on (the prompt's own blue, a panel) */
+.pz-diff {
+  --d: var(--p1);
+  --d-text: #fff;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 0.15rem 0.8rem;
+  border: 0.15rem solid var(--paper);
+  border-radius: 1.2rem;
+  background: var(--d);
+  color: var(--d-text);
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.pz-diff.medium {
+  --d: var(--p8);
+}
+.pz-diff.hard {
+  --d: var(--p3);
+  --d-text: #3d2e08; /* (dark on every theme's yellow) */
+}
+.pz-diff.expert {
+  --d: var(--p5);
+}
+.pz-diff.impossible {
+  --d: var(--p4);
+}
+/* (Focus is one gray: every difficulty in it, and the words alone tell them apart) */
+:root[data-theme="focus"] .pz-diff.hard {
+  --d-text: #fff;
+}
+/* a rule puzzle's prompt, dealt for your level: in its difficulty's color (as its pill's, the
+   yellow with dark words), ringed in white, the ring running on round the tip */
+.callout.graded {
+  --c: var(--d);
+  --ring: 0.25rem;
+  --tip: 1rem;
+  --tip-box: 2.4rem;
+  --tip-sink: calc(var(--ring) / 2);
+  border: var(--ring) solid #fff;
+  color: var(--d-text);
+}
+.callout.graded.easy {
+  --d: var(--p1);
+  --d-text: #fff;
+}
+.callout.graded.medium {
+  --d: var(--p8);
+  --d-text: #fff;
+}
+.callout.graded.hard {
+  --d: var(--p3);
+  --d-text: #3d2e08;
+}
+.callout.graded.expert {
+  --d: var(--p5);
+  --d-text: #fff;
+}
+.callout.graded.impossible {
+  --d: var(--p4);
+  --d-text: #fff;
+}
+:root[data-theme="focus"] .callout.graded.hard {
+  --d-text: #fff;
+}
+.callout.graded .callout-hint {
+  color: color-mix(in srgb, var(--d-text) 82%, transparent);
+}
+/* The tip, ringed as the box is: a square turned on its corner, in the box's color, white
+   along its two lower sides and rounded at the point by the ring's width, so the stroke is as
+   wide at the point as along the sides and round the box (a sharp point's stroke runs out to
+   root 2 of that). It is cut level with the ring's inner edge: none of its white reaches into
+   the fill, and its color runs on over the ring, which opens for it. (--tip: the colored tip's half-width at that edge, and
+   its height from there; --tip-box: the square's side, big enough that its side corners are cut
+   away; --tip-cut: where the cut crosses the square's sides, in its own unturned frame) */
+/* (cut halfway into the ring, --tip-sink under its inner edge, so none of the tip's white can
+   show over it, however a browser rounds the turned square: WebKit's lands a pixel above where
+   it is asked. A patch of the box's color, its sides on the tip's slopes, fills the tip down to
+   the cut, over the ring there) */
+.callout.graded::after {
+  --tip-cut: calc(var(--tip-box) - var(--tip) * 1.4142 - var(--ring) * 2 + var(--tip-sink) * 1.4142);
+  box-sizing: border-box;
+  width: var(--tip-box);
+  height: var(--tip-box);
+  margin-left: calc(var(--tip-box) / -2);
+  border: 0;
+  border-right: var(--ring) solid #fff;
+  border-bottom: var(--ring) solid #fff;
+  border-bottom-right-radius: var(--ring);
+  background: var(--c);
+  clip-path: polygon(var(--tip-cut) 100%, 100% var(--tip-cut), 100% 100%);
+}
+.callout.graded::before {
+  content: "";
+  position: absolute;
+  left: var(--tip-x, 50%);
+  width: calc((var(--tip) + 0.1rem) * 2);
+  height: calc(var(--tip-sink) + 0.2rem); /* (on past the cut a little, over the tip's own color: no seam) */
+  margin-left: calc(-1 * (var(--tip) + 0.1rem));
+  background: var(--c);
+  clip-path: polygon(0 0, 100% 0, calc(100% - var(--tip-sink) - 0.2rem) 100%, calc(var(--tip-sink) + 0.2rem) 100%);
+}
+.callout.graded.up::before {
+  clip-path: polygon(calc(var(--tip-sink) + 0.2rem) 0, calc(100% - var(--tip-sink) - 0.2rem) 0, 100% 100%, 0 100%);
+}
+.callout.graded.down::before {
+  top: calc(100% - 0.1rem);
+}
+.callout.graded.up::before {
+  bottom: calc(100% - 0.1rem);
+}
+.callout.graded.down::after {
+  top: calc(100% + var(--tip) + var(--ring) * 1.4142 - var(--tip-box) * 1.2071);
+  bottom: auto;
+  transform: rotate(45deg);
+}
+.callout.graded.up::after {
+  top: auto;
+  bottom: calc(100% + var(--tip) + var(--ring) * 1.4142 - var(--tip-box) * 1.2071);
+  transform: rotate(225deg);
+}
+.series-info .meta .pz-diff {
+  align-self: center;
+}
+.summary-match .pz-diff {
+  margin-right: 0.6rem;
+  vertical-align: 0.1rem;
+}
+/* "How puzzles work": what each difficulty earns */
+.pz-pays .pz-pays-head {
+  color: var(--gray);
+  font-size: 1.2rem;
+}
 /* "Their turn" can be tapped to go to their board */
 .callout[data-goto] {
   pointer-events: auto;
@@ -4558,6 +4697,43 @@ button.tag-rules:active > .tag-in {
 }
 .summary-actions .summary-main:disabled {
   opacity: 0.6;
+}
+/* pressed, and on its way to the table: it stays pressed in, in full color, until the table
+   answers (see resultsMove), breathing a little to say it is working on it */
+.summary-actions .summary-main.pending:disabled {
+  opacity: 1;
+  filter: none;
+  transform: scale(0.96);
+  box-shadow: none;
+  cursor: progress;
+  animation: pending-breathe 0.7s ease-in-out 0.15s infinite alternate;
+}
+@keyframes pending-breathe {
+  to {
+    scale: 0.97;
+    opacity: 0.8;
+  }
+}
+/* the next deal: the results fade out over it, and take no more taps meanwhile */
+[data-summary].leaving > * {
+  pointer-events: none;
+}
+[data-summary].leaving > .summary {
+  animation: summary-out 0.22s ease-in both;
+}
+[data-summary].leaving > .summary-scrim {
+  animation: scrim-out 0.22s ease-in both;
+}
+@keyframes summary-out {
+  to {
+    opacity: 0;
+    scale: 0.94;
+  }
+}
+@keyframes scrim-out {
+  to {
+    opacity: 0;
+  }
 }
 .summary-actions .close-btn:disabled {
   opacity: 0.6;

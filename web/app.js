@@ -2298,10 +2298,18 @@ function rulePuzzleHelpSheet() {
     <div class="stack">
     <section class="panel c-p1"><h2>${tilted("puzzlepiece.fill", 26)} The goal</h2>${body("Make <b>one move</b>; then every card is turned up and scored. Aim for the <b>lowest margin</b>: your points minus PuzzleBot's.")}${body("PuzzleBot doesn't move, but its hand counts.")}</section>
     <section class="panel c-p3"><h2>${tilted("hand.tap.fill", 26)} Your one move</h2>${body("Any move a turn allows: swap with the discard, flip first, or go fish. <b>No score preview</b>: work it out yourself.")}${body("<b>One rule</b> is in play. It may or may not be active in the best move's final hand.")}</section>
-    <section class="panel c-p2"><h2>${tilted("checkmark.seal.fill", 26)} Scores</h2>${body("Moves are judged on their <b>average</b> margin over every card that could turn up, so luck doesn't count.")}${body("You're shown the <b>best three moves</b>: the best is Correct, 2nd or 3rd is Almost, anything else is Incorrect.")}${body("Your <b>best move score</b> is how often you made the best move; your <b>top 3 move score</b> is how often your move was one of the best three. Both are kept for all time and for the last 7 days.")}</section>
+    <section class="panel c-p2"><h2>${tilted("checkmark.seal.fill", 26)} Scores</h2>${body("Moves are judged on their <b>average</b> margin over every card that could turn up, so luck doesn't count.")}${body("You're shown the <b>best three moves</b>: the best is Correct, 2nd or 3rd is Almost, anything else is Incorrect.")}${body("Puzzles get <b>harder</b> as you level up:")}${difficultyTable()}${body("Your <b>best move score</b> is how often you made the best move; your <b>top 3 move score</b> is how often your move was one of the best three. Both are kept for all time and for the last 7 days.")}</section>
     ${rule ? `<section class="panel c-fw"><h2>This puzzle's rule</h2>${ruleHelpCard(rule)}</section>` : ""}
     </div>
   </section>`);
+}
+/** What each difficulty of rule puzzle earns: the best move, the 2nd best and the 3rd (rule_puzzles.DIFFICULTY_POINTS). */
+const DIFFICULTY_PAYS = { easy: [3, 1, 1], medium: [3, 1, 1], hard: [4, 2, 1], expert: [5, 2, 1], impossible: [10, 3, 1] };
+function difficultyTable() {
+  const rows = Object.entries(DIFFICULTY_PAYS)
+    .map(([name, [best, second, third]]) => `<div><span>${difficultyPill(name)}</span><b>${best}·${second}·${third}</b></div>`)
+    .join("");
+  return `<div class="tally pz-pays"><div class="pz-pays-head"><span>Points for the</span><b>best·2nd·3rd</b></div>${rows}</div>`;
 }
 /** How the Daily Puzzle is played, and today's: from the puzzle's own table. */
 function puzzleHelpSheet() {
@@ -3675,7 +3683,7 @@ function seriesTally(player, everyone = false) {
     // (a rule puzzle: one move of yours, and the one rule it is about)
     const rule = catalog.find((item) => item.key === state.puzzle.rule);
     const line = player === 1 ? `${e(state.names[1])} makes no move, but its score counts` : "Find the move that gives the lowest margin on average";
-    return `<div class="series-info"><h3>${kind}</h3><div class="meta"><span class="pill">1 move</span><span class="pill">${state.puzzle.face_up} face up</span><button type="button" class="pill pill-btn" data-rules-player="${player}">${e(rule?.name || rules)}${glyph("chevron.right", 11)}</button></div><div class="tally plain" data-series-tally><div><span>${line}</span></div></div></div>`;
+    return `<div class="series-info"><h3>${kind}</h3><div class="meta">${difficultyPill(state.puzzle.difficulty)}<span class="pill">1 move</span><span class="pill">${state.puzzle.face_up} face up</span><button type="button" class="pill pill-btn" data-rules-player="${player}">${e(rule?.name || rules)}${glyph("chevron.right", 11)}</button></div><div class="tally plain" data-series-tally><div><span>${line}</span></div></div></div>`;
   }
   if (state.puzzle) {
     // (the puzzle runs a set number of moves each: PuzzleBot's last one ends the hand,
@@ -3849,6 +3857,32 @@ async function move(action, extra = {}, opts = {}) {
   } finally {
     busy = false;
     if (state && page === "room") renderRoom();
+  }
+  return ok;
+}
+/**
+ * The results' move on (Play again, Rematch, Ready, Next game). It answers the tap at once,
+ * the button pressed in and held there until the table moves on, so it is never pressed twice
+ * or left looking as if nothing happened. A move still on its way (the game's last, its answer
+ * slower than the results) is waited for rather than the tap being lost to it.
+ */
+async function resultsMove(button, action) {
+  button.disabled = true;
+  button.classList.add("pending");
+  const table = state?.id;
+  const until = performance.now() + 8000;
+  while (busy && performance.now() < until) await new Promise((done) => setTimeout(done, 40));
+  let ok = false;
+  try {
+    if (state?.id === table) ok = await move(action);
+  } finally {
+    // Gone through, the results are drawn again as the table now is ("Waiting…"), or go with the
+    // next deal. Turned away, or the table changed under it: the button is as it was, to be
+    // pressed again (as it is too should the results somehow be left just as they were).
+    if (button.isConnected && !button.closest(".leaving")) {
+      button.disabled = false;
+      button.classList.remove("pending");
+    }
   }
   return ok;
 }
@@ -5371,6 +5405,7 @@ document.addEventListener("click", async (event) => {
     }
     if (data.action) {
       if (button.closest("[data-actionbar], [data-side-actions]")) await barAction(data.action);
+      else if (button.closest(".summary")) await resultsMove(button, data.action);
       else await move(data.action);
     }
   } catch (error) {

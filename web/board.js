@@ -2016,6 +2016,13 @@ function promptFor() {
     "me",
   ];
 }
+/* A rule puzzle's difficulty, as dealt for your level (rule_puzzles.difficulty): a pill in its
+   own color, from the easiest's blue up to the impossible's purple. On your prompt at the
+   table, on the result, and in the table's sheet. Nothing for a puzzle with none (a Puzzle Rush's). */
+const DIFFICULTY_NAMES = { easy: "Easy", medium: "Medium", hard: "Hard", expert: "Expert", impossible: "Impossible" };
+function difficultyPill(name) {
+  return DIFFICULTY_NAMES[name] ? `<span class="pz-diff ${name}">${DIFFICULTY_NAMES[name]}</span>` : "";
+}
 // At a rule puzzle's table, under your own prompt: the one rule that is on there
 function puzzleHint(side) {
   const info = state.puzzle;
@@ -2102,16 +2109,18 @@ function renderChrome() {
           : "";
     const arrow = side === "me" || (anchor === "turn" && player !== board.view.opp) ? "down" : "up";
     const hint = puzzleHint(side);
-    callout.className = `callout ${color} ${arrow}${hint ? " hinted" : ""}`;
+    // (and how hard the puzzle is: the tooltip in the difficulty's own color, ringed in white, its name after the prompt)
+    const level = hint && state.puzzle?.difficulty in DIFFICULTY_NAMES ? state.puzzle.difficulty : "";
+    callout.className = `callout ${color} ${arrow}${hint ? " hinted" : ""}${level ? ` graded ${level}` : ""}`;
     // "Bob's turn" pointing down at the cycle button can be tapped to go to Bob
     const away = side === "opp" && theirTurn(player) && player !== state.viewer && player !== board.view.opp && canCycle();
     if (away) callout.dataset.goto = String(player);
     else delete callout.dataset.goto;
     callout.dataset.side = side;
     callout.dataset.anchor = anchor;
-    if (board.signatures.callout !== text + side + (hint || "")) {
-      board.signatures.callout = text + side + (hint || "");
-      callout.textContent = text;
+    if (board.signatures.callout !== text + side + (hint || "") + level) {
+      board.signatures.callout = text + side + (hint || "") + level;
+      callout.textContent = level ? `${text} • ${DIFFICULTY_NAMES[level]}` : text;
       if (hint) {
         const line = document.createElement("small");
         line.className = "callout-hint";
@@ -2628,6 +2637,9 @@ function evalHover(event) {
 function settleLifted() {
   if (board.staged) board.staged = null;
   if (board.carry) cancelCarry();
+  // (a card still under a finger as the game ended is let go of here: let go of later, over the
+  // results, it would try a move on a table that has none left to make)
+  if (board.drag) onBoardPointerUp({ type: "pointercancel", pointerId: board.drag.pointer });
   for (const slot of board.el.querySelectorAll(".slot.dragging, .slot.returning")) {
     slot.classList.remove("dragging", "returning");
     motionFor(slot).to({ x: 0, y: 0, lean: 0, scale: 1, lift: 0, rx: 0, ry: 0 });
@@ -2676,7 +2688,7 @@ function renderPuzzle() {
   const title = last.new_best ? "New best margin!" : "Not a best margin this time";
   const sub = `You ${last.score} pts · PuzzleBot ${last.bot} pts`;
   const signature = JSON.stringify([info.attempts, info.best, last, info.rank, info.board, board.summaryHidden]);
-  patch("summary", holder, signature, () => {
+  const drawn = patch("summary", holder, signature, () => {
     if (board.summaryHidden)
       return `<div class="summary mini"><button type="button" class="btn small c-p1" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
     // two tiles where the players would be: this try's margin, and your best today
@@ -2695,7 +2707,7 @@ function renderPuzzle() {
     const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
     return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${leaders}<div class="panel c-fw summary-panel"><p class="summary-match">Daily Puzzle #${info.number} · Same deal every try</p><div class="ready-tiles">${tiles}</div><div class="stack">${action}</div></div></section>`;
   });
-  fitSummary();
+  if (drawn) fitSummary();
 }
 /** A tiny 2×3 hand in its owner's color, with the cards meant filled in. */
 function miniHand(owner, lit) {
@@ -2749,7 +2761,7 @@ function renderRulePuzzle(holder, info, last) {
   const sub = last.bot == null ? `You scored ${last.score} pts` : `You ${last.score} pts · ${state.names[1] || "PuzzleBot"} ${last.bot} pts`;
   const signature = JSON.stringify([info.count, last, board.summaryHidden]);
   const key = `${state.id}|rule-puzzle|${info.count}`;
-  patch("summary", holder, signature, () => {
+  const drawn = patch("summary", holder, signature, () => {
     if (board.summaryHidden)
       return `<div class="summary mini"><button type="button" class="btn small c-p4" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
     // (the stickers on this panel drift as stickers do everywhere, each from a seed of its own)
@@ -2800,9 +2812,9 @@ function renderRulePuzzle(holder, info, last) {
     const heading = resultTitle(mood, title, sub, word, { key, feedback }).replace(/<span class="word" aria-hidden="true">([^]*?)<\/span>(<small|<\/h2>)/, (_, letters, after) => `<span class="word" aria-hidden="true">${piece("left")}${letters}${piece("right")}</span>${after}`);
     const level = progress ? puzzleLevelHtml(progress, animate) : "";
     const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
-    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle ${info.count} · Your scores</p><div class="ready-tiles">${tiles}</div>${level}${judged}<div class="stack">${action}</div></div></section>`;
+    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">${difficultyPill(last.difficulty)}Puzzle ${info.count} · Your scores</p><div class="ready-tiles">${tiles}</div>${level}${judged}<div class="stack">${action}</div></div></section>`;
   });
-  fitSummary();
+  if (drawn) fitSummary();
   // (the points just earned fly into the bar, once, the first time this result is shown)
   const meter = holder.querySelector?.("[data-pz-level]");
   if (meter?.dataset.play) {
@@ -3146,7 +3158,7 @@ function renderRaceResult(holder, race) {
   const won = place === 1 && me.points > 0;
   const key = `${state.id}|race-over`;
   const signature = JSON.stringify([key, race.players, board.summaryHidden]);
-  patch("summary", holder, signature, () => {
+  const drawn = patch("summary", holder, signature, () => {
     if (board.summaryHidden)
       return `<div class="summary mini"><button type="button" class="btn small c-s5" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
     const animate = board.resultShown?.key !== key;
@@ -3159,7 +3171,7 @@ function renderRaceResult(holder, race) {
     const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
     return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result race-result" role="dialog" aria-label="Race result" style="--t:-${lag}s">${heading}<div class="panel c-fw summary-panel"><p class="summary-match">Puzzle Rush · ${raceLength(race.duration)}</p><div class="list leader-list race-final">${rows}</div><div class="stack"><div class="summary-actions">${sticker("data-leave", "rectangle.portrait.and.arrow.right", "Quit")}<button type="button" class="btn c-s5 summary-main" data-race-again>${tilted("flag.pattern.checkered", 28)}<span>${padTag("y")}Race again</span></button>${sticker('data-summary-toggle aria-label="View the board"', "binoculars.fill", "View")}</div></div></div>${summaryEmotesHtml()}</section>`;
   });
-  fitSummary();
+  if (drawn) fitSummary();
 }
 /** "5 more points to level up!": how far the next level is. */
 const puzzleLevelLeft = (left) => `${left} more ${left === 1 ? "point" : "points"} to level up!`;
@@ -3390,9 +3402,10 @@ function renderSummary() {
     board.summaryHidden = false;
     board.summaryEmotes = false; // the next results open with the emotes tucked away
     board.sawPlay = state.status === "playing";
-    patch("summary", holder, "", "");
+    leaveSummary(holder);
     return;
   }
+  stayHolder(holder);
   // A game that ends while you watch leaves its last move on the table for a
   // moment before the results come up (arriving at a finished game, they show at once).
   const holdKey = `${state.id}|${state.history.length}`;
@@ -3454,7 +3467,7 @@ function renderSummary() {
     prefs.emoteFaces,
     prefs.emoteWords,
   ].join("|");
-  patch("summary", holder, signature, () => {
+  const drawn = patch("summary", holder, signature, () => {
     if (board.summaryHidden)
       return `<div class="summary mini"><button type="button" class="btn small c-p1" data-summary-toggle>${glyph("chevron.up", 16)} Results</button></div>`;
     if (closed) {
@@ -3553,7 +3566,36 @@ function renderSummary() {
     // the verdict and the graph float over the table; the green panel holds the rest
     return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating" role="dialog" aria-label="Results" style="--t:-${lag}s">${heading}${evalChart()}<div class="panel c-fw summary-panel"><p class="summary-match">${e(matchProgress(finished))}</p><div class="ready-tiles">${tiles}</div><div class="stack">${action}</div></div>${summaryEmotesHtml()}</section>`;
   });
-  fitSummary();
+  // (fitted as they are drawn: every other update of the table, a ping or an emote, leaves them
+  // as they are, scrolled where they were)
+  if (drawn) fitSummary();
+}
+/**
+ * The results go as the next game is dealt: faded out over the table, taking no more taps,
+ * rather than gone in a blink (at once with reduced motion, or when nothing was showing).
+ */
+function leaveSummary(holder) {
+  if (summaryLeaving(holder)) return; // (on its way out already)
+  if (board.signatures.summary && holder.firstElementChild && !(typeof reducedMotion === "object" && reducedMotion.matches)) {
+    board.signatures.summary = "";
+    holder.classList.add("leaving");
+    clearTimeout(board.summaryLeave);
+    board.summaryLeave = setTimeout(() => {
+      holder.classList.remove("leaving");
+      // (unless results have come up again meanwhile)
+      if (board.signatures.summary === "") holder.innerHTML = "";
+    }, 240);
+    return;
+  }
+  patch("summary", holder, "", "");
+}
+const summaryLeaving = (holder) => !!holder.classList?.contains?.("leaving");
+/** Results drawn into the holder: whatever was fading out of it is done with. */
+function stayHolder(holder) {
+  if (!summaryLeaving(holder)) return;
+  clearTimeout(board.summaryLeave);
+  holder.classList.remove("leaving");
+  holder.innerHTML = "";
 }
 
 /** The match style and how many games are left, for the line above the results' player tiles. */
@@ -3592,7 +3634,11 @@ function fitSummary() {
   plot.style.maxWidth = "";
   const over = summary.scrollHeight - summary.clientHeight;
   if (over <= 0) return;
-  const { width, height } = plot.getBoundingClientRect();
+  // (its laid-out size, not its size on screen: the results are fitted as they are drawn, while
+  // they are still springing in from half size, which once left the graph half as wide as it
+  // should be until the table's next update fitted them again)
+  const width = plot.offsetWidth,
+    height = plot.offsetHeight;
   if (!width || !height) return;
   plot.style.maxWidth = `${Math.max(width * 0.5, width - (over + 2) * (width / height)).toFixed(1)}px`;
   summary.scrollTop = 0;

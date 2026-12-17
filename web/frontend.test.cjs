@@ -308,6 +308,19 @@ test('the turn tooltip points up at the opponent on show when the turn is theirs
   assert.equal(hint('state.game.phase="drawn"'),JSON.stringify(["Place your card or discard it",...told]));
   assert.equal(hint('state.game.phase="choose";state.game.current=state.game.decision_player=1'),JSON.stringify(["Bob's turn","callout c-s1 down",null,null]));
   assert.equal(hint('state.game.current=state.game.decision_player=0;state.puzzle={kind:"daily"}'),JSON.stringify(["Your turn","callout c-p1 down",null,null]));
+  // a puzzle dealt for your level has its difficulty in a pill beside your prompt (one with none, a
+  // Puzzle Rush's, has none); the pill is in every difficulty's own class
+  // (in the difficulty's own color, ringed in white, its name after the prompt)
+  assert.equal(hint('state.game.phase="choose";state.puzzle={kind:"move",rule:"holdem",count:1,difficulty:"impossible"}'),
+    JSON.stringify(["Your turn • Impossible","callout c-p1 down hinted graded impossible","callout-hint","Hint: only Hold 'em is in play"]));
+  assert.equal(hint('state.puzzle={kind:"move",rule:"holdem",count:1,difficulty:"easy"}'),
+    JSON.stringify(["Your turn • Easy","callout c-p1 down hinted graded easy","callout-hint","Hint: only Hold 'em is in play"]));
+  assert.equal(hint('state.puzzle={kind:"move",rule:"holdem",count:1}'),JSON.stringify(["Your turn",...told]));
+  const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
+  assert.match(css,/\.callout\.graded \{\s*--c: var\(--d\);[^}]*border: var\(--ring\) solid #fff;/);assert.match(css,/\.callout\.graded::after \{[^}]*border-bottom-right-radius: var\(--ring\);/);
+  for(const [name,color] of [["easy","p1"],["medium","p8"],["hard","p3"],["expert","p5"],["impossible","p4"]]) assert.match(css,new RegExp(`\\.callout\\.graded\\.${name} \\{\\s*--d: var\\(--${color}\\);`));
+  assert.equal(h.run('["easy","medium","hard","expert","impossible","nope",undefined].map((name)=>difficultyPill(name)).join("|")'),
+    '<span class="pz-diff easy">Easy</span>|<span class="pz-diff medium">Medium</span>|<span class="pz-diff hard">Hard</span>|<span class="pz-diff expert">Expert</span>|<span class="pz-diff impossible">Impossible</span>||');
   // (tips hidden: no prompt of your own, so no hint)
   h.run('state.puzzle={kind:"move",rule:"holdem",count:1};prefs.hideTips=true;renderChrome()');assert.equal(h.run('board.el.querySelector(".callout").hidden'),true);
   const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
@@ -1998,7 +2011,11 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   // (kept short, and it says the rule in play need not be what the best move ends on)
   assert.match(help,/<b>One rule<\/b> is in play\. It may or may not be active in the best move(&#39;|')s final hand\./);
   assert.match(help,/the best is Correct, 2nd or 3rd is Almost, anything else is Incorrect/);
-  assert.ok(help.replace(/<svg[^]*?<\/svg>/g,'').replace(/<[^>]*>/g,' ').split(/\s+/).length<170);
+  // (the difficulties, and what each earns for the best, 2nd and 3rd best move, in a table under the scores: its words aside)
+  const pays=help.match(/<div class="tally pz-pays">(?:<div[^>]*>[^]*?<\/div>)*<\/div>/)[0];
+  assert.deepEqual([...pays.matchAll(/pz-diff (\w+)">[^<]*<\/span><\/span><b>([^<]*)<\/b>/g)].map((row)=>row[1]+' '+row[2]),['easy 3·1·1','medium 3·1·1','hard 4·2·1','expert 5·2·1','impossible 10·3·1']);
+  assert.match(help,/Puzzles get <b>harder<\/b> as you level up:/);
+  assert.ok(help.replace(pays,'').replace(/<svg[^]*?<\/svg>/g,'').replace(/<[^>]*>/g,' ').split(/\s+/).length<170);
   assert.doesNotMatch(help,/accuracy/i);
   // (moves as good as each other share a place)
   const tied=draw({...base,top:[{...top[0],yours:true},{...top[1],place:1},top[2]],place:1,moves:9,value:-12.5,played:top[0].text});
@@ -2218,6 +2235,72 @@ test('between Quick Play games the next is asked for and accepted as a Ranked re
   // (a Ranked table closed stays as it was)
   const ranked=draw({quick:false,rated:true,status:'closed',message:'The other player left.'});
   assert.match(ranked,/<h2>Table closed<\/h2>/);assert.doesNotMatch(ranked,/data-quick-requeue/);
+});
+
+test('a tap on a button drawn again under the finger still counts; one that slides onto another control does not',()=>{
+  const h=harness();
+  const filter=h.listeners.click.find((cb)=>/pressedControl/.test(String(cb)));
+  const down=h.listeners.pointerdown.find((cb)=>/lastPress = \{/.test(String(cb)));
+  const button=(attrs)=>({tagName:'BUTTON',isConnected:true,attributes:Object.entries(attrs).map(([name,value])=>({name,value})),closest(){return this;}});
+  const tap=(pressed,clicked)=>{
+    down({pointerId:1,target:pressed,clientX:10,clientY:10});
+    if(pressed.redrawn) pressed.isConnected=false; // (the results drawn again between the press and its click)
+    let lost=false;
+    filter({isTrusted:true,target:clicked,stopImmediatePropagation(){lost=true;},preventDefault(){}});
+    return !lost;
+  };
+  const again=button({'data-action':'next_round',class:'btn summary-main'});
+  assert.equal(tap(again,again),true);
+  // the other player readied up as this one tapped Rematch: the button is now Accept rematch, which does the same
+  assert.equal(tap(Object.assign(button({'data-action':'next_round'}),{redrawn:true}),button({'data-action':'next_round','aria-label':'Accept rematch'})),true);
+  // (drawn again as something else, or a press that slid onto another control still there: no click)
+  assert.equal(tap(Object.assign(button({'data-action':'next_round'}),{redrawn:true}),button({'data-leave':''})),false);
+  assert.equal(tap(button({'data-action':'next_round'}),button({'data-action':'next_round'})),false);
+});
+
+test('the results\' Play again answers at once, waits for a move still on its way, and can be pressed again if turned away',async(t)=>{
+  const h=harness();
+  h.context.setTimeout=(fn)=>setTimeout(fn,0);
+  t.after(()=>{h.context.setTimeout=()=>1;h.run('busy=false');}); // (the page's own timers, let run meanwhile, go back to never firing)
+  h.run(`globalThis.sent=[];globalThis.answer=false;state={id:'t',version:4,status:'round_over'};busy=true;
+    move=async(action)=>{sent.push([action,busy]);return answer;};
+    globalThis.makeButton=()=>{const cls=new Set();return {disabled:false,isConnected:true,cls,classList:{add:(n)=>cls.add(n),remove:(n)=>cls.delete(n),contains:(n)=>cls.has(n)},closest:()=>null};};
+    globalThis.button=makeButton();`);
+  const going=h.run('resultsMove(button,"next_round")');
+  // (pressed in and held, before anything has been sent: the last move of the game is still on its way)
+  assert.equal(h.run('JSON.stringify([button.disabled,[...button.cls],sent.length])'),'[true,["pending"],0]');
+  await new Promise((done)=>setTimeout(done,30));
+  assert.equal(h.run('sent.length'),0);
+  h.run('busy=false');
+  assert.equal(await going,false);
+  // (sent once that move had landed; turned away, the button is as it was)
+  assert.deepEqual(h.run('JSON.stringify(sent)'),'[["next_round",false]]');
+  assert.deepEqual([h.run('button.disabled'),h.run('button.cls.size')],[false,0]);
+  // gone through, with the results fading out for the next deal: it stays pressed in as they go
+  h.run('answer=true;button=makeButton();button.closest=(q)=>q===".leaving"?{}:null');
+  assert.equal(await h.run('resultsMove(button,"next_round")'),true);
+  assert.equal(h.run('JSON.stringify([button.disabled,[...button.cls]])'),'[true,["pending"]]');
+});
+
+test('the results fade out as the next game is dealt, and are fitted to the screen by their laid-out size',()=>{
+  const h=harness();
+  let later=null;
+  h.context.setTimeout=(fn)=>{later=fn;return 1;};
+  h.run(`board.signatures={summary:'shown'};globalThis.holder={innerHTML:'<section class="summary">',firstElementChild:{},cls:new Set()};
+    holder.classList={add:(n)=>holder.cls.add(n),remove:(n)=>holder.cls.delete(n),contains:(n)=>holder.cls.has(n)};leaveSummary(holder);`);
+  // (still there, fading, and taking no taps: see [data-summary].leaving in style.css)
+  assert.equal(h.run('JSON.stringify([[...holder.cls],holder.innerHTML,board.signatures.summary])'),'[["leaving"],"<section class=\\"summary\\">",""]');
+  h.run('leaveSummary(holder)'); // (each update of the new game leaves it fading)
+  later();
+  assert.deepEqual([h.run('holder.cls.size'),h.run('holder.innerHTML')],[0,'']);
+  // with nothing showing, nothing fades
+  h.run('board.signatures={summary:""};holder.innerHTML="";holder.firstElementChild=null;leaveSummary(holder)');
+  assert.equal(h.run('holder.cls.size'),0);
+  // The graph narrows by as much as the results run over the screen. Fitted as they are drawn, they are still
+  // springing in at half size: the graph's laid-out size is what counts, not its size on screen.
+  h.run(`globalThis.plot={style:{maxWidth:''},offsetWidth:360,offsetHeight:200,getBoundingClientRect:()=>({width:180,height:100})};
+    board.el={querySelector:()=>({scrollHeight:860,clientHeight:800,scrollTop:40,querySelectorAll:()=>[],querySelector:()=>plot})};fitSummary();`);
+  assert.equal(h.run('plot.style.maxWidth'),'248.4px'); // (360 less 62 × 360/200; by the size on screen it was half that)
 });
 
 test('Watch cards carry no chip for the kind of game (their list says it); Match history says it with the mode\'s icon, and no chip',()=>{

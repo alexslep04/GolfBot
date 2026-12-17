@@ -94,10 +94,16 @@ class QuickPlayQueueTests(unittest.TestCase):
         # each game's score and the running total, with the next game once both ask for it
         self.finish(room, [7, 12])
         self.assertEqual((room.status, room.wins, room.points), ('round_over', [1, 0], [7, 12]))
-        self.one.post(f'/api/lobbies/{room.id}/action', json={'action': 'next_round', 'version': room.version}).raise_for_status()
+        seen = room.version
+        self.one.post(f'/api/lobbies/{room.id}/action', json={'action': 'next_round', 'version': seen}).raise_for_status()
         self.assertEqual((room.status, room.ready), ('round_over', [True, False]))
-        self.two.post(f'/api/lobbies/{room.id}/action', json={'action': 'next_round', 'version': room.version}).raise_for_status()
+        # (the other asks from the results as they last saw them: the first one readying up moved the
+        # table's version on, and that does not turn their answer away)
+        self.assertNotEqual(room.version, seen)
+        self.two.post(f'/api/lobbies/{room.id}/action', json={'action': 'next_round', 'version': seen}).raise_for_status()
         self.assertEqual((room.status, len(room.history)), ('playing', 1))
+        # (once the next game is dealt, a late ask is turned away by what the table is doing)
+        self.assertEqual(self.two.post(f'/api/lobbies/{room.id}/action', json={'action': 'next_round', 'version': seen}).status_code, 409)
         self.finish(room, [3, 9])
         self.assertEqual((room.points, room.wins), ([10, 21], [2, 0]))
         # there is no series to start over

@@ -1,6 +1,6 @@
 """Single-process, server-authoritative Golf lobbies served by FastAPI/Uvicorn."""
 import asyncio
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, available_timezones
@@ -865,10 +865,15 @@ class Room:
             last["race_points"] = race.score(self.seats[0], last["best"], last["top3"], time.time())
             self.puzzle["last"] = last
             return
+        # (what it earns: as its difficulty pays for the best move, the 2nd best or the 3rd)
+        difficulty = spec.get("difficulty")
+        got = rule_puzzles.earned(difficulty, last["best"], last["top3"], slip["place"] if slip else None)
+        last["difficulty"] = difficulty
         try:
-            self.puzzle_store.record(self.puzzle["player"], spec["rule"], last["best"], last["top3"], last["loss"])
+            self.puzzle_store.record(self.puzzle["player"], spec["rule"], last["best"], last["top3"], last["loss"],
+                                     got=got, difficulty=difficulty)
             last["stats"] = self.puzzle_store.stats(self.puzzle["player"])
-            last["progress"] = rule_puzzles.level_progress(last["stats"]["all"], last)
+            last["progress"] = rule_puzzles.level_progress(self.puzzle_store.level(self.puzzle["player"])["points"], got)
         except Exception:
             log.exception("Could not record the rule puzzle at table %s", self.id)
         self.puzzle["last"] = last
@@ -1008,20 +1013,20 @@ class Room:
 class RulePuzzleMaker:
     """Rule puzzles, made and checked a few ahead (see rule_puzzles.generate), so the next
     one is there when it is asked for. They are made in a process of their own, one at a
-    time; the rules come round in a shuffled order, each once before any comes again.
+    time, AHEAD of each rule kept (the rule with the fewest is made next), so there is a
+    choice of how hard to deal each player for their level (see rule_puzzles.pick).
     (With none kept ahead, a store in memory as the tests use, each is made as it is asked for.)
     The bank is deep enough to deal a Puzzle Rush from (see puzzle_race.py): its players go
     through puzzles far faster than they can be made, so a race draws on what is ready."""
-    AHEAD = 32
+    AHEAD = 6
 
     def __init__(self, ahead=AHEAD):
-        self.ahead, self.ready, self.pool, self.filling, self.bag = ahead, deque(), None, None, []
+        self.ahead, self.ready, self.pool, self.filling = ahead, deque(), None, None
 
     def next_rule(self):
-        if not self.bag:
-            self.bag = list(rule_puzzles.RULES)
-            random.shuffle(self.bag)
-        return self.bag.pop()
+        made = Counter(spec["rule"] for spec in self.ready)
+        fewest = min(made[rule] for rule in rule_puzzles.RULES)
+        return random.choice([rule for rule in rule_puzzles.RULES if made[rule] == fewest])
 
     async def make(self, rule=None):
         rule, seed = rule or self.next_rule(), random.getrandbits(48)
@@ -1031,27 +1036,40 @@ class RulePuzzleMaker:
             self.pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
         return await asyncio.get_running_loop().run_in_executor(self.pool, rule_puzzles.generate, rule, seed)
 
-    async def take(self, rules=None):
+    async def take(self, rules=None, level=None, last=None):
         """The next puzzle: one made ahead, or made now. `rules`: the rules it may be about (a
-        player's pool, see rule_puzzles.pool; None for any): the first made ahead about one of
-        them, or else one made now about one of them, at random."""
-        spec = next((ready for ready in self.ready if rules is None or ready["rule"] in rules), None)
+        player's pool, see rule_puzzles.pool; None for any). `level`: the Rule Puzzle level of
+        the player it is for: of those made ahead, the one picked for that level (see
+        rule_puzzles.pick), with the difficulty it has for them. None (a Puzzle Rush's, the
+        same for everyone): the first made ahead, with no difficulty. `last`: the rule of the
+        player's puzzle before, not dealt again while another will do. With none made ahead
+        about those rules, one made now about one of them, at random."""
+        allowed = [ready for ready in self.ready if rules is None or ready["rule"] in rules]
+        spec, fits = (next(iter(allowed), None), True) if level is None else rule_puzzles.pick(allowed, level, last=last)
         if spec is not None:
             self.ready.remove(spec)
+            if not fits:
+                # (nothing made ahead was as hard as was wanted: the oldest of the rest makes way
+                # for a new one, so what is kept ahead does not settle into what nobody is dealt)
+                stale = next((ready for ready in self.ready if rules is None or ready["rule"] in rules), None)
+                if stale is not None:
+                    self.ready.remove(stale)
         self.keep_ahead()
         for _ in range(5):
             if spec:
-                return spec
+                break
             spec = await self.make(None if rules is None else random.choice(list(rules)))
-        raise HTTPException(503, "Could not make a puzzle just now. Try again.")
+        else:
+            raise HTTPException(503, "Could not make a puzzle just now. Try again.")
+        return spec if level is None else {**spec, "difficulty": rule_puzzles.difficulty(spec, level)}
 
     def keep_ahead(self):
-        if self.ahead and len(self.ready) < self.ahead and (self.filling is None or self.filling.done()):
+        if self.ahead and len(self.ready) < self.ahead * len(rule_puzzles.RULES) and (self.filling is None or self.filling.done()):
             self.filling = asyncio.create_task(self.fill())
 
     async def fill(self):
         try:
-            while len(self.ready) < self.ahead:
+            while len(self.ready) < self.ahead * len(rule_puzzles.RULES):
                 spec = await self.make()
                 if spec:
                     self.ready.append(spec)
@@ -1935,7 +1953,10 @@ def apply_move(room, token, move):
     if room.quick and move.action == "rematch":
         # (Quick Play has no series to start over: the next game deals once both are ready)
         raise HTTPException(409, "Quick Play goes on game by game: the next deals when both players are ready.")
-    if move.version != room.version:
+    # (the next game and a rematch are asked for from the results, which nothing on the table can
+    # change under them: their own checks below are all they need. The other player readying up,
+    # or asking for the rematch, moves the version on, and that must not turn this player's away)
+    if move.version != room.version and move.action not in ("next_round", "rematch"):
         raise HTTPException(409, "The table changed. Please try your action again.")
     if token not in room.seats:
         raise HTTPException(403, "You do not have a seat.")
@@ -4486,7 +4507,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         old = store.rooms.get(session.room_id)
         if old and old.rule_puzzle and old.puzzle.get("race") and session.token in old.seats and old.status != "closed":
             return await race_next(old, session)
-        spec = await store.rule_puzzle_maker.take(rule_puzzles.pool(body.addons if body else ()))
+        # (dealt for the player's level: see rule_puzzles.pick)
+        level = (await asyncio.to_thread(store.rule_puzzles.level, puzzle_player(session)))["level"]
+        last = old.puzzle["spec"]["rule"] if old and old.rule_puzzle and session.token in old.seats else None
+        spec = await store.rule_puzzle_maker.take(rule_puzzles.pool(body.addons if body else ()), level, last)
         if old and old.rule_puzzle and session.token in old.seats and old.status != "closed":
             async with old.lock:
                 old.start_puzzle(spec)

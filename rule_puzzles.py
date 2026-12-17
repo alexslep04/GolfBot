@@ -873,8 +873,10 @@ def analyze(deal, samples=SAMPLES):
             return None
     elif set(_best(vanilla)) & set(best) and abs(vanilla[best[0]] - low) < MIN_RULE:
         return None
-    return {**deal, "samples": samples, "root": root, "best": best, "best_value": low, "worst_value": worst,
-            "memo": solver.memo}
+    puzzle = {**deal, "samples": samples, "root": root, "best": best, "best_value": low, "worst_value": worst,
+              "memo": solver.memo}
+    puzzle["spread"] = spread(puzzle)  # (how hard it is: see difficulty)
+    return puzzle
 
 
 def lookalike(puzzle):
@@ -944,8 +946,13 @@ def new_game(spec):
 
 
 def public(spec):
-    """A puzzle as its player is told of it before a move is made (nothing of what is hidden, or best)."""
-    return {"rule": spec["rule"], "face_up": len(spec["up"])}
+    """A puzzle as its player is told of it before a move is made (nothing of what is hidden, or
+    best): and how hard it is for them, where it was dealt for their level (see difficulty)."""
+    found = {"rule": spec["rule"], "face_up": len(spec["up"])}
+    if spec.get("difficulty"):
+        found["difficulty"] = spec["difficulty"]
+        found["paid"] = list(DIFFICULTY_POINTS[spec["difficulty"]])
+    return found
 
 
 def grade(spec, steps):
@@ -963,13 +970,113 @@ def grade(spec, steps):
 
 POINTS_PER_LEVEL = 10  # the points each of the first levels takes to climb out of...
 LEVEL_STEP, LEVELS_PER_STEP = 2, 10  # ...and LEVEL_STEP more for each LEVELS_PER_STEP levels after (11 to 20: 12 each)
-BEST_MOVE_POINTS = 3
+BEST_MOVE_POINTS = 3  # (a puzzle with no difficulty, as a Puzzle Rush's or one from before difficulties: see DIFFICULTY_POINTS)
 OTHER_TOP_THREE_POINTS = 1
 
 
 def points(best, top3):
-    """The Rule Puzzle points for `best` best moves among `top3` moves in the best three."""
+    """The Rule Puzzle points for `best` best moves among `top3` moves in the best three
+    (at a puzzle with no difficulty: see earned)."""
     return best * BEST_MOVE_POINTS + (top3 - best) * OTHER_TOP_THREE_POINTS
+
+
+# ---------- difficulty ----------
+# A puzzle is as hard as its best move is near the others: its SPREAD is how far the best
+# move stands from its closest rivals, on average (see spread). Each player is dealt puzzles
+# for their level: every LEVELS_PER_STEP levels the PAR spread, what a "medium" puzzle is
+# then, comes down a step (as a share, PAR_EASIEST at levels 1 to 10 to PAR_HARDEST from
+# level 141 on), and each puzzle's difficulty is drawn from odds that lean harder as the
+# level climbs (see DIFFICULTY_ODDS), so no two puzzles in a row need be alike. A puzzle's
+# difficulty is where its spread falls against the par of the level it is dealt at: the
+# same puzzle may be "hard" at level 5 and "easy" at level 120.
+DIFFICULTIES = ("easy", "medium", "hard", "expert", "impossible")
+# what each is worth: (the best move, the 2nd best, the 3rd best)
+DIFFICULTY_POINTS = {"easy": (3, 1, 1), "medium": (3, 1, 1), "hard": (4, 2, 1), "expert": (5, 2, 1),
+                     "impossible": (10, 3, 1)}
+RIVALS = 3  # the closest other moves a puzzle's spread is taken over (the 2nd, 3rd and 4th best)
+PAR_EASIEST, PAR_HARDEST = 5.0, 2.8  # a medium puzzle's spread at levels 1 to 10, and from TOP_STEP on
+TOP_STEP = 14  # (levels 141 and on: the step where puzzles stop getting harder)
+# the spread each difficulty takes at least, as a share of the level's par ("impossible": any less)
+DIFFICULTY_FLOORS = (("easy", 1.45), ("medium", 0.8), ("hard", 0.55), ("expert", 0.36))
+# how often each difficulty is dealt (in parts) at levels 1 to 10, and from TOP_STEP on: the
+# steps between go from one to the other evenly. Expert and impossible puzzles come in only
+# as the levels climb, and are rare until the highest
+DIFFICULTY_ODDS = {"easy": (55, 12), "medium": (35, 30), "hard": (10, 30), "expert": (0, 18), "impossible": (0, 10)}
+
+
+def spread(spec):
+    """How far a puzzle's best move stands from its RIVALS closest other first moves, on
+    average, in points: the less, the harder it is to tell the best move from the rest.
+    (Moves that come to the same thing count once: see gather.)"""
+    if "spread" in spec:
+        return spec["spread"]
+    root = spec["root"]
+    low = min(root.values())
+    down = [slot for slot in range(6) if slot not in spec["up"]]
+    rest = [value - low for _, value in gather(root, down) if value > low + TOLERANCE][:RIVALS]
+    return round(sum(rest) / len(rest), 3) if rest else 0.0
+
+
+def step_of(level):
+    """Which step of difficulty a level is on: 0 for levels 1 to 10, 1 for 11 to 20, ..., TOP_STEP at most."""
+    return min(max(int(level or 1) - 1, 0) // LEVELS_PER_STEP, TOP_STEP)
+
+
+def par(level):
+    """A medium puzzle's spread at a level (see spread): less, step by step, as the level climbs."""
+    return PAR_EASIEST * (PAR_HARDEST / PAR_EASIEST) ** (step_of(level) / TOP_STEP)
+
+
+def difficulty(spec, level):
+    """How hard a puzzle is for a player at `level`: where its spread falls against that level's par."""
+    found, mark = spread(spec), par(level)
+    return next((name for name, floor in DIFFICULTY_FLOORS if found >= floor * mark), "impossible")
+
+
+def difficulty_window(name, level):
+    """The spreads a puzzle of difficulty `name` has at `level`: (at least, less than)."""
+    mark, floors = par(level), dict(DIFFICULTY_FLOORS)
+    harder = DIFFICULTIES[DIFFICULTIES.index(name) - 1] if name != "easy" else None
+    return floors.get(name, 0.0) * mark, floors[harder] * mark if harder else float("inf")
+
+
+def difficulty_odds(level):
+    """How often each difficulty is dealt at `level`, as parts: {name: parts}."""
+    share = step_of(level) / TOP_STEP
+    return {name: low + (high - low) * share for name, (low, high) in DIFFICULTY_ODDS.items()}
+
+
+def pick(specs, level, rng=random, last=None):
+    """The puzzle to deal a player at `level`, of `specs` (made ahead): a difficulty drawn from
+    the level's odds, then, of the puzzles of that difficulty, one about a rule chosen evenly
+    from those that have one (so the rules still come round), and not the rule of the puzzle
+    the player had `last` while another has one. If none is of that difficulty, the nearest to
+    it. (spec, whether it was of the difficulty drawn); (None, False) with none."""
+    if not specs:
+        return None, False
+    odds = difficulty_odds(level)
+    wanted = rng.choices(DIFFICULTIES, weights=[odds[name] for name in DIFFICULTIES])[0]
+    low, high = difficulty_window(wanted, level)
+    fits = [spec for spec in specs if low <= spread(spec) < high]
+    fits = [spec for spec in fits if spec["rule"] != last] or fits
+    if fits:
+        rule = rng.choice(sorted({spec["rule"] for spec in fits}))
+        return rng.choice([spec for spec in fits if spec["rule"] == rule]), True
+    # (how far a spread is from the window, as a share: the nearest is the least off)
+    off = lambda found: max(low / found if found < low else found / high if found >= high else 1, 1) if found > 0 else float("inf")
+    return min([spec for spec in specs if spec["rule"] != last] or specs, key=lambda spec: off(spread(spec))), False
+
+
+def earned(name, best, top3, place=None):
+    """The Rule Puzzle points a puzzle earns: the best move, the 2nd best or the 3rd best (`place`,
+    where the play first left the best line), each as its difficulty pays (see DIFFICULTY_POINTS;
+    with none, a medium's)."""
+    paid = DIFFICULTY_POINTS.get(name) or DIFFICULTY_POINTS["medium"]
+    if best:
+        return paid[0]
+    if not top3:
+        return 0
+    return paid[2] if place == 3 else paid[1]
 
 
 # (what a level's bar holds is given to the app as LEVEL_CURVE, which works levels out the same way: web/board.js, pzLevelAt)
@@ -1000,11 +1107,13 @@ def level_of(total):
     return level
 
 
-def level_progress(totals, result):
-    """Rule Puzzle points from saved grades, including the result just recorded."""
-    total = points(totals["best"], totals["top3"])
-    earned = BEST_MOVE_POINTS if result["best"] else OTHER_TOP_THREE_POINTS if result["top3"] else 0
-    return {"total": total, "earned": earned, **LEVEL_CURVE}
+def level_progress(total, got):
+    """A player's Rule Puzzle points (`total`, with the puzzle just recorded) and what that one earned."""
+    return {"total": total, "earned": got, **LEVEL_CURVE}
+
+
+# (a result's points in SQL: as recorded, or, from before puzzles had a difficulty, as a medium's)
+EARNED_SQL = f"COALESCE(earned, CASE WHEN best=1 THEN {BEST_MOVE_POINTS} WHEN top3=1 THEN {OTHER_TOP_THREE_POINTS} ELSE 0 END)"
 
 
 class PuzzleResults:
@@ -1023,14 +1132,25 @@ class PuzzleResults:
             if 'top3' not in {row[1] for row in self.db.execute('PRAGMA table_info(rule_puzzle_results)')}:
                 self.db.execute('ALTER TABLE rule_puzzle_results ADD COLUMN top3 INTEGER')
                 self.db.execute('UPDATE rule_puzzle_results SET top3=1 WHERE best=1')
+            # how hard each puzzle was for the player, and the points it earned (see earned): kept
+            # since puzzles had a difficulty (one from before earned as a medium does: EARNED_SQL)
+            columns = {row[1] for row in self.db.execute('PRAGMA table_info(rule_puzzle_results)')}
+            if 'earned' not in columns:
+                self.db.execute('ALTER TABLE rule_puzzle_results ADD COLUMN earned INTEGER')
+            if 'difficulty' not in columns:
+                self.db.execute('ALTER TABLE rule_puzzle_results ADD COLUMN difficulty TEXT')
 
-    def record(self, player, rule, best, top3, loss, now=None):
+    def record(self, player, rule, best, top3, loss, now=None, got=None, difficulty=None):
+        """A puzzle finished. `got`: the points it earned (see earned; None: as a medium's), at `difficulty`."""
+        if got is None:
+            got = earned(difficulty, best, top3)
         with self.lock, self.db:
             # ("accuracy", from when a puzzle had one: 100 for the best move, or 0)
-            self.db.execute('INSERT INTO rule_puzzle_results (player, at, rule, accuracy, best, top3, loss) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            self.db.execute('INSERT INTO rule_puzzle_results (player, at, rule, accuracy, best, top3, loss, earned, difficulty) '
+                            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
                             (player, time.time() if now is None else now, rule, 100.0 if best else 0.0,
-                             int(bool(best)), int(bool(best or top3)), loss))
-            if best or top3:
+                             int(bool(best)), int(bool(best or top3)), loss, got, difficulty))
+            if got:
                 self.progress_saves += 1
 
     def level_standing(self, level, player=None):
@@ -1042,13 +1162,13 @@ class PuzzleResults:
                 SELECT player, MIN(CASE WHEN points>=? THEN at END), MAX(points)
                 FROM (
                     SELECT player, at,
-                           SUM(CASE WHEN best=1 THEN ? ELSE ? END) OVER (
+                           SUM({EARNED_SQL}) OVER (
                                PARTITION BY player ORDER BY at, id ROWS UNBOUNDED PRECEDING
                            ) AS points
                     FROM rule_puzzle_results WHERE (best=1 OR top3=1){where}
                 )
                 GROUP BY player
-            """, (target, BEST_MOVE_POINTS, OTHER_TOP_THREE_POINTS, *params)).fetchall()
+            """, (target, *params)).fetchall()
         return {owner: (at, min(points / target, 1)) for owner, at, points in rows}
 
     def best_runs(self, need, player=None):
@@ -1075,11 +1195,10 @@ class PuzzleResults:
         share = lambda count, of: round(100 * count / of, 1) if of else None
         with self.lock:
             rows = self.db.execute(
-                'SELECT player, COUNT(*), COALESCE(SUM(best), 0), COALESCE(SUM(top3), 0), COUNT(top3), '
-                'MAX(CASE WHEN best=1 OR top3=1 THEN at END) FROM rule_puzzle_results GROUP BY player').fetchall()
+                f'SELECT player, COUNT(*), COALESCE(SUM(best), 0), COALESCE(SUM(top3), 0), COUNT(top3), '
+                f'MAX(CASE WHEN best=1 OR top3=1 THEN at END), COALESCE(SUM({EARNED_SQL}), 0) FROM rule_puzzle_results GROUP BY player').fetchall()
         found = []
-        for player, puzzles, best, top3, known, at in rows:
-            total = points(best, top3)
+        for player, puzzles, best, top3, known, at, total in rows:
             if total > 0:
                 found.append({"id": player, "points": total, "level": level_of(total), "puzzles": puzzles,
                               "best_score": share(best, puzzles), "top3_score": share(top3, known), "at": at})
@@ -1088,9 +1207,8 @@ class PuzzleResults:
     def level(self, player):
         """A player's Rule Puzzle level and the points behind it: {"level", "points"}, and LEVEL_CURVE."""
         with self.lock:
-            best, top3 = self.db.execute('SELECT COALESCE(SUM(best), 0), COALESCE(SUM(top3), 0) FROM rule_puzzle_results '
-                                         'WHERE player=?', (player,)).fetchone()
-        total = points(best, top3)
+            total, = self.db.execute(f'SELECT COALESCE(SUM({EARNED_SQL}), 0) FROM rule_puzzle_results WHERE player=?',
+                                     (player,)).fetchone()
         return {"level": level_of(total), "points": total, **LEVEL_CURVE}
 
     def stats(self, player, now=None):

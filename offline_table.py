@@ -149,10 +149,14 @@ class _Marks:
     def __init__(self):
         self.puzzles = self.best = self.top3 = 0
 
-    def record(self, player, rule, best, top3, loss, now=None):
+    def record(self, player, rule, best, top3, loss, now=None, got=None, difficulty=None):
         self.puzzles += 1
         self.best += bool(best)
         self.top3 += bool(best or top3)
+
+    def level(self, player):
+        # (no level is kept here: what a puzzle earns is taken off the result, see play)
+        return {"level": 1, "points": 0, **rule_puzzles.LEVEL_CURVE}
 
     def stats(self, player, now=None):
         share = lambda count: round(100 * count / self.puzzles, 1) if self.puzzles else None

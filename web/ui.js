@@ -496,6 +496,14 @@ document.addEventListener("pointerdown", () => {
 // when a finger is dragged across them).
 let lastPress = null;
 const pressControl = (target) => target.closest?.("button, a, summary, label") || null;
+// What a control does: its kind and its data-* attributes (what the click handlers go by).
+const controlDoes = (control) =>
+  `${control.tagName}|${[...control.attributes].filter((attr) => attr.name.startsWith("data-")).map((attr) => `${attr.name}=${attr.value}`).join("|")}`;
+/** Whether a click lands on the control its press began on. One drawn again under the finger
+ *  meanwhile (the results redrawn as the other player readies up) is the same control, so long
+ *  as its replacement does the same thing: the tap is not lost to the redraw. */
+const pressedControl = (pressed, clicked) =>
+  pressed === clicked || (!!pressed && !!clicked && !pressed.isConnected && controlDoes(pressed) === controlDoes(clicked));
 document.addEventListener(
   "pointerdown",
   (event) => {
@@ -537,7 +545,7 @@ document.addEventListener(
     // keyboard and scripted clicks have no press behind them
     if (!press || !event.isTrusted) return;
     if (press.ended && performance.now() - press.ended > 700) return;
-    if (press.moved || pressControl(event.target) !== press.control) {
+    if (press.moved || !pressedControl(press.control, pressControl(event.target))) {
       event.stopImmediatePropagation();
       event.preventDefault();
     }

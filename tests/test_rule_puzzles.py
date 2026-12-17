@@ -4,6 +4,7 @@ import random
 import time
 import unittest
 import unittest.mock
+from collections import Counter
 from contextlib import ExitStack
 
 from fastapi.testclient import TestClient
@@ -419,7 +420,10 @@ class PuzzleTests(unittest.TestCase):
         self.assertNotIn("royal_pairs", rp.RULES)
         self.assertEqual(len(rp.RULES), 14)
         maker = RulePuzzleMaker(ahead=0)
-        self.assertEqual(sorted(maker.next_rule() for _ in rp.RULES * 3), sorted(rp.RULES * 3))
+        self.assertTrue({maker.next_rule() for _ in range(200)} <= set(rp.RULES))
+        # (the rule with the fewest made ahead is made next)
+        maker.ready.extend({"rule": rule} for rule in rp.RULES if rule not in ("v3", "holdem"))
+        self.assertEqual({maker.next_rule() for _ in range(60)}, {"v3", "holdem"})
 
     def test_a_puzzle_made_has_one_best_move_that_its_rule_makes(self):
         # (one about the royal pairs can still be made by name)
@@ -495,8 +499,8 @@ class PuzzleTests(unittest.TestCase):
         stats = results.stats("me", now)
         self.assertEqual(stats["all"], {"puzzles": 4, "best": 1, "best_score": 25.0, "top3": 3, "top3_of": 4, "top3_score": 75.0})
         self.assertEqual(stats["week"], {"puzzles": 3, "best": 1, "best_score": 33.3, "top3": 2, "top3_of": 3, "top3_score": 66.7})
-        self.assertEqual(rp.level_progress(stats["all"], {"best": False, "top3": True}),
-                         {"total": 5, "earned": 1, "per_level": 10, "level_step": 2, "levels_per_step": 10})
+        self.assertEqual(results.level("me")["points"], 5)
+        self.assertEqual(rp.level_progress(5, 1), {"total": 5, "earned": 1, "per_level": 10, "level_step": 2, "levels_per_step": 10})
         # (the best move is always one of the three, whatever it is recorded with)
         results.record("them", "v10", True, False, 0.0, now)
         self.assertEqual(results.stats("them", now)["all"]["top3_score"], 100.0)
@@ -523,6 +527,101 @@ class PuzzleTests(unittest.TestCase):
         ])
         self.assertEqual([rp.level_of(total) for total in (0, 9, 10, 19, 20, 99, 100, 111, 112, 219, 220, 234, 235)], [1, 1, 2, 2, 3, 10, 11, 11, 12, 20, 21, 22, 22])
 
+    def test_a_puzzle_earns_as_its_difficulty_pays_for_the_best_2nd_and_3rd_best_move(self):
+        pays = {name: tuple(rp.earned(name, best, top3, place) for best, top3, place in
+                            ((True, True, 1), (False, True, 2), (False, True, 3), (False, False, 5)))
+                for name in rp.DIFFICULTIES}
+        self.assertEqual(pays, {"easy": (3, 1, 1, 0), "medium": (3, 1, 1, 0), "hard": (4, 2, 1, 0),
+                                "expert": (5, 2, 1, 0), "impossible": (10, 3, 1, 0)})
+        # (with no difficulty, a Puzzle Rush's or one from before: as a medium's)
+        self.assertEqual((rp.earned(None, True, True), rp.earned(None, False, True, 3)), (3, 1))
+        results = rp.PuzzleResults(MatchHistory(":memory:"))
+        results.record("me", "v10", True, True, 0.0, 10, got=10, difficulty="impossible")
+        results.record("me", "v10", False, True, 1.0, 20, got=2, difficulty="hard")
+        results.record("me", "v10", False, False, 4.0, 30, got=0, difficulty="expert")
+        self.assertEqual(results.level("me")["points"], 12)
+        self.assertEqual((results.level("me")["level"], results.board()[0]["points"]), (2, 12))
+        # (the level's first reached when the points add up to it)
+        self.assertEqual(results.level_standing(2, "me"), {"me": (10, 1)})
+
+    def test_a_puzzles_spread_is_how_far_its_best_move_stands_from_the_next_three(self):
+        spec = {"up": [0, 1, 2, 3, 4, 5], "best": [("swap", 0)],
+                "root": {("swap", 0): -4.0, ("swap", 1): -3.0, ("swap", 2): -2.0, ("swap", 3): 0.0, ("swap", 4): 20.0,
+                         ("draw",): 30.0}}
+        self.assertEqual(rp.spread(spec), 2.333)  # (1, 2 and 4 points behind: the rest are not rivals)
+        # a face-down card flipped and then swapped, or swapped unseen, coming to the same, is one move
+        spec = {"up": [0, 1, 2, 3, 4], "best": [("swap", 0)],
+                "root": {("swap", 0): 0.0, ("flip", 5): 1.0, ("swap", 5): 1.0, ("swap", 1): 4.0, ("swap", 2): 7.0}}
+        self.assertEqual(rp.spread(spec), 4.0)
+        self.assertEqual(rp.spread({**spec, "spread": 1.5}), 1.5)  # (worked out once, when it is made)
+        puzzle = rp.generate("v10", seed=3, samples=60)
+        self.assertEqual(puzzle["spread"], rp.spread({key: value for key, value in puzzle.items() if key != "spread"}))
+        self.assertGreater(puzzle["spread"], 0)
+
+    def test_puzzles_get_harder_every_ten_levels_until_the_highest(self):
+        pars = [rp.par(level) for level in (1, 10, 11, 20, 21, 71, 141, 150, 400)]
+        self.assertEqual((pars[0], pars[1]), (rp.PAR_EASIEST, rp.PAR_EASIEST))  # (a step every ten levels)
+        self.assertTrue(pars[1] > pars[2] == pars[3] > pars[4] > pars[5] > pars[6])
+        self.assertAlmostEqual(pars[6], rp.PAR_HARDEST)
+        self.assertEqual(pars[6], pars[7])  # (no harder past level 141)
+        self.assertEqual(pars[7], pars[8])
+        # the same puzzle is harder for a player at a lower level
+        spec = {"spread": 2.5}
+        self.assertEqual([rp.difficulty(spec, level) for level in (1, 41, 81, 141)], ["expert", "hard", "hard", "medium"])
+        self.assertEqual([rp.difficulty({"spread": found}, 141) for found in (5.0, 2.5, 1.8, 1.2, 0.5)],
+                         ["easy", "medium", "hard", "expert", "impossible"])
+        # every difficulty's spreads follow on from the next's, with nothing between
+        for level in (1, 75, 150):
+            windows = [rp.difficulty_window(name, level) for name in rp.DIFFICULTIES]
+            self.assertEqual(windows[0][1], float("inf"))
+            self.assertEqual(windows[-1][0], 0.0)
+            self.assertTrue(all(windows[n][0] == windows[n + 1][1] for n in range(len(windows) - 1)))
+            for name, (low, high) in zip(rp.DIFFICULTIES, windows):
+                self.assertEqual(rp.difficulty({"spread": low}, level), name)
+        # the odds lean harder as the level climbs: no expert or impossible puzzle at the lowest
+        low, mid, high = rp.difficulty_odds(1), rp.difficulty_odds(75), rp.difficulty_odds(150)
+        self.assertEqual((low["expert"], low["impossible"]), (0, 0))
+        share = lambda odds, names: sum(odds[name] for name in names) / sum(odds.values())
+        hard = ("hard", "expert", "impossible")
+        self.assertTrue(share(low, hard) < share(mid, hard) < share(high, hard))
+        self.assertTrue(share(high, ("impossible",)) < share(high, ("easy", "medium")))
+
+    def test_a_player_is_dealt_a_puzzle_picked_for_their_level(self):
+        made = [{"rule": rule, "spread": found} for rule, found in
+                (("v10", 20.0), ("v10", 9.0), ("holdem", 4.0), ("holdem", 2.8), ("suited_rows", 2.0), ("burn_card", 1.4), ("colorblind", 1.0), ("burn_card", 0.5))]
+        rng = random.Random(4)
+        dealt = lambda level: [rp.pick(made, level, rng) for _ in range(400)]
+        low = dealt(1)
+        self.assertTrue(all(fits for _, fits in low if _["spread"] >= 9.0) and sum(fits for _, fits in low) > 300)
+        named = lambda picks, level: Counter(rp.difficulty(spec, level) for spec, _ in picks)
+        self.assertEqual(set(named(low, 1)), {"easy", "medium", "hard"})
+        # higher: the harder ones come up, and with them every difficulty there is
+        self.assertEqual(set(named(dealt(150), 150)), set(rp.DIFFICULTIES))
+        self.assertGreater(Counter(spec["spread"] for spec, _ in dealt(150))[0.5], Counter(spec["spread"] for spec, _ in low)[0.5])
+        # (of a difficulty more than one rule has, the rule is chosen evenly: then the puzzle)
+        two = [{"rule": "v10", "spread": 4.0}, {"rule": "v10", "spread": 4.1}, {"rule": "holdem", "spread": 4.2}]
+        rng = random.Random(1)
+        with unittest.mock.patch.object(rp, "difficulty_odds", return_value={**dict.fromkeys(rp.DIFFICULTIES, 0), "medium": 1}):
+            rules = Counter(rp.pick(two, 75, rng)[0]["rule"] for _ in range(600))
+        self.assertTrue(250 < rules["holdem"] < 350, rules)
+        # (not the rule just played, while another is as hard: but it, if it alone is)
+        with unittest.mock.patch.object(rp, "difficulty_odds", return_value={**dict.fromkeys(rp.DIFFICULTIES, 0), "medium": 1}):
+            self.assertEqual({rp.pick(two, 75, rng, last="v10")[0]["rule"] for _ in range(50)}, {"holdem"})
+            self.assertEqual({rp.pick(two[:2], 75, rng, last="v10")[0]["rule"] for _ in range(50)}, {"v10"})
+        # none of the difficulty drawn: the nearest, as a share
+        with unittest.mock.patch.object(rp, "difficulty_odds", return_value={**dict.fromkeys(rp.DIFFICULTIES, 0), "impossible": 1}):
+            self.assertEqual(rp.pick(two, 1), (two[0], False))
+        self.assertEqual(rp.pick([], 1), (None, False))
+
+    def test_the_maker_deals_for_the_level_and_makes_way_when_nothing_fits(self):
+        maker = RulePuzzleMaker(ahead=0)
+        maker.ready.extend([{"rule": "v10", "spread": 0.3}, {"rule": "v3", "spread": 20.0}, {"rule": "holdem", "spread": 0.2}])
+        with unittest.mock.patch.object(rp, "difficulty_odds", return_value={**dict.fromkeys(rp.DIFFICULTIES, 0), "easy": 1}):
+            self.assertEqual(asyncio.run(maker.take(rp.pool(["v3"]), 1)), {"rule": "v3", "spread": 20.0, "difficulty": "easy"})
+            # nothing easy is left: the nearest is dealt, as hard as it is, and the oldest of the rest goes
+            self.assertEqual(asyncio.run(maker.take(rp.pool(["holdem"]), 1)), {"rule": "v10", "spread": 0.3, "difficulty": "impossible"})
+        self.assertEqual(list(maker.ready), [])
+
     def test_puzzles_from_before_the_top_three_score_count_toward_it_only_where_it_is_known(self):
         history = MatchHistory(":memory:")
         with history.lock, history.connection as db:
@@ -539,8 +638,11 @@ class PuzzleTests(unittest.TestCase):
         self.assertEqual(results.stats("me", now)["all"], {"puzzles": 4, "best": 1, "best_score": 25.0, "top3": 1, "top3_of": 2, "top3_score": 50.0})
         rp.PuzzleResults(history)  # (opened again: nothing to change)
         self.assertEqual(results.stats("me", now)["all"]["top3_of"], 2)
-        self.assertEqual(rp.level_progress(results.stats("me", now)["all"], {"best": False, "top3": False}),
-                         {"total": 3, "earned": 0, "per_level": 10, "level_step": 2, "levels_per_step": 10})
+        # (and one from before difficulties earned as a medium puzzle does)
+        self.assertEqual(results.level("me")["points"], 3)
+        results.record("me", "v10", True, True, 0.0, now, got=10, difficulty="impossible")
+        self.assertEqual(results.level("me")["points"], 13)
+        self.assertEqual(results.board()[0]["points"], 13)
 
 
 class TableTests(unittest.TestCase):
@@ -580,6 +682,9 @@ class TableTests(unittest.TestCase):
         state = self.client.post('/api/rule-puzzle').json()
         puzzle, game = state["puzzle"], state["game"]
         self.assertEqual((puzzle["kind"], puzzle["count"], puzzle["last"]), ("move", 1, None))
+        # how hard it is for the player, and what it pays (the best move, the 2nd best, the 3rd)
+        self.assertIn(puzzle["difficulty"], rp.DIFFICULTIES)
+        self.assertEqual(puzzle["paid"], list(rp.DIFFICULTY_POINTS[puzzle["difficulty"]]))
         self.assertIn(puzzle["rule"], rp.RULES)
         self.assertEqual(sum(slot["visible"] for slot in game["players"][0]), puzzle["face_up"])
         self.assertTrue(all(slot["visible"] for slot in game["players"][1]))
@@ -603,7 +708,11 @@ class TableTests(unittest.TestCase):
         self.assertNotIn("accuracy", last)
         self.assertEqual(last["stats"]["all"], {"puzzles": 1, "best": 1, "best_score": 100.0, "top3": 1, "top3_of": 1, "top3_score": 100.0})
         self.assertEqual(last["stats"]["week"]["puzzles"], 1)
-        self.assertEqual(last["progress"], {"total": 3, "earned": 3, "per_level": 10, "level_step": 2, "levels_per_step": 10})
+        # (dealt for the player's level, it pays its difficulty's points for the best move)
+        difficulty = room.puzzle["spec"]["difficulty"]
+        self.assertEqual(last["difficulty"], difficulty)
+        paid = rp.DIFFICULTY_POINTS[difficulty][0]
+        self.assertEqual(last["progress"], {"total": paid, "earned": paid, "per_level": 10, "level_step": 2, "levels_per_step": 10})
         self.assertIsNone(last["better"])
         self.assertTrue(last["played"])
         # the margin over PuzzleBot, and the best three moves with yours first among them
@@ -634,6 +743,8 @@ class TableTests(unittest.TestCase):
         self.assertGreater(last["loss"], rp.MIN_GAP - 0.01)
         self.assertTrue(last["better"])
         self.assertEqual(last["stats"]["all"]["best"], 0)
+        paid = rp.DIFFICULTY_POINTS[spec["difficulty"]]
+        self.assertEqual(last["progress"]["earned"], paid[1] if last["place"] == 2 else paid[2] if last["place"] == 3 else 0)
         # (the best move heads the list; yours is in it only if it was among the best three)
         self.assertEqual(last["top"][0]["text"], last["better"])
         self.assertGreater(last["place"], 1)
