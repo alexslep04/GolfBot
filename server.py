@@ -2989,6 +2989,9 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         drops: bool = False  # a new Ranked split, or a limited-time mode released
         casual: bool = False  # "someone joined" notifications for Quick Play, Rule Draft and Puzzle Rush
 
+    class PushUnsubscribe(BaseModel):
+        endpoint: str | None = None  # this device's push address, for any entry of it left from an earlier session
+
     @app.get('/api/notifications')
     async def notification_history(request: Request, limit: int = 50):
         """The player's notifications (newest first, each saying whether it is unread)."""
@@ -3017,6 +3020,11 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         endpoint = subscription.get('endpoint')
         if not isinstance(endpoint, str) or not endpoint.startswith('https://') or not isinstance(subscription.get('keys'), dict):
             raise HTTPException(422, 'That is not a push subscription.')
+        # (one entry a device: a browser signed in afresh keeps its push address, and the entry
+        # left from its last session, with the switches it had then, would be sent to as well)
+        for token, kept in list(store.push_subscriptions.items()):
+            if token != session.token and kept.get('endpoint') == endpoint:
+                del store.push_subscriptions[token]
         store.push_subscriptions[session.token] = {'endpoint': endpoint, 'keys': subscription['keys'],
                                                    'turn': body.turn, 'queue': body.queue,
                                                    'records': body.records, 'invites': body.invites,
@@ -3032,9 +3040,16 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         return {'ok': True}
 
     @app.post('/api/push/unsubscribe')
-    async def push_unsubscribe(request: Request):
+    async def push_unsubscribe(request: Request, body: PushUnsubscribe | None = None):
+        """No more notifications to this device: its entry, and any other with its push address
+        (`endpoint`, an entry left from an earlier session of the same browser)."""
         session = session_for(request)
         store.push_subscriptions.pop(session.token, None)
+        endpoint = body.endpoint if body else None
+        if endpoint:
+            for token, kept in list(store.push_subscriptions.items()):
+                if kept.get('endpoint') == endpoint:
+                    del store.push_subscriptions[token]
         save_push_subscriptions()
         return {'ok': True}
 

@@ -2057,7 +2057,7 @@ function puzzleHint(side) {
   const info = state.puzzle;
   if (info?.kind !== "move" || side !== "me" || state.status !== "playing" || state.spectator) return null;
   const rule = (catalog.find((item) => item.key === info.rule) || {}).name;
-  return rule ? `Hint: only ${rule} is in play` : null;
+  return rule ? `Hint: only "${rule}" is in play` : null;
 }
 function placeCallout() {
   const callout = board.el?.querySelector(".callout");

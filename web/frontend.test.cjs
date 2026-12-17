@@ -316,7 +316,7 @@ test('the turn tooltip points up at the opponent on show when the turn is theirs
   h.run('board.el.querySelector(".callout").append=function(node){this.line=node;}');
   const hint=(set='')=>h.run(`(()=>{const tip=board.el.querySelector(".callout");tip.line=null;board.signatures.callout=null;${set};renderChrome();return JSON.stringify([tip.textContent,tip.className,tip.line?tip.line.className:null,tip.line?tip.line.textContent:null]);})()`);
   assert.equal(hint(),JSON.stringify(["Your turn","callout c-p1 down",null,null]));
-  const told=["callout c-p1 down hinted","callout-hint","Hint: only Hold 'em is in play"];
+  const told=["callout c-p1 down hinted","callout-hint",'Hint: only "Hold \'em" is in play'];
   assert.equal(hint(`catalog=[{key:"holdem",name:"Hold 'em"}];state.puzzle={kind:"move",rule:"holdem",count:1}`),JSON.stringify(["Your turn",...told]));
   assert.equal(hint('state.game.phase="drawn"'),JSON.stringify(["Place your card or discard it",...told]));
   assert.equal(hint('state.game.phase="choose";state.game.current=state.game.decision_player=1'),JSON.stringify(["Bob's turn","callout c-s1 down",null,null]));
@@ -325,9 +325,9 @@ test('the turn tooltip points up at the opponent on show when the turn is theirs
   // Puzzle Rush's, has none); the pill is in every difficulty's own class
   // (in the difficulty's own color, ringed in white, its name before the prompt)
   assert.equal(hint('state.game.phase="choose";state.puzzle={kind:"move",rule:"holdem",count:1,difficulty:"impossible"}'),
-    JSON.stringify(["Impossible • Your turn","callout c-p1 down hinted graded impossible","callout-hint","Hint: only Hold 'em is in play"]));
+    JSON.stringify(["Impossible • Your turn","callout c-p1 down hinted graded impossible","callout-hint",'Hint: only "Hold \'em" is in play']));
   assert.equal(hint('state.puzzle={kind:"move",rule:"holdem",count:1,difficulty:"easy"}'),
-    JSON.stringify(["Easy • Your turn","callout c-p1 down hinted graded easy","callout-hint","Hint: only Hold 'em is in play"]));
+    JSON.stringify(["Easy • Your turn","callout c-p1 down hinted graded easy","callout-hint",'Hint: only "Hold \'em" is in play']));
   assert.equal(hint('state.puzzle={kind:"move",rule:"holdem",count:1}'),JSON.stringify(["Your turn",...told]));
   const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
   assert.match(css,/\.callout\.graded \{\s*--c: var\(--d\);[^}]*border: var\(--ring\) solid #fff;/);assert.match(css,/\.callout\.graded::after \{[^}]*border-bottom-right-radius: var\(--ring\);/);
@@ -351,6 +351,21 @@ test('the turn tooltip points up at the opponent on show when the turn is theirs
   assert.match(fs.readFileSync(path.join(__dirname,'style.css'),'utf8'),/\.callout\.tip-out \{\s*transform-origin: 50% 100%;\s*animation: tip-out/);
   const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
   assert.match(sheet,/\.callout\.hinted \{\s*flex-direction: column;/);assert.match(sheet,/\.callout-hint \{[^}]*color: color-mix\(in srgb, var\(--c\) 30%, #fff\);/);
+});
+
+test('a challenge tells the challenger whether their friend was sent a notification, as the friend\'s settings have it',async()=>{
+  const h=harness();
+  h.run('globalThis.said=[];toast=(text)=>said.push(text);closeSheet=()=>{};renderSocial=()=>{};session.avatar="dog"');
+  for(const [result,words] of [
+    [{online:true,notified:false},'Challenge sent to Bo.'],
+    [{online:false,notified:true},"Bo isn't on Golf right now: they've been sent a notification."],
+    // (no device of theirs has notifications, or challenge notifications, on)
+    [{online:false,notified:false},"Bo has challenge notifications off, so they'll only see your challenge the next time they open Golf."],
+  ]){
+    h.run(`api=async()=>(${JSON.stringify({...result,name:'Bo',challenges:{incoming:[],outgoing:null}})})`);
+    await h.run('sendChallenge("bobo","quick")');
+    assert.equal(h.run('said.at(-1)'),words);
+  }
 });
 
 test('a table\'s menu has its actions, How to play and the preferences, and none of the other pages',()=>{

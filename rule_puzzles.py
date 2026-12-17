@@ -29,15 +29,19 @@ from collections import Counter
 from itertools import combinations, permutations
 from math import perm
 
-# the rules a puzzle may be about (the others need an opponent who moves; and J-J / Q-Q,
-# "royal_pairs", is not dealt: a puzzle about it can still be made by name, and solved).
+# the rules a puzzle may be about (the others need an opponent who moves).
 # The Poisoned Card's puzzles leave one card of yours face down: a move that turns it up
-# goes out, for a point more (see Solver.ev), and the question is whether to.
+# goes out, for a point more (see Solver.ev), and the question is whether to. Some of
+# PuzzleBot's cards are face down there too, as they would be mid-game (see make_deal):
+# what they may be is averaged over.
 # Burn a card's: a move that brings the score showing to BURN_AT earns a burn, of any card on
-# the table (see Solver.ev), and the question is whether to get there, and what to burn.
+# the table (see Solver.ev), and the question is whether to get there, and what to burn:
+# PuzzleBot's hand is often dealt a pair of high cards, or a -2, worth burning (see _plant_opp).
+# J-J / Q-Q's ("royal_pairs"): every card face up, a Jack or Queen of yours to pair, and the
+# bonus swap a pair earns may be spent on PuzzleBot's hand (see RoyalSolver).
 RULES = ("angel_numbers", "king_queen", "holdem", "v10", "tricky_straights",
          "ripped_five", "roman_fives", "suited_rows", "all_in_color", "poisoned_card",
-         "colorblind", "v3", "royal_rows", "burn_card")
+         "colorblind", "v3", "royal_rows", "burn_card", "royal_pairs")
 # The rules a player's puzzles are about: the House rules among them always, and those of the
 # rest (the add-ons) the player has chosen in the puzzle's rules tag (see pool).
 from match_settings import HOUSE_KEYS  # noqa: E402
@@ -289,22 +293,44 @@ class Solver:
     hidden cards left are too many to count every way they could fall, the same
     `samples` ways are used for every move, so moves are compared like for like."""
 
-    def __init__(self, hand, up, opp, discard, rule, seed=0, samples=SAMPLES, memo=None):
+    OPP_WAYS = 1500  # the ways PuzzleBot's face-down cards may fall that its score is averaged over, at most
+
+    def __init__(self, hand, up, opp, discard, rule, seed=0, samples=SAMPLES, memo=None, opp_up=None):
         self.rule, self.discard, self.samples = rule, discard, samples
+        # PuzzleBot's face-down cards (`opp_up`: those face up; None, all of them), unknown as yours are
+        self.opp_hidden = [] if opp_up is None else [i for i in range(6) if i not in set(opp_up)]
+        if self.opp_hidden and (rule in ATTACKS or rule == "burn_card"):
+            raise ValueError("PuzzleBot's cards may lie face down only where its hand does nothing to yours")
         # PuzzleBot's hand: what it does to your score, and its own score while yours leaves it alone
-        self.opp = tuple(opp)
+        self.opp = tuple(None if i in self.opp_hidden else card for i, card in enumerate(opp))
         self.opp_hit = attack(self.opp, rule) if rule in ATTACKS else NO_HIT
-        self.opp_score = hand_score(self.opp, rule)
         self.hidden = [i for i in range(6) if i not in up]
         # (only what is face up is read: the hidden cards are not the solver's to know)
         self.base = [hand[i] if i in up else None for i in range(6)]
-        seen = {card for card in self.base if card} | set(opp) | {discard}
+        seen = {card for card in self.base if card} | {card for card in self.opp if card} | {discard}
         self.unseen = [card for card in DECK if card not in seen]
         rng = random.Random(seed)
         self.worlds = [rng.sample(self.unseen, len(self.hidden) + SPARES) for _ in range(samples)]
+        self.opp_score = self.opp_expected(random.Random(seed + 1)) if self.opp_hidden else hand_score(self.opp, rule)
         self.memo = dict(memo or {})
         self.poison = rule == "poisoned_card"
         self.burns = rule == "burn_card"
+
+    def opp_expected(self, rng):
+        """PuzzleBot's score on average over the cards its face-down ones may be. (Its hand
+        does nothing to yours here, so the margin is your score less this: the cards yours
+        may turn out to be are not taken from those its may, a difference of a card in forty.)"""
+        cards, k = list(self.opp), len(self.opp_hidden)
+        ways = perm(len(self.unseen), k)
+        fills = (permutations(self.unseen, k) if ways <= self.OPP_WAYS
+                 else (rng.sample(self.unseen, k) for _ in range(self.OPP_WAYS)))
+        total = count = 0
+        for fill in fills:
+            for slot, card in zip(self.opp_hidden, fill):
+                cards[slot] = card
+            total += hand_score(cards, self.rule)
+            count += 1
+        return total / count
 
     def worth(self, cards, earned=()):
         """Your points over PuzzleBot's with your hand as `cards`."""
@@ -576,8 +602,9 @@ class RoyalSolver:
 
 def solver_for(spec, memo=None):
     kind = RoyalSolver if spec["rule"] == "royal_pairs" else Solver
+    more = {"opp_up": spec["opp_up"]} if kind is Solver and spec.get("opp_up") is not None else {}
     solver = kind(spec["hand"], set(spec["up"]), spec["opp"], spec["discard"], spec["rule"], spec["seed"],
-                spec.get("samples", SAMPLES), memo if memo is not None else spec.get("memo"))
+                  spec.get("samples", SAMPLES), memo if memo is not None else spec.get("memo"), **more)
     solver.known_root = spec.get("root")  # (worked out when the puzzle was made)
     return solver
 
@@ -600,7 +627,9 @@ def step(solver, game, action, index=None, refs=None):
     low = min(options.values())
     held = (game.held_card.rank, game.held_card.suit) if game.held_card else None
     top = game.discard_pile[-1]
-    hands = [[(slot.card.rank, slot.card.suit) for slot in hand] for hand in game.players[:2]]
+    # (a face-down card of PuzzleBot's is not named: it is not yours to know)
+    hands = [[(slot.card.rank, slot.card.suit) if owner == 0 or slot.visible else None for slot in hand]
+             for owner, hand in enumerate(game.players[:2])]
     down = [slot for slot in solver.hidden if slot != game.flipped] if node in ("choose", "drawn") else []
     plans = {move: flip_plan(solver, move, options, held) for move in options if move[0] in ("swap", "flip") and move[1] in down}
     moves = gather(options, down)
@@ -799,14 +828,35 @@ def _plant(rule, rng, deck):
     elif rule == "burn_card":
         # (high cards showing, one in each column so none cancel, and a high discard: near
         # enough BURN_AT that a move may reach it, or be kept from it)
+        # (7s to 9s: a ten-pointer of PuzzleBot's, see _plant_opp, may be the better burn)
         for column in rng.sample((0, 1, 2), rng.choice((2, 3, 3))):
-            hand[column + 3 * rng.randrange(2)] = _take(deck, rng, lambda card: BP[card[0]] >= 7)
+            hand[column + 3 * rng.randrange(2)] = _take(deck, rng, lambda card: 7 <= BP[card[0]] <= 9)
         discard = _take(deck, rng, lambda card: BP[card[0]] >= 6) if key else None
     elif rule == "royal_pairs":
         rank, slot = rng.choice((11, 12)), rng.randrange(6)
         hand[slot] = _take(deck, rng, lambda card: card[0] == rank)
         discard = _take(deck, rng, lambda card: card[0] == rank) if key else None
     return hand, discard
+
+
+def _plant_opp(rule, rng, deck):
+    """The cards set out in PuzzleBot's hand for a rule: {slot: card}. Burn a card's: most of
+    the time a column of two high cards alike (worth nothing while they pair: burn one and
+    PuzzleBot has its points back) or a -2 (burned, worth nothing either), so a burn of
+    PuzzleBot's may be worth more than one of yours. J-J / Q-Q's: now and then a pair of its
+    for a bonus swap to break up, or a -2 to take from it."""
+    odds = {"burn_card": (0.65, 0.85, (9, 10, 10, 11, 11, 12, 12)), "royal_pairs": (0.35, 0.6, (6, 7, 8, 9, 10))}
+    if rule not in odds:
+        return {}
+    paired, low, ranks = odds[rule]
+    hand, roll = {}, rng.random()
+    if roll < paired:
+        column, rank = rng.randrange(3), rng.choice(ranks)
+        for slot in (column, column + 3):
+            hand[slot] = _take(deck, rng, lambda card: card[0] == rank)
+    elif roll < low:
+        hand[rng.randrange(6)] = _take(deck, rng, lambda card: card[0] == 2)
+    return hand
 
 
 def _quiet(opp, rule):
@@ -825,18 +875,27 @@ def make_deal(rule, rng):
     count = (6 if rule == "royal_pairs" else 5 if rule == "poisoned_card"
              else max(len(planted), rng.choice((2, 3, 3, 4, 4, 4, 5, 5, 6))))
     up = set(planted) | set(rng.sample([i for i in range(6) if i not in planted], count - len(planted)))
+    theirs = _plant_opp(rule, rng, deck)
+    if any(card is None for card in theirs.values()):
+        return None
     rng.shuffle(deck)
+    dealt = 6 - len(theirs)
     for _ in range(20):
-        opp = deck[:6]
+        fill = iter(deck[:dealt])
+        opp = [theirs.get(slot) or next(fill) for slot in range(6)]
         if _quiet(opp, rule):
             break
         rng.shuffle(deck)
     else:
         return None
-    deck = deck[6:]
+    deck = deck[dealt:]
     hand = [planted.get(slot) or deck.pop() for slot in range(6)]
-    return {"rule": rule, "hand": hand, "up": sorted(up), "opp": opp, "discard": discard or deck.pop(), "deck": deck,
+    deal = {"rule": rule, "hand": hand, "up": sorted(up), "opp": opp, "discard": discard or deck.pop(), "deck": deck,
             "seed": rng.getrandbits(48)}
+    if rule == "poisoned_card":
+        # (PuzzleBot mid-game: some of its cards still face down, any of them, as many as four)
+        deal["opp_up"] = sorted(rng.sample(range(6), rng.choice((2, 3, 3, 4, 4, 5))))
+    return deal
 
 
 def _best(options):
@@ -1001,7 +1060,7 @@ DIFFICULTY_FLOORS = (("easy", 1.45), ("medium", 0.8), ("hard", 0.55), ("expert",
 # how often each difficulty is dealt (in parts) at levels 1 to 10, and from TOP_STEP on: the
 # steps between go from one to the other evenly. Expert and impossible puzzles come in only
 # as the levels climb, and are rare until the highest
-DIFFICULTY_ODDS = {"easy": (55, 12), "medium": (35, 30), "hard": (10, 30), "expert": (0, 18), "impossible": (0, 10)}
+DIFFICULTY_ODDS = {"easy": (50, 6), "medium": (37, 22), "hard": (13, 33), "expert": (0, 25), "impossible": (0, 14)}
 
 
 def spread(spec):

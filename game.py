@@ -261,7 +261,9 @@ class GolfGame:
         if self.one_move:
             card = lambda held: Card(held[0], held[1])
             self.players = [[Slot(card(held), index in puzzle_deal["up"]) for index, held in enumerate(puzzle_deal["hand"])],
-                            [Slot(card(held), True) for held in puzzle_deal["opp"]]]
+                            # (all of PuzzleBot's face up, but where the puzzle leaves some down: opp_up)
+                            [Slot(card(held), index in puzzle_deal.get("opp_up", range(6)))
+                             for index, held in enumerate(puzzle_deal["opp"])]]
             self.discard_pile = [card(puzzle_deal["discard"])]
             self.draw_pile = [card(held) for held in puzzle_deal["deck"]]
         elif puzzle:

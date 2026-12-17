@@ -415,15 +415,72 @@ class NewRuleTests(unittest.TestCase):
 
 
 class PuzzleTests(unittest.TestCase):
-    def test_no_puzzle_dealt_is_about_the_royal_pairs(self):
-        # (J-J / Q-Q is not a rule a puzzle is dealt about: not picked by chance, nor by the server's maker)
-        self.assertNotIn("royal_pairs", rp.RULES)
-        self.assertEqual(len(rp.RULES), 14)
+    def test_every_rule_with_puzzles_is_dealt_the_royal_pairs_among_them(self):
+        # (J-J / Q-Q is dealt again: picked by chance, and by the server's maker, as any rule is)
+        self.assertIn("royal_pairs", rp.RULES)
+        self.assertIn("royal_pairs", rp.HOUSE)
+        self.assertEqual(len(rp.RULES), 15)
         maker = RulePuzzleMaker(ahead=0)
-        self.assertTrue({maker.next_rule() for _ in range(200)} <= set(rp.RULES))
+        self.assertTrue({maker.next_rule() for _ in range(300)} <= set(rp.RULES))
         # (the rule with the fewest made ahead is made next)
         maker.ready.extend({"rule": rule} for rule in rp.RULES if rule not in ("v3", "holdem"))
         self.assertEqual({maker.next_rule() for _ in range(60)}, {"v3", "holdem"})
+
+    def test_burn_a_card_puzzles_often_deal_puzzlebot_a_hand_worth_burning_into(self):
+        # a column of two high cards alike (worth nothing while they pair) or a -2: burned, PuzzleBot loses it
+        rng, dealt = random.Random(6), Counter()
+        for _ in range(200):
+            spec = rp.make_deal("burn_card", rng)
+            if not spec:
+                continue
+            opp = spec["opp"]
+            paired = any(opp[c][0] == opp[c + 3][0] and rp.BP[opp[c][0]] >= 9 for c in range(3))
+            dealt["pair" if paired else "two" if any(card[0] == 2 for card in opp) else "plain"] += 1
+        self.assertGreater(dealt["pair"], 90)
+        self.assertGreater(dealt["two"], 15)
+        self.assertGreater(dealt["plain"], 10)
+        # the solver weighs burning one of the pair: PuzzleBot has its points back
+        hand = [(9, S), (8, H), (7, D), (3, C), (4, S), (5, H)]
+        opp = [(12, S), (1, H), (4, D), (12, D), (6, C), (13, H)]
+        solver = rp.solver_for(deal("burn_card", hand, [0, 1, 2], (10, C), opp))
+        burns = solver.burn_options(((3, (10, C)),))
+        self.assertLess(burns[("burn", (1, 0))], burns[("burn", (0, 0))])  # (a Queen of its, over your 9)
+        self.assertEqual(burns[("burn", (1, 0))], burns[("burn", (1, 3))])
+
+    def test_poisoned_card_puzzles_leave_some_of_puzzlebots_cards_face_down(self):
+        rng, counts = random.Random(8), Counter()
+        for _ in range(60):
+            spec = rp.make_deal("poisoned_card", rng)
+            if spec:
+                self.assertTrue(set(spec["opp_up"]) < set(range(6)))
+                counts[len(spec["opp_up"])] += 1
+        self.assertTrue(set(counts) >= {2, 3, 4, 5}, counts)  # (as many as four of its face down, any of them)
+        for rule in rp.RULES:
+            if rule != "poisoned_card":
+                self.assertNotIn("opp_up", rp.make_deal(rule, random.Random(3)) or {})
+        # what its face-down cards may be is averaged over: the solver is not told them
+        hand = [(9, S), (8, H), (7, D), (3, C), (4, S), (5, H)]
+        opp = [(12, S), (1, H), (4, D), (12, D), (6, C), (13, H)]
+        spec = {**deal("poisoned_card", hand, [0, 1, 2, 3, 4], (2, C), opp), "opp_up": [0, 1, 2]}
+        solver = rp.solver_for(spec)
+        self.assertEqual(solver.opp, ((12, S), (1, H), (4, D), None, None, None))
+        self.assertIn((12, D), solver.unseen)
+        other = rp.solver_for({**spec, "opp": [(12, S), (1, H), (4, D), (2, H), (2, D), (2, S)]})
+        self.assertAlmostEqual(solver.opp_score, other.opp_score, delta=0.3)
+        self.assertNotEqual(solver.opp_score, rp.hand_score(opp, "poisoned_card"))
+        # (a rule whose hand does something to yours, or Burn a card, keeps all of PuzzleBot's face up)
+        with self.assertRaises(ValueError):
+            rp.Solver(hand, set(range(5)), opp, (2, C), "suited_rows", opp_up=[0, 1, 2])
+        # at the table: those cards lie face down until every card is turned up and scored
+        game = rp.new_game(spec)
+        self.assertEqual([slot.visible for slot in game.players[1]], [True, True, True, False, False, False])
+        game.swap(5)
+        self.assertEqual(game.phase, "over")
+        self.assertTrue(all(slot.visible for slot in game.players[1]))
+        # (a move's words never name a face-down card of PuzzleBot's)
+        state = rp.new_game(spec)
+        marked = rp.step(rp.solver_for(spec), state, "swap", 5)
+        self.assertNotIn("Q♦", str(marked))
 
     def test_a_puzzle_made_has_one_best_move_that_its_rule_makes(self):
         # (one about the royal pairs can still be made by name)

@@ -8564,17 +8564,16 @@ button:disabled > .haptic-switch {
   border-width: 0.25rem;
   font-size: 1.2rem;
 }
-/* Something new in Settings: a red dot, with no number, on the gear's corner (and on the
-   button for its page, in Settings) */
+/* Something new in Settings: a small red dot, with no number and no outline, on the gear's corner
+   (and on the button for its page, in Settings), centered where it was when it was bigger */
 .badge.new-dot {
   position: absolute;
-  top: 0.4rem;
-  right: 0.2rem;
-  width: 1.8rem;
+  top: 0.6rem;
+  right: 0.4rem;
+  width: 1.4rem;
   min-width: 0;
-  height: 1.8rem;
+  height: 1.4rem;
   padding: 0;
-  border: 0.3rem solid var(--paper);
   border-radius: 50%;
   background: var(--c);
   font-size: 0; /* (the count it is given is not shown) */
@@ -8582,16 +8581,16 @@ button:disabled > .haptic-switch {
   pointer-events: none;
 }
 .btn .badge.new-dot {
-  top: -0.6rem;
-  right: -0.4rem;
+  top: -0.4rem;
+  right: -0.2rem;
 }
 .badge.new-dot[hidden] {
   display: none;
 }
 /* (a dot on Preferences, on the strip at the top of Notifications: beside its icon, as a count is) */
 .aces-tab .badge.new-dot {
-  top: -0.1rem;
-  right: calc(50% - 3.2rem);
+  top: 0.1rem;
+  right: calc(50% - 3rem);
 }
 
 /* ---------- Notifications: History, and the home screen's card for what is unread ---------- */
@@ -8624,11 +8623,10 @@ button:disabled > .haptic-switch {
 .note-row.unread .note-ico::after {
   content: "";
   position: absolute;
-  top: -0.3rem;
-  right: -0.4rem;
-  width: 1.2rem;
-  height: 1.2rem;
-  border: 0.2rem solid var(--paper);
+  top: -0.2rem;
+  right: -0.3rem;
+  width: 1rem;
+  height: 1rem;
   border-radius: 50%;
   background: var(--p2);
 }

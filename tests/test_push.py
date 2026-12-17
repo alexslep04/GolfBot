@@ -15,13 +15,13 @@ except ImportError:  # pragma: no cover - the push extra is not installed
 
 from server import Store, create_app
 
-def real_subscription():
-    """A subscription a browser could have made: its own key pair and auth secret."""
+def real_subscription(endpoint='https://push.example/abc'):
+    """A subscription a browser could have made: its own key pair and auth secret (and push address)."""
     from cryptography.hazmat.primitives.asymmetric import ec
     key = ec.generate_private_key(ec.SECP256R1())
     public = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
     b64 = lambda raw: base64.urlsafe_b64encode(raw).decode().rstrip('=')
-    return {'endpoint': 'https://push.example/abc', 'keys': {'p256dh': b64(public), 'auth': b64(b'0123456789abcdef')}}
+    return {'endpoint': endpoint, 'keys': {'p256dh': b64(public), 'auth': b64(b'0123456789abcdef')}}
 
 
 @unittest.skipIf(Vapid is None, 'pywebpush is not installed')
@@ -66,8 +66,9 @@ class TurnNotificationTests(unittest.TestCase):
     def test_key_subscribe_and_one_push_per_turn_while_away(self):
         self.assertTrue(self.host.get('/api/push/key').json()['key'])
         self.assertEqual(self.host.post('/api/push/subscribe', json={'subscription': {'endpoint': 'http://x'}}).status_code, 422)
-        for client in (self.host, self.guest):
-            client.post('/api/push/subscribe', json={'subscription': real_subscription()}).raise_for_status()
+        # (two devices: a push address each)
+        for client, endpoint in ((self.host, 'https://push.example/abc'), (self.guest, 'https://push.example/def')):
+            client.post('/api/push/subscribe', json={'subscription': real_subscription(endpoint)}).raise_for_status()
         room_id = self.host.post('/api/lobbies', json={'username': 'A'}).json()['id']
         self.guest.post(f'/api/lobbies/{room_id}/join', json={'username': 'B'}).raise_for_status()
         room = self.store.rooms[room_id]
@@ -78,11 +79,28 @@ class TurnNotificationTests(unittest.TestCase):
         self.assertTrue(self.sent.wait(5))
         self.assertEqual(len(self.pushed), 1)
         endpoint, headers = self.pushed[0]
-        self.assertEqual(endpoint, 'https://push.example/abc')
+        self.assertIn(endpoint, ('https://push.example/abc', 'https://push.example/def'))
         self.assertTrue(headers['Authorization'].startswith('vapid '))  # signed, as push services require
         # the same turn redrawn does not tell them again
         self.host.get(f'/api/lobbies/{room_id}/state')
         self.assertEqual(len(self.pushed), 1)
+
+    def test_a_device_has_one_entry_whatever_sessions_it_has_had(self):
+        # (an entry left from an earlier sign-in on the same browser: the same push address)
+        device = real_subscription()
+        self.store.push_subscriptions['old-session'] = {**device, 'player': 'account:x', 'challenges': True}
+        self.store.push_subscriptions['other-device'] = {'endpoint': 'https://push.example/other', 'keys': {}, 'challenges': True}
+        self.host.post('/api/push/subscribe', json={'subscription': device, 'challenges': False}).raise_for_status()
+        self.assertNotIn('old-session', self.store.push_subscriptions)
+        self.assertEqual([kept['challenges'] for kept in self.store.push_subscriptions.values()], [True, False])
+        # turned off: the device's entries go, any session's; another device's stay
+        self.store.push_subscriptions['old-session'] = {**device, 'player': 'account:x', 'challenges': True}
+        self.host.post('/api/push/unsubscribe', json={'endpoint': device['endpoint']}).raise_for_status()
+        self.assertEqual(list(self.store.push_subscriptions), ['other-device'])
+        # (asked with no push address, as before: this session's entry alone)
+        self.host.post('/api/push/subscribe', json={'subscription': device}).raise_for_status()
+        self.host.post('/api/push/unsubscribe').raise_for_status()
+        self.assertEqual(list(self.store.push_subscriptions), ['other-device'])
 
     def test_no_push_while_the_table_is_open_in_front(self):
         self.host.post('/api/push/subscribe', json={'subscription': real_subscription()}).raise_for_status()

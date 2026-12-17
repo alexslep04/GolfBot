@@ -1456,7 +1456,14 @@ async function sendChallenge(uniqueName, mode) {
   presenceState.challenges = result.challenges;
   challengeSent = true;
   closeSheet();
-  toast(result.online ? `Challenge sent to ${result.name}.` : result.notified ? `${result.name} isn't on Golf right now: they've been sent a notification.` : `${result.name} isn't on Golf right now. Your challenge waits 5 minutes.`);
+  // (sent a notification only where a device of theirs has notifications, and challenges, on)
+  toast(
+    result.online
+      ? `Challenge sent to ${result.name}.`
+      : result.notified
+        ? `${result.name} isn't on Golf right now: they've been sent a notification.`
+        : `${result.name} has challenge notifications off, so they'll only see your challenge the next time they open Golf.`,
+  );
   renderSocial();
 }
 /** A challenge's pill: a friend's to answer (Accept, Decline), or your own waiting on them (Cancel). */
@@ -1930,6 +1937,14 @@ async function subscribeAlerts(ask, wanted = alertsWanted(prefs)) {
     drops: !!wanted.drops,
   });
 }
+/** No more notifications to this device: the server forgets it (by its push address too, so no
+ *  entry left from an earlier sign-in here goes on being sent to), and the browser drops it. */
+async function dropAlerts() {
+  const registration = pushSupported() ? await navigator.serviceWorker.getRegistration(appPath("/sw.js")) : null;
+  const subscription = await registration?.pushManager.getSubscription();
+  await api("/api/push/unsubscribe", "POST", { endpoint: subscription?.endpoint || null });
+  await subscription?.unsubscribe();
+}
 /**
  * On a phone, your turn also shows a short notification while Golf is open, so
  * the phone buzzes with its own alert (the only buzz some phones allow a web
@@ -2102,11 +2117,7 @@ async function toggleAlerts(key) {
   const wanted = alertsWanted(next);
   try {
     if (anyAlertWanted(next)) await subscribeAlerts(!!next[key], wanted);
-    else {
-      await api("/api/push/unsubscribe", "POST");
-      const registration = await navigator.serviceWorker?.getRegistration(appPath("/sw.js"));
-      await (await registration?.pushManager.getSubscription())?.unsubscribe();
-    }
+    else await dropAlerts();
     for (const name of names) setPref(name, next[name]);
     if (key === "alerts" && next.alerts) toast("Notifications are on.");
   } catch (error) {
@@ -5729,7 +5740,15 @@ function bootData() {
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (zone) api("/api/clock", "POST", { zone }).catch(() => {});
     } catch {}
-    if (anyAlertWanted(prefs)) subscribeAlerts(false).catch(() => setPref("alerts", false));
+    // (the server is told this device's switches as they are now: on, they are sent again; with
+    // notifications no longer allowed here, or none wanted, it stops sending to this device, so a
+    // friend challenging you is told so: see sendChallenge)
+    if (anyAlertWanted(prefs))
+      subscribeAlerts(false).catch(() => {
+        setPref("alerts", false);
+        dropAlerts().catch(() => {});
+      });
+    else if (pushSupported()) dropAlerts().catch(() => {});
     const firstPoll = pollPresence();
     // while in the queue the server is asked far more often, so a match shows at once
     let lastPoll = performance.now();
