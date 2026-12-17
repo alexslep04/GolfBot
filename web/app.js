@@ -4793,9 +4793,13 @@ function leaderboardBody(tab, result, moves = {}) {
       </${tag}>`;
   };
   const first = line(leader, 1, 0, rateHtml(leader, 1, "c-p3"), "c-p3 leader-row", tilted("trophy.fill", 30, { key: "leader-trophy" }));
+  // (your own row is blue, the leader's yellow even when it is yours, everyone else's green)
   const list = rows
     .slice(1)
-    .map((row, i) => line(row, i + 2, i + 1, rateHtml(row, i + 2, "c-fw")))
+    .map((row, i) => {
+      const color = row.id === mine ? "c-p1" : "c-fw";
+      return line(row, i + 2, i + 1, rateHtml(row, i + 2, color), color);
+    })
     .join("");
   return `<div class="list leader-list">${first}${list}</div>`;
 }

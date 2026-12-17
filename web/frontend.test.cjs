@@ -107,6 +107,19 @@ test('PVP ranks by MMR from series, with games counted apart; Solo is all time',
   assert.match(h.run('leaderboardBody("pvp",{pvp:[]})'),/Finish a Ranked series to get on the board/);
   const solo=h.run('leaderboardBody("solo",{patch:"1.3.0",solo:[{id:"account:1",label:"Ann",best_streak:9,current_streak:2,wins:20,draws:1,losses:5,win_rate:.77}]})');
   assert.doesNotMatch(solo,/Ranked by best solo streak/);assert.doesNotMatch(solo,/Patch 1\.3\.0/);assert.doesNotMatch(solo,/Series/);assert.doesNotMatch(solo,/MMR/);
+  // your own row is blue (and what it leads with), below the top; at the top it is the leader's yellow
+  h.run('session={...(globalThis.session||{}),player_id:"account:2"}');
+  const rows={pvp:[{id:"account:1",label:"Ann",mmr:1040,wins:1,draws:0,losses:0},{id:"account:2",label:"Bob",mmr:1012,wins:1,draws:0,losses:0},{id:"account:3",label:"Cy",mmr:1000,wins:1,draws:0,losses:0}],
+    solo:[{id:"account:1",label:"Ann",best_streak:9,wins:1,draws:0,losses:0},{id:"account:2",label:"Bob",best_streak:5,wins:1,draws:0,losses:0}],
+    puzzles:[{id:"account:1",label:"Ann",level:9,puzzles:4},{id:"account:2",label:"Bob",level:3,puzzles:2}]};
+  for(const tab of ["pvp","solo","puzzles"]){
+    const html=h.run(`leaderboardBody(${JSON.stringify(tab)},${JSON.stringify(rows)})`);
+    assert.match(html,/class="list-item board-row c-p1 mine"/,tab);assert.match(html,/class="rate lead-rate c-p1/,tab);
+    assert.doesNotMatch(html,/data-stats-player="account:3" class="list-item board-row c-p1/,tab);
+  }
+  h.run('session.player_id="account:1"');
+  const top=h.run(`leaderboardBody("pvp",${JSON.stringify(rows)})`);
+  assert.match(top,/class="list-item board-row c-p3 leader-row mine"/);assert.doesNotMatch(top,/board-row c-p1/);
 });
 
 test('records show the biggest yapper, the longest 1v1 game, the bogey monster and the party',()=>{
