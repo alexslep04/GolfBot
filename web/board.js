@@ -1961,10 +1961,39 @@ function promptText() {
   const bonus = bonusMove();
   // (the labels naming a move while it is dragged, too: see .no-tips in style.css)
   document.documentElement.classList.toggle("bonus-move", bonus);
-  // with tooltips hidden, your own prompts go (but for a bonus move's); whose turn it is stays
-  if (prefs.hideTips && side === "me" && state.status === "playing" && !bonus)
+  // with tooltips hidden, your own prompts go (but for a bonus move's, and a rule puzzle's for
+  // its first few seconds: see puzzleTipShowing); whose turn it is stays
+  if (prefs.hideTips && side === "me" && state.status === "playing" && !bonus && !puzzleTipShowing())
     return [state.game.final_turn && ownTurn() ? "Final turn" : null, "me"];
   return [text, side];
+}
+/* A rule puzzle's prompt, with its difficulty and the rule in play, is shown even with tooltips
+   hidden, for PUZZLE_TIP_MS from when the puzzle is dealt; then it fades away, shrinking toward
+   its foot (.callout.tip-out, PUZZLE_TIP_FADE long), and goes as any prompt of yours does. */
+const PUZZLE_TIP_MS = 5000;
+const PUZZLE_TIP_FADE = 320;
+function puzzleTipAge() {
+  const info = state?.puzzle;
+  if (info?.kind !== "move" || state.spectator) return null;
+  const key = `${state.id}|${info.count}`;
+  if (board.puzzleTip?.key !== key) {
+    board.puzzleTip = { key, at: performance.now() };
+    // (drawn again as it starts to fade, and once it has)
+    for (const wait of [PUZZLE_TIP_MS, PUZZLE_TIP_MS + PUZZLE_TIP_FADE])
+      setTimeout(() => {
+        if (board.puzzleTip?.key === key && board.el?.isConnected && state?.puzzle) renderChrome();
+      }, wait + 20);
+  }
+  return performance.now() - board.puzzleTip.at;
+}
+function puzzleTipShowing() {
+  const age = puzzleTipAge();
+  return age !== null && age < PUZZLE_TIP_MS + PUZZLE_TIP_FADE;
+}
+/** Whether a rule puzzle's prompt, shown with tooltips hidden, is fading away now. */
+function puzzleTipFading() {
+  const age = prefs.hideTips ? puzzleTipAge() : null;
+  return age !== null && age >= PUZZLE_TIP_MS && age < PUZZLE_TIP_MS + PUZZLE_TIP_FADE;
 }
 function promptFor() {
   const g = state.game,
@@ -2109,9 +2138,9 @@ function renderChrome() {
           : "";
     const arrow = side === "me" || (anchor === "turn" && player !== board.view.opp) ? "down" : "up";
     const hint = puzzleHint(side);
-    // (and how hard the puzzle is: the tooltip in the difficulty's own color, ringed in white, its name after the prompt)
+    // (and how hard the puzzle is: the tooltip in the difficulty's own color, ringed in white, its name before the prompt)
     const level = hint && state.puzzle?.difficulty in DIFFICULTY_NAMES ? state.puzzle.difficulty : "";
-    callout.className = `callout ${color} ${arrow}${hint ? " hinted" : ""}${level ? ` graded ${level}` : ""}`;
+    callout.className = `callout ${color} ${arrow}${hint ? " hinted" : ""}${level ? ` graded ${level}` : ""}${side === "me" && puzzleTipFading() ? " tip-out" : ""}`;
     // "Bob's turn" pointing down at the cycle button can be tapped to go to Bob
     const away = side === "opp" && theirTurn(player) && player !== state.viewer && player !== board.view.opp && canCycle();
     if (away) callout.dataset.goto = String(player);
@@ -2120,7 +2149,7 @@ function renderChrome() {
     callout.dataset.anchor = anchor;
     if (board.signatures.callout !== text + side + (hint || "") + level) {
       board.signatures.callout = text + side + (hint || "") + level;
-      callout.textContent = level ? `${text} • ${DIFFICULTY_NAMES[level]}` : text;
+      callout.textContent = level ? `${DIFFICULTY_NAMES[level]} • ${text}` : text;
       if (hint) {
         const line = document.createElement("small");
         line.className = "callout-hint";
@@ -2752,7 +2781,7 @@ function renderRulePuzzle(holder, info, last) {
   const percent = (value) => (value == null ? null : Math.round(value));
   const points = (value) => `${puzzleMargin(Number(Number(value).toFixed(1)))} pts`;
   const stats = last.stats || {};
-  const rule = (catalog.find((item) => item.key === info.rule) || {}).name || "Puzzle";
+  const rule = (catalog.find((item) => item.key === info.rule) || {}).name;
   const mood = last.best ? "win" : "lose";
   // (one of the best three, but not the best, is almost it; any other move is wrong)
   const near = !last.best && !!last.top3;
@@ -2801,9 +2830,9 @@ function renderRulePuzzle(holder, info, last) {
     const rows =
       top.map((row) => line(row.yours ? (row.place === 1 ? "good" : "near") : "other", row.yours ? `${placed(row.place)} · Your move` : "", row.text, row.value, row.place, row.parts)).join("") +
       (top.length && !listed ? line("bad", `Your move · #${last.place} of ${last.moves}`, last.played, last.value, last.place, last.played_parts) : "");
-    const review = `<figure class="eval-chart pz-review c-p4"><figcaption><span class="chart-title">${e(rule)}</span> <small>margin vs PuzzleBot · lower is better</small></figcaption>${rows}</figure>`;
-    // (how a move is judged: a note over the buttons, in the panel's own green)
-    const judged = `<p class="hint pz-note">Judged on the average margin vs PuzzleBot (your points minus its): luck doesn't count.</p>`;
+    // (how a move is judged: a note under the moves, in the card's small gray)
+    const judged = `<p class="pz-note">Judged on the average margin vs PuzzleBot (your points minus its): luck doesn't count.</p>`;
+    const review = `<figure class="eval-chart pz-review c-p4"><figcaption><small>margin vs PuzzleBot · lower is better</small></figcaption>${rows}${judged}</figure>`;
     const piece = (side) => `<span class="result-ico ${side}">${tilted("puzzlepiece.fill", 26, { key: `result-ico:${side}`, sw: 5, tilt: side === "left" ? -8 : 8, mirror: side === "right" })}</span>`;
     const progress = last.progress;
     const animate = board.sawPlay && board.resultShown?.key !== key;
@@ -2812,7 +2841,7 @@ function renderRulePuzzle(holder, info, last) {
     const heading = resultTitle(mood, title, sub, word, { key, feedback }).replace(/<span class="word" aria-hidden="true">([^]*?)<\/span>(<small|<\/h2>)/, (_, letters, after) => `<span class="word" aria-hidden="true">${piece("left")}${letters}${piece("right")}</span>${after}`);
     const level = progress ? puzzleLevelHtml(progress, animate) : "";
     const lag = ((performance.now() - board.resultShown.at) / 1000).toFixed(2);
-    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">${difficultyPill(last.difficulty)}Puzzle ${info.count} · Your scores</p><div class="ready-tiles">${tiles}</div>${level}${judged}<div class="stack">${action}</div></div></section>`;
+    return `<div class="summary-scrim" style="--t:-${lag}s"></div><section class="summary floating puzzle-result rule-puzzle-result" role="dialog" aria-label="Puzzle result" style="--t:-${lag}s">${heading}${review}<div class="panel c-fw summary-panel"><p class="summary-match">${difficultyPill(last.difficulty)}Puzzle ${info.count}${rule ? ` · ${e(rule)}` : ""}</p><div class="ready-tiles">${tiles}</div>${level}<div class="stack">${action}</div></div></section>`;
   });
   if (drawn) fitSummary();
   // (the points just earned fly into the bar, once, the first time this result is shown)

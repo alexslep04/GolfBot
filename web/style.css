@@ -3631,6 +3631,24 @@ button.tag-rules:active > .tag-in {
     opacity: 0;
   }
 }
+/* a rule puzzle's prompt, shown with tooltips hidden for its first seconds, fading away as it
+   shrinks toward its foot, where its tip points (puzzleTipFading) */
+.callout.tip-out {
+  transform-origin: 50% 100%;
+  animation: tip-out 0.32s ease-in forwards;
+}
+@keyframes tip-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .callout.tip-out {
+    animation: none;
+    opacity: 0;
+  }
+}
 /* Beside the discard pile: Confirm (controller) and, on phones, End Turn.
    Same sticker-over-label look as the desktop action bar. */
 .pile-side {
@@ -11103,15 +11121,20 @@ button.deck-card:not(.selected):active {
   --suit: #7fb0f2;
   --fill: #1c242e;
 }
-/* how a move is judged: a note over the buttons, in the panel's green */
 .rule-puzzle-result .ready-tiles {
   margin-bottom: 0;
 }
-.summary-panel .pz-note {
-  /* (as far under the tiles' words as over the buttons) */
-  margin: 0.4rem 0 0.8rem;
-  font: 700 1.3rem/1.3 var(--text);
+.pz-review .pz-note {
+  /* (under the moves, in the caption's small gray) */
+  margin: 0.4rem 0.6rem 0;
+  color: var(--gray);
+  font-size: 1.1rem;
+  line-height: 1.3;
   text-align: center;
+}
+/* (with the note gone from it, the panel's level bar sits over the buttons) */
+.rule-puzzle-result .summary-panel .pz-level {
+  margin-bottom: 0.8rem;
 }
 /* three tiles: this puzzle, the last 7 days, all time */
 .rule-puzzle-result .ready-tiles {

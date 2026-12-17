@@ -310,19 +310,32 @@ test('the turn tooltip points up at the opponent on show when the turn is theirs
   assert.equal(hint('state.game.current=state.game.decision_player=0;state.puzzle={kind:"daily"}'),JSON.stringify(["Your turn","callout c-p1 down",null,null]));
   // a puzzle dealt for your level has its difficulty in a pill beside your prompt (one with none, a
   // Puzzle Rush's, has none); the pill is in every difficulty's own class
-  // (in the difficulty's own color, ringed in white, its name after the prompt)
+  // (in the difficulty's own color, ringed in white, its name before the prompt)
   assert.equal(hint('state.game.phase="choose";state.puzzle={kind:"move",rule:"holdem",count:1,difficulty:"impossible"}'),
-    JSON.stringify(["Your turn • Impossible","callout c-p1 down hinted graded impossible","callout-hint","Hint: only Hold 'em is in play"]));
+    JSON.stringify(["Impossible • Your turn","callout c-p1 down hinted graded impossible","callout-hint","Hint: only Hold 'em is in play"]));
   assert.equal(hint('state.puzzle={kind:"move",rule:"holdem",count:1,difficulty:"easy"}'),
-    JSON.stringify(["Your turn • Easy","callout c-p1 down hinted graded easy","callout-hint","Hint: only Hold 'em is in play"]));
+    JSON.stringify(["Easy • Your turn","callout c-p1 down hinted graded easy","callout-hint","Hint: only Hold 'em is in play"]));
   assert.equal(hint('state.puzzle={kind:"move",rule:"holdem",count:1}'),JSON.stringify(["Your turn",...told]));
   const css=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
   assert.match(css,/\.callout\.graded \{\s*--c: var\(--d\);[^}]*border: var\(--ring\) solid #fff;/);assert.match(css,/\.callout\.graded::after \{[^}]*border-bottom-right-radius: var\(--ring\);/);
   for(const [name,color] of [["easy","p1"],["medium","p8"],["hard","p3"],["expert","p5"],["impossible","p4"]]) assert.match(css,new RegExp(`\\.callout\\.graded\\.${name} \\{\\s*--d: var\\(--${color}\\);`));
   assert.equal(h.run('["easy","medium","hard","expert","impossible","nope",undefined].map((name)=>difficultyPill(name)).join("|")'),
     '<span class="pz-diff easy">Easy</span>|<span class="pz-diff medium">Medium</span>|<span class="pz-diff hard">Hard</span>|<span class="pz-diff expert">Expert</span>|<span class="pz-diff impossible">Impossible</span>||');
-  // (tips hidden: no prompt of your own, so no hint)
-  h.run('state.puzzle={kind:"move",rule:"holdem",count:1};prefs.hideTips=true;renderChrome()');assert.equal(h.run('board.el.querySelector(".callout").hidden'),true);
+  // (tips hidden: a rule puzzle's prompt still shows when it is dealt, for five seconds; then it goes,
+  // as any prompt of yours does, until the next puzzle is dealt)
+  const hidden=()=>h.run('board.signatures.callout=null;renderChrome();board.el.querySelector(".callout").hidden');
+  h.run('state.puzzle={kind:"move",rule:"holdem",count:1};prefs.hideTips=true;board.puzzleTip=null');assert.equal(hidden(),false);
+  const fading=()=>h.run('board.el.querySelector(".callout").className.includes("tip-out")');
+  h.run('board.puzzleTip.at-=4900');assert.equal(hidden(),false);assert.equal(fading(),false);
+  // (then it fades away, shrinking toward its foot, and is gone)
+  h.run('board.puzzleTip.at-=200');assert.equal(hidden(),false);assert.equal(fading(),true);
+  h.run('board.puzzleTip.at-=400');assert.equal(hidden(),true);
+  h.run('state.puzzle={kind:"move",rule:"holdem",count:2}');assert.equal(hidden(),false);
+  h.run('board.puzzleTip.at-=6000');assert.equal(hidden(),true);
+  // (nor on any other table)
+  h.run('state.puzzle=null');assert.equal(hidden(),true);
+  h.run('prefs.hideTips=false;state.puzzle={kind:"move",rule:"holdem",count:2}');assert.equal(hidden(),false);assert.equal(fading(),false);
+  assert.match(fs.readFileSync(path.join(__dirname,'style.css'),'utf8'),/\.callout\.tip-out \{\s*transform-origin: 50% 100%;\s*animation: tip-out/);
   const sheet=fs.readFileSync(path.join(__dirname,'style.css'),'utf8');
   assert.match(sheet,/\.callout\.hinted \{\s*flex-direction: column;/);assert.match(sheet,/\.callout-hint \{[^}]*color: color-mix\(in srgb, var\(--c\) 30%, #fff\);/);
 });
@@ -1901,7 +1914,7 @@ test('Rule Puzzle progress: the points earned take the verdict\'s place, the lev
   assert.doesNotMatch(gain,/tile-tally|This puzzle|7 days/);
   assert.match(gain,/<span class="pz-level-word"><span class="stk idle" data-t="level" style="--ix:/);assert.doesNotMatch(gain.slice(gain.indexOf('summary-panel')),/class="stk(?: pts)?" data-t/);
   assert.doesNotMatch(gain,/pz-verdict/);
-  assert.ok(gain.indexOf('data-pz-level')<gain.indexOf('pz-note'));assert.ok(gain.indexOf('class="ready-tiles"')<gain.indexOf('data-pz-level'));
+  assert.ok(gain.indexOf('pz-note')<gain.indexOf('summary-panel'));assert.ok(gain.indexOf('class="ready-tiles"')<gain.indexOf('data-pz-level'));
   // the bar as it stands, with how far the next level is over it and the level at its end
   assert.match(gain,/<div class="pz-level" data-play="1" data-pz-level>\s*<div class="pz-level-bar">\s*<p class="pz-level-label" data-pz-left>1 more point to level up!<\/p>\s*<div class="pz-level-track" role="progressbar" aria-label="Rule Puzzle level 1" aria-valuemin="0" aria-valuemax="10" aria-valuenow="9"><span class="pz-level-fill" style="--pz-to:0\.9"><\/span><\/div>/);
   assert.match(gain,/<span class="pz-level-badge c-p3" role="img" aria-label="Level 1"><span class="pz-level-word">[^]*?data-t="level"[^]*?<span class="pz-level-num" data-pz-num>[^]*?data-t="1"/);
@@ -1993,9 +2006,9 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   assert.ok(drawn.includes(`>Flip <span class="pz-spot">${hand('c-p1',2)} card</span> then swap with discard (${suit('7','C')})</b>`));
   // (a hyphen in a move's words is no place to break the line)
   assert.match(h.run(`moveWords(['Swap discard with face-down ',{owner:0,slot:1,card:null}])`),/^Swap discard with face\u2011down <span class="pz-spot">/);assert.ok(drawn.includes('>Go fish</b>'));
-  // how a move is judged: a note in the panel, over its buttons
-  assert.match(drawn,/<div class="ready-tiles">[^]*<\/div><p class="hint pz-note">Judged on the average margin vs PuzzleBot \(your points minus its\)[^<]*<\/p><div class="stack">/);
-  assert.doesNotMatch(drawn,/<figure[^]*pz-note[^]*<\/figure>/);
+  // how a move is judged: a note under the moves, in their card; none in the panel
+  assert.match(drawn,/<\/div><p class="pz-note">Judged on the average margin vs PuzzleBot \(your points minus its\)[^<]*<\/p><\/figure>/);
+  assert.doesNotMatch(drawn.slice(drawn.indexOf('summary-panel')),/pz-note/);
   // your two scores, where there was an accuracy: how often the best move, how often one of the
   // best three, each over all time (a dash with nothing to go on), and nothing small under them
   const tiles=(html)=>[...html.matchAll(/<div class="ready-tile (c-p[13])"><span class="tile-points">([^]*?)<\/span><span class="who"><span class="name">([^<]*)<\/span><\/span><\/div>/g)]
@@ -2003,7 +2016,12 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   assert.deepEqual(tiles(best),[['c-p1','–','Best move'],['c-p3','–','Top 3 move']]);assert.doesNotMatch(best,/tile-tally|7 days|This puzzle/);
   const scored=draw({...base,top,place:7,moves:9,value:10,played:'Go fish',stats:{all:{puzzles:8,best:3,best_score:37.5,top3:6,top3_of:8,top3_score:75},week:{puzzles:2,best:1,best_score:50,top3:2,top3_of:2,top3_score:100}}});
   assert.deepEqual(tiles(scored),[['c-p1','38%','Best move'],['c-p3','75%','Top 3 move']]);assert.doesNotMatch(scored,/7 days/);
-  assert.match(scored,/Puzzle 3 · Your scores/);assert.doesNotMatch(scored,/accuracy/i);
+  assert.match(scored,/<p class="summary-match">Puzzle 3<\/p>/);
+  // (the rule it was about follows the puzzle's number, and the moves' card has only its caption)
+  h.run(`globalThis.keptCatalog=catalog;catalog=[{key:"holdem",name:"Hold 'em"}]`);
+  assert.match(draw({...base,top,place:1,moves:9,value:-3,played:top[0].text}),/<p class="summary-match">Puzzle 3 · Hold &#39;em<\/p>/);
+  h.run('catalog=keptCatalog');
+  assert.match(scored,/<figcaption><small>margin vs PuzzleBot · lower is better<\/small><\/figcaption>/);assert.doesNotMatch(scored,/Your scores/);assert.doesNotMatch(scored,/accuracy/i);
   // (and How puzzles work tells of the two scores)
   h.run('rulePuzzleHelpSheet()');
   const help=h.nodes.get('sheet').innerHTML;
