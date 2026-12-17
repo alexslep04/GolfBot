@@ -6206,15 +6206,22 @@ button:disabled > .haptic-switch {
   --fill: var(--p1b);
   --stroke: var(--p1);
 }
-/* inviting players: the dismiss x on the corner (so the dialog doesn't clip it),
-   and the players scrolling inside it instead */
+/* inviting players: the dismiss x on the corner (so the dialog doesn't clip it), and
+   everyone in it (those on now, then your friends who are not) scrolling inside it, in
+   one list under its title, however many there are */
 .social-dialog.invite-dialog {
   overflow: visible;
 }
-.invite-list {
+.social-dialog.invite-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.invite-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
   margin-top: 1.2rem;
-  max-height: 56dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.4rem 0.6rem 0.6rem 0.2rem;
   margin-inline: -0.2rem -0.6rem;
 }

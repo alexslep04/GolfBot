@@ -638,8 +638,23 @@ function openSheet(html, player = "") {
   sheetOpenedAt = performance.now();
   if (sheet) {
     sheet.classList.add("entering");
-    setTimeout(() => sheet.classList.remove("entering"), SHEET_RISE_MS + 50);
+    setTimeout(() => {
+      sheet.classList.remove("entering");
+      repaintStickers(sheet);
+    }, SHEET_RISE_MS + 50);
   }
+}
+/*
+ * On an iPhone, a sheet's stickers were now and then left unpainted by its rise (it moves
+ * as one layer, painted once; its stickers only become layers of their own as it lands),
+ * and stayed unseen, most of all those scrolled out of sight below (the Friends sheet's
+ * avatars and Remove marks). Drawn afresh, they always come back (see redrawRisenSheet,
+ * which draws a rules sheet again whole): so once it has landed, each sticker is put
+ * back as a copy of itself. (Nothing else in the sheet is touched: what is being typed stays.)
+ */
+function repaintStickers(sheet) {
+  if (!sheet.isConnected || sheetRoot.hidden) return;
+  sheet.querySelectorAll?.("svg.ico.idle").forEach((svg) => svg.replaceWith(svg.cloneNode(true)));
 }
 // how long a sheet takes to rise into place (sheet-in, in style.css)
 const SHEET_RISE_MS = 450;
@@ -1370,14 +1385,14 @@ function renderSocial() {
   socialSignature = signature;
   dialog.innerHTML =
     socialMode === "players"
-      ? `<button type="button" class="dialog-x" data-social-close aria-label="Close">${icon("xmark.circle.fill", 26)}</button><h2>Invite a player</h2><p class="hint">Players online right now who aren't at a table with someone or in a tournament.</p><div class="list invite-list">${presenceState.players.map((player) => {
+      ? `<button type="button" class="dialog-x" data-social-close aria-label="Close">${icon("xmark.circle.fill", 26)}</button><h2>Invite a player</h2><p class="hint">Players online right now who aren't at a table with someone or in a tournament.</p><div class="invite-scroll"><div class="list invite-list">${presenceState.players.map((player) => {
           const invited = presenceState.invited.includes(player.id);
           // the player's card, and beside it the invite sticker over its label
           return `<div class="invite-row"><div class="list-item c-p1 grow">${avatarBadge(player.avatar, "c-p1")}<div class="grow"><strong>${e(player.display_name)}</strong><small>${player.unique_name ? "@" + e(player.unique_name) : "Guest"}${player.solo ? " · playing Golfbot" : ""}</small></div></div><button type="button" class="close-btn c-p1" data-invite-player="${e(player.id)}" aria-label="${invited ? "Invited" : "Invite"} ${e(player.display_name)}" ${invited ? "disabled" : ""}>${icon(invited ? "checkmark.circle.fill" : "person.fill.badge.plus", 30)}<span>${invited ? "Invited" : "Invite"}</span></button></div>`;
         }).join("") || `<p>No one else is online right now. Share the invite link instead.</p>`}</div>${away.length ? `<h3 class="invite-head">Your friends</h3><p class="hint">Not on Golf right now: they get a notification on their phone to join you.</p><div class="list invite-list">${away.map((friend) => {
           const told = friendsNotified.has(friend.unique_name);
           return `<div class="invite-row"><div class="list-item c-fw grow">${avatarBadge(friend.avatar, "c-fw")}<div class="grow"><strong>${e(friend.display_name)}</strong><small>@${e(friend.unique_name)}</small></div></div><button type="button" class="close-btn c-p1" data-invite-friend="${e(friend.unique_name)}" aria-label="${told ? "Notified" : "Notify"} ${e(friend.display_name)}" ${told ? "disabled" : ""}>${icon(told ? "checkmark.circle.fill" : "bell.fill", 30)}<span>${told ? "Notified" : "Notify"}</span></button></div>`;
-        }).join("")}</div>` : ""}`
+        }).join("")}</div>` : ""}</div>`
       : "";
   // (the invite list's x sits out on the dialog's corner)
   dialog.classList.toggle("invite-dialog", socialMode === "players");
