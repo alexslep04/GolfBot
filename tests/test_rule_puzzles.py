@@ -744,9 +744,11 @@ class TableTests(unittest.TestCase):
         self.assertEqual(puzzle["paid"], list(rp.DIFFICULTY_POINTS[puzzle["difficulty"]]))
         self.assertIn(puzzle["rule"], rp.RULES)
         self.assertEqual(sum(slot["visible"] for slot in game["players"][0]), puzzle["face_up"])
-        self.assertTrue(all(slot["visible"] for slot in game["players"][1]))
         self.assertEqual([key for key, on in state["rules"].items() if on is True], [puzzle["rule"]])
         room = self.store.rooms[state["id"]]
+        # PuzzleBot's cards face up, but for those a Poisoned Card puzzle leaves face down (opp_up)
+        opp_up = room.puzzle["spec"].get("opp_up")
+        self.assertEqual([slot["visible"] for slot in game["players"][1]], [opp_up is None or i in opp_up for i in range(6)])
         best = room.puzzle["spec"]["best"][0]
         # the best first move, then the best at each point after it
         while state["game"]["phase"] != "over":
