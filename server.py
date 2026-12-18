@@ -871,12 +871,21 @@ class Room:
         last = {"score": score, "bot": bot, "margin": score - bot, "rule": spec["rule"], **rule_puzzles.grade(spec, steps)}
         # where the play first left the best line (or, with none left, its first move): what
         # was done, what was best, the best three moves there were, and where yours came
-        slip = next((made for made in steps if made["loss"] > rule_puzzles.TOLERANCE), None)
+        slip, then = rule_puzzles.slips(steps)
         told = slip or (steps[0] if steps else None) or {}
         last["played"] = told.get("chosen")
         last["played_parts"] = told.get("parts")
         last["better"] = slip["best"] if slip else None
         last.update({key: told.get(key) for key in ("top", "place", "moves", "value")})
+        if then:
+            # (and it gave points up again after that, as the card a go-fish draw gave was put somewhere
+            # other than its best place: the play is told as one move, "Go fish then ...", worth what the
+            # first was less all given up after it, on a line of its own under the best three)
+            parts = rule_puzzles.joined(slip, then)
+            given = sum(made["loss"] for made in steps[steps.index(slip) + 1:])
+            last.update(played=rule_puzzles.plain(parts), played_parts=parts, place=None,
+                        value=rule_puzzles.told(slip["value"] + given),
+                        top=[{**row, "yours": False} for row in last["top"] or []])
         race = self.puzzle.get("race")
         if race:
             # (a Puzzle Rush's puzzle scores in the race, and is not kept with the player's own)

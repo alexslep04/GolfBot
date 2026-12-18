@@ -2018,6 +2018,12 @@ test('a rule puzzle result lists the best three moves by margin against PuzzleBo
   assert.deepEqual(labels(off).map((row)=>[row[0],row[1],row[3]]),[['other','','-12.5 pts'],['other','','-4 pts'],['other','','+3.2 pts'],['bad','Your move · #7 of 9','+10 pts']]);
   assert.deepEqual(marks(off),[['Best move','1'],['2nd best','2'],['3rd best','3']]);assert.equal(sign(off),'xmark.circle.fill');
   assert.deepEqual(called(off),['Incorrect: there was a better move','','Incorrect']);
+  // going fish the second best move, then the card put in its worst place: told as one move on a line of its own,
+  // with no place (the puzzle is wrong)
+  const fished=draw({...base,top,place:null,moves:9,value:0.1,played:'Go fish then discard draw (K♠)',better:top[0].text});
+  assert.deepEqual(labels(fished).map((row)=>[row[0],row[1],row[2],row[3]]).at(-1),['bad','Your move','Go fish then discard draw (K♠)','+0.1 pts']);
+  assert.equal(labels(fished).length,4);assert.equal(sign(fished),'xmark.circle.fill');
+  assert.deepEqual(called(fished),['Incorrect: there was a better move','','Incorrect']);
   // (the word over each: Correct!, Almost! for one of the best three, Incorrect! for the rest)
   const word=(html)=>html.match(/<span class="word" aria-hidden="true">([^]*?)<\/span>(?:<small|<\/h2>)/)[1].replace(/<span class="result-ico[^]*?<\/svg><\/span>/g,'').replace(/<[^>]*>/g,'').replace(/\s+/g,''); // (letter by letter: the gap between two words is not a letter)
   assert.deepEqual([best,second,third,off].map(word),['Correct!','Almost!','Almost!','Incorrect!']);

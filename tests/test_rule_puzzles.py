@@ -540,7 +540,24 @@ class PuzzleTests(unittest.TestCase):
         # (a flip that was best, then the second best thing to do with the card it turned up)
         self.assertTrue(top3((0.0, 1), (3.0, 2)))
         self.assertFalse(top3((0.0, 1), (3.0, 4)))
+        # (going fish the second best move, then the card it gave put in its best place: top three;
+        # put anywhere else, it is not, however near the best that was)
+        self.assertTrue(top3((2.0, 2), (0.0, 1)))
+        self.assertFalse(top3((2.0, 2), (1.0, 2)))
         self.assertFalse(top3((3.0, 5), (0.0, 1)))
+
+    def test_a_play_that_gave_points_up_twice_is_told_as_one_move(self):
+        fish = {"action": "draw", "node": "choose", "parts": ["Go fish"]}
+        put = {"node": "drawn", "parts": ["Discard draw (", {"card": "K♠"}, ")"]}
+        self.assertEqual(rp.plain(rp.joined(fish, put)), "Go fish then discard draw (K♠)")
+        # (a flip's own words say what was done once its card showed)
+        flip = {"action": "flip", "node": "choose", "parts": ["Flip ", rp.spot(0, 4), ", then decide"]}
+        kept = {"node": "revealed", "parts": ["Flip ", rp.spot(0, 4, (4, S)), " and don't swap"]}
+        self.assertEqual(rp.joined(flip, kept), kept["parts"])
+        # (and a burn after a swap follows it)
+        swap = {"action": "swap", "node": "choose", "parts": ["Swap discard (", {"card": "7♣"}, ") with ", rp.spot(0, 0, (13, S))]}
+        burn = {"node": "burn", "parts": ["Burn discard"]}
+        self.assertEqual(rp.plain(rp.joined(swap, burn)), "Swap discard (7♣) with top left card (K♠) then burn discard")
 
     def test_the_best_move_and_top_three_scores_are_kept_for_all_time_and_for_the_last_seven_days(self):
         results = rp.PuzzleResults(MatchHistory(":memory:"))
@@ -791,6 +808,37 @@ class TableTests(unittest.TestCase):
             else:
                 state = self.play(state, {"end": "end_turn"}.get(move[0], move[0]), **({"index": move[1]} if len(move) > 1 else {}))
         return state
+
+    def test_where_a_go_fish_draw_is_put_is_judged_too(self):
+        # (a draw from the go-fish pile that was not the best move, then the card it gave put in its worst place)
+        state = self.client.post('/api/rule-puzzle').json()
+        room = self.store.rooms[state["id"]]
+        state = self.play(state, "draw")
+        node, options = room.puzzle["solver"].options(room.game)
+        worst = max(options, key=options.get)
+        state = self.play(state, {"end": "end_turn"}.get(worst[0], worst[0]), **({"index": worst[1]} if len(worst) > 1 else {}))
+        if state["game"]["phase"] != "over":
+            state = self.play_best(state, room)
+        last = state["puzzle"]["last"]
+        first, placed = room.puzzle["steps"][:2]
+        self.assertEqual((first["node"], placed["node"]), ("choose", "drawn"))
+        self.assertFalse(last["best"])
+        self.assertFalse(last["top3"])  # (however good the draw was: its card was put where it did least good)
+        if first["loss"] > rp.TOLERANCE:
+            # told as one move, the draw and where its card went, on a line of its own under the best three
+            # (no place among them), worth what the draw was less all given up after it
+            words = placed["chosen"][0].lower() + placed["chosen"][1:]
+            self.assertEqual(last["played"], f"Go fish then {words}")
+            self.assertEqual(rp.plain(last["played_parts"]), last["played"])
+            self.assertIsNone(last["place"])
+            self.assertFalse(any(row["yours"] for row in last["top"]))
+            given = sum(made["loss"] for made in room.puzzle["steps"][1:])
+            self.assertEqual(last["value"], rp.told(first["value"] + given))
+        else:
+            # (the draw was the best move: where its card went is what is told, as it was)
+            self.assertEqual(last["played"], placed["chosen"])
+            self.assertGreater(last["place"], 1)
+        self.assertEqual(last["progress"]["earned"], 0)
 
     def test_a_puzzle_about_every_rule_is_dealt_played_to_the_end_and_marked_correct(self):
         # (each rule's in turn, add-ons and all: the rule a puzzle is made about is the one picked)

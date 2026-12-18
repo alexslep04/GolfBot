@@ -2923,7 +2923,8 @@ function renderRulePuzzle(holder, info, last) {
     const listed = top.some((row) => row.yours);
     const rows =
       top.map((row) => line(row.yours ? (row.place === 1 ? "good" : "near") : "other", row.yours ? `${placed(row.place)} · Your move` : "", row.text, row.value, row.place, row.parts)).join("") +
-      (top.length && !listed ? line("bad", `Your move · #${last.place} of ${last.moves}`, last.played, last.value, last.place, last.played_parts) : "");
+      // (a play told as one move, "Go fish then ...", where points were given up twice, has no place among them)
+      (top.length && !listed ? line("bad", last.place ? `Your move · #${last.place} of ${last.moves}` : "Your move", last.played, last.value, last.place, last.played_parts) : "");
     // (how a move is judged: a note under the moves, in the card's small gray)
     const judged = `<p class="pz-note">Judged on average margin vs PuzzleBot, so luck is ruled out. Lower is better!</p>`;
     const review = `<figure class="eval-chart pz-review c-p4">${rows}${judged}</figure>`;

@@ -641,7 +641,7 @@ def step(solver, game, action, index=None, refs=None):
     pieces = lambda n: parts(moves[n][0][0], node, (top.rank, top.suit), held, hidden, hands, game.flipped,
                              plans.get(moves[n][0][0])) + ([" (goes out)"] if out(moves[n][0][0]) else [])
     place = lambda n: 1 + sum(value < moves[n][1] - TOLERANCE for _, value in moves)
-    return {"node": node, "loss": max(0.0, options[key] - low), "chosen": plain(pieces(mine)), "best": plain(pieces(0)),
+    return {"node": node, "action": key[0], "loss": max(0.0, options[key] - low), "chosen": plain(pieces(mine)), "best": plain(pieces(0)),
             "value": told(options[key]), "best_value": told(low), "place": place(mine), "moves": len(moves),
             "parts": pieces(mine),
             "top": [{"text": plain(pieces(n)), "parts": pieces(n), "value": told(moves[n][1]), "place": place(n),
@@ -1014,16 +1014,39 @@ def public(spec):
     return found
 
 
+def slips(steps):
+    """Where a play first left the best line, and where it gave points up again after that (each
+    a step's marks, or None): a draw from the go-fish pile that was not the best move, and then
+    the card it gave put somewhere other than the best place for it."""
+    off = [made for made in steps if made["loss"] > TOLERANCE]
+    return (off[0] if off else None), (off[1] if len(off) > 1 else None)
+
+
+def joined(slip, then):
+    """A play that left the best line and gave points up again after, told as one move, in
+    pieces (see parts): "Go fish then discard draw (K♠)". A flip's own words already say what
+    was done once the card showed ("Flip ... (4♠) and don't swap"), so after one they stand alone."""
+    rest = list(then["parts"])
+    if slip.get("action") == "flip" and then["node"] in ("revealed", "drawn_revealed"):
+        return rest
+    if rest and isinstance(rest[0], str):
+        rest[0] = rest[0][:1].lower() + rest[0][1:]
+    return [*slip["parts"], " then ", *rest]
+
+
 def grade(spec, steps):
     """A finished puzzle's marks from the moves made (each {"loss": points given up on average,
     "place": where it came among the moves there were, ...}): the loss in all, whether it was
     the best play (correct), whether it was among the best three (where the play first left
-    the best line, the move made there was one of the three best), and the margin against
-    PuzzleBot the play gave on average beside the best there was (see told)."""
+    the best line, the move made there was one of the three best, and every move after it the
+    best there was then: a draw from the go-fish pile among the best three, put where it does
+    least good, is not), and the margin against PuzzleBot the play gave on average beside the
+    best there was (see told)."""
     loss = sum(made["loss"] for made in steps)
     best = loss <= TOLERANCE
-    slip = next((made for made in steps if made["loss"] > TOLERANCE), None)
-    return {"loss": round(loss, 2), "best": best, "top3": best or slip is None or slip.get("place", TOP + 1) <= TOP,
+    slip, then = slips(steps)
+    return {"loss": round(loss, 2), "best": best,
+            "top3": best or slip is None or (slip.get("place", TOP + 1) <= TOP and then is None),
             "expected": told(spec["best_value"] + loss), "best_expected": told(spec["best_value"])}
 
 
