@@ -132,3 +132,40 @@ class TableTests(unittest.TestCase):
         seen = self.one.post('/api/presence', json={'username': 'One'}).json()
         self.assertEqual((seen['queue']['status'], seen['queue']['notice']), ('off', 'Rule Bonanza has ended.'))
         self.assertEqual(seen['ltm_queue_sizes'], {'bonanza': 0, 'fog': 0})
+
+    def test_both_players_of_an_open_offer_are_told_when_it_closes(self):
+        self.join(self.one, 'One', 'bonanza')
+        offer = self.join(self.two, 'Two', 'bonanza')
+        self.assertEqual(offer['status'], 'offer')
+        patch.stopall()
+        for client, name in ((self.one, 'One'), (self.two, 'Two')):
+            seen = client.post('/api/presence', json={'username': name}).json()
+            self.assertEqual((seen['queue']['status'], seen['queue']['notice']), ('off', 'Rule Bonanza has ended.'))
+        for client in (self.one, self.two):
+            response = client.post(f"/api/queue/offers/{offer['id']}/respond", json={'accept': True})
+            self.assertEqual(response.status_code, 404, response.text)
+
+    def test_a_debug_server_seats_you_against_golfbot(self):
+        patch.stopall()  # (a debug server has every mode, released or not)
+        # (the app is started once: its history closes when it stops; a new session for each mode)
+        with TestClient(self.app) as client, patch.dict('os.environ', {'GOLFBOT_DEBUG': '1'}):
+            for mode in ('bonanza', 'fog'):
+                client.cookies.clear()
+                client.get('/api/session')
+                matched = self.join(client, 'Me', mode)
+                self.assertEqual(matched['status'], 'matched')
+                room = self.store.rooms[matched['room_id']]
+                self.assertEqual((room.names, room.bot_seats, room.ltm, room.quick), (['Me', 'Golfbot'], [1], mode, True))
+                self.assertIsNone(room.history_store)  # (nothing saved)
+                self.assertEqual(room.game.rules, limited_modes.MODES[mode].rules())
+                for _ in range(40):
+                    if room.game.visible_count(1) == 2:
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(room.game.visible_count(1), 2)  # (Golfbot turns its two up and plays)
+        # (with someone else waiting, a debug server pairs you with them as ever)
+        # (One queues while the server is not a debug one: alone on a debug one, Golfbot has them)
+        with patch.object(limited_modes.Mode, 'window', lambda mode, now, always=False: dict(OPEN)):
+            self.join(self.one, 'One', 'fog')
+        with patch.dict('os.environ', {'GOLFBOT_DEBUG': '1'}):
+            self.assertEqual(self.join(self.two, 'Two', 'fog')['status'], 'offer')

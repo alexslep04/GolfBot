@@ -3704,6 +3704,10 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                     and not any(queue_mode(token) == 'draft' for token in store.queue if token != session.token)):
                 # (a debug server: nobody else need be there to try Rule Draft, Golfbot drafts and plays too)
                 await seat_draft_bot(session)
+            if (ltm and debug_mode() and session.token in store.queue
+                    and not any(queue_mode(token) == body.mode for token in store.queue if token != session.token)):
+                # (the same for Rule Bonanza and Fog of War, alone in their queue)
+                await seat_ltm_bot(session, body.mode)
             return {**queue_view(session), 'counts': queue_counts()}
 
     @app.post('/api/queue/leave')
@@ -3725,6 +3729,28 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                     [session.token, f"debug-bot:{secrets.token_hex(6)}"], [session.username, "Golfbot"],
                     history_store=None, house_rules=False, house_version=None, series_mode='points',
                     avatars=[session.avatar, BOT_AVATAR], quick=True, rule_draft=True)
+        room.participants = [profile_for(session), {'id': 'bot:golfbot', 'kind': 'bot', 'display_name': 'Golfbot'}]
+        room.bot_seats = [1]
+        store.rooms[room.id] = room
+        room.start_round()
+        session.room_id = room.id
+        store.queue_results[session.token] = room.id
+        drop_from_queue(session.token)
+        kick_bot(room)
+        return room
+
+    async def seat_ltm_bot(session, mode: str):
+        """A debug server's Rule Bonanza or Fog of War against Golfbot: the mode's table as
+        seat_match makes it, the other seat a debug bot. Nothing is saved."""
+        old = store.rooms.get(session.room_id)
+        if old and at_table(session):
+            await leave_table(old, session)
+        lobby, ltm = QUEUE_LOBBIES[mode], limited_modes.MODES[mode]
+        room = Room(secrets.token_urlsafe(9), lobby['name'], ltm.rules(), None, 'random', False,
+                    [session.token, f"debug-bot:{secrets.token_hex(6)}"], [session.username, "Golfbot"],
+                    history_store=None, house_rules=ltm.house_rules,
+                    house_version=HOUSE_VERSION if ltm.house_rules else None, series_mode='points',
+                    avatars=[session.avatar, BOT_AVATAR], quick=True, ltm=ltm.key)
         room.participants = [profile_for(session), {'id': 'bot:golfbot', 'kind': 'bot', 'display_name': 'Golfbot'}]
         room.bot_seats = [1]
         store.rooms[room.id] = room
