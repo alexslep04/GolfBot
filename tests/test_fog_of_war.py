@@ -1,6 +1,8 @@
 """Fog of War: a limited-time mode where the opponent's cards are never sent until the game is over."""
+import random
 import time
 import unittest
+from unittest.mock import patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -127,7 +129,6 @@ class FogTests(unittest.TestCase):
             self.assertEqual(client.post('/api/presence', json={'username': 'W'}).json()['spectatable_games'], 0)
 
     def test_nothing_of_theirs_is_sent_at_any_step_of_a_game(self):
-        import random
         for seed in range(6):
             room, rng = fog_room(), random.Random(seed)
             game = play(room)
@@ -149,6 +150,79 @@ class FogTests(unittest.TestCase):
                 room.record_result()
             self.assertFalse(room.fogged, seed)  # (every game played reaches its reveal)
             self.assertTrue(all(slot['card'] for hand in snapshot(room, 'a')['game']['players'] for slot in hand))
+
+    def test_a_game_played_through_the_move_path_is_fogged_saved_and_fogged_again(self):
+        store = Store()
+        app = create_app(store)
+        opened = {'open': True, 'opens_in': 0, 'closes_in': 3600, 'days': 7, 'released': True}
+        clients = [TestClient(app), TestClient(app)]
+        with patch.object(limited_modes.Mode, 'window', lambda mode, now, always=False: dict(opened)):
+            for client, name in zip(clients, ('One', 'Two')):
+                self.addCleanup(client.close)
+                client.get('/api/session')
+                offer = client.post('/api/queue/join', json={'username': name, 'mode': 'fog'}).json()
+            for client in clients:
+                matched = client.post(f"/api/queue/offers/{offer['id']}/respond", json={'accept': True}).json()
+        room = store.rooms[matched['room_id']]
+        # (each client by the seat it was given)
+        clients.sort(key=lambda client: client.get(f'/api/lobbies/{room.id}/state').json()['viewer'])
+
+        def fogged(state, me):
+            seen, them = state['game'], 1 - me
+            self.assertEqual((state['viewer'], seen['fog'], seen['players'][them]), (me, True, [FOGGED] * 6))
+            self.assertEqual([seen[key][them] for key in ('scores', 'base_scores', 'effect_totals')], [None] * 3)
+            self.assertEqual(state['timeline'], [])
+
+        def send(seat, action, **extra):
+            answer = clients[seat].post(f'/api/lobbies/{room.id}/action', json={'version': room.version, 'action': action, **extra})
+            self.assertEqual(answer.status_code, 200, answer.text)
+            return answer.json()
+
+        def move(kind, *args):
+            """One of bot.legal_actions, as the page asks for it."""
+            if kind in ('bonus', 'trade') or (kind == 'ability' and len(args) == 2):
+                return 'swap', {'refs': [list(ref) for ref in args]}
+            if kind == 'ability':
+                return 'pick', {'refs': [list(args[0])]}
+            if kind == 'guess':
+                return 'guess', {'rank': args[0]}
+            if kind == 'arrange':
+                return 'arrange', {'columns': args[0] and list(args[0])}
+            return {'end': 'end_turn'}.get(kind, kind), {'index': args[0]} if args else {}
+
+        for seat in (0, 1):
+            for index in (0, 1):
+                fogged(send(seat, 'flip', index=index), seat)
+        rng, checked = random.Random(1), 0
+        for _ in range(500):
+            if room.status != 'playing':
+                break
+            seat = room.game.decision_player
+            action, extra = move(*rng.choice(legal_actions(room.game)))
+            state = send(seat, action, **extra)
+            # (the hands are up from the scoring reveal, a final bonus swap still to come or not)
+            if room.game.phase != 'over' and not room.game.scoring_reveal:
+                fogged(state, seat)
+                fogged(clients[1 - seat].get(f'/api/lobbies/{room.id}/state').json(), 1 - seat)
+                checked += 1
+        self.assertEqual(room.status, 'round_over')
+        self.assertGreater(checked, 0)
+        self.assertFalse(state['game']['fog'])
+        self.assertTrue(all(slot['card'] for hand in state['game']['players'] for slot in hand))
+        # saved for what it was, with both seats' real scores
+        saved, = store.history.results()
+        real = [room.game.score(seat) for seat in (0, 1)]
+        self.assertEqual((saved['ltm'], saved['quick']), ('fog', True))
+        self.assertEqual([game['scores'] for game in saved['rounds']], [real])
+        self.assertEqual(state['game']['scores'], real)
+        # the next deal: the fog is down again, and nothing of the last game's timeline is left
+        played = room.game
+        for seat in (0, 1):
+            state = send(seat, 'next_round')
+        self.assertIsNot(room.game, played)
+        self.assertEqual(state['round'], 2)
+        fogged(state, 1)
+        fogged(clients[0].get(f'/api/lobbies/{room.id}/state').json(), 0)
 
     def test_every_other_table_is_sent_as_it_always_was(self):
         room = Room('q', 'Quick Play', limited_modes.MODES['fog'].rules(), None, 'random', False, ['a', 'b'], ['A', 'B'],

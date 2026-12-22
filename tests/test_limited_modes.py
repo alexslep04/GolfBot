@@ -63,6 +63,11 @@ class TableTests(unittest.TestCase):
         self.out.start()
         self.addCleanup(patch.stopall)
 
+    def close(self):
+        """Both modes closed, whatever their real windows say (their week will come)."""
+        self.out.stop()
+        patch.object(limited_modes.Mode, 'window', lambda mode, now, always=False: dict(CLOSED)).start()
+
     def player(self):
         client = TestClient(self.app)
         client.get('/api/session')
@@ -119,7 +124,7 @@ class TableTests(unittest.TestCase):
         self.assertEqual(offer['lobby']['rules'], house_rules())
 
     def test_neither_can_be_queued_for_while_it_is_not_out(self):
-        patch.stopall()
+        self.close()
         for mode, name in (('bonanza', 'Rule Bonanza'), ('fog', 'Fog of War')):
             response = self.one.post('/api/queue/join', json={'username': 'One', 'mode': mode})
             self.assertEqual((response.status_code, response.json()['detail']), (409, f'{name} is not out right now.'))
@@ -128,7 +133,7 @@ class TableTests(unittest.TestCase):
 
     def test_whoever_is_waiting_when_it_closes_is_told_it_has_ended(self):
         self.join(self.one, 'One', 'bonanza')
-        patch.stopall()
+        self.close()
         seen = self.one.post('/api/presence', json={'username': 'One'}).json()
         self.assertEqual((seen['queue']['status'], seen['queue']['notice']), ('off', 'Rule Bonanza has ended.'))
         self.assertEqual(seen['ltm_queue_sizes'], {'bonanza': 0, 'fog': 0})
@@ -137,7 +142,7 @@ class TableTests(unittest.TestCase):
         self.join(self.one, 'One', 'bonanza')
         offer = self.join(self.two, 'Two', 'bonanza')
         self.assertEqual(offer['status'], 'offer')
-        patch.stopall()
+        self.close()
         for client, name in ((self.one, 'One'), (self.two, 'Two')):
             seen = client.post('/api/presence', json={'username': name}).json()
             self.assertEqual((seen['queue']['status'], seen['queue']['notice']), ('off', 'Rule Bonanza has ended.'))

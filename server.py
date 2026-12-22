@@ -1183,7 +1183,7 @@ class Store:
         self.challenge_notices = {}
         self.tournaments = {}
         self.queue = {}
-        # which queue each waiting player is in: "ranked" or "quick" (see QueueJoin)
+        # which queue each waiting player is in: "ranked", "quick" or a limited-time mode's (see QueueJoin)
         self.queue_modes = {}
         self.queue_offers = {}
         self.queue_results = {}
@@ -1212,7 +1212,7 @@ class Store:
                 self.push_subscriptions = {}
         self.push_told = {}
         # token -> when it was last told someone joined the Ranked queue; (token, queue) -> when it
-        # was last told so of one of the others (Quick Play, Rule Draft, Puzzle Rush)
+        # was last told so of one of the others (Quick Play, the limited-time modes, Puzzle Rush)
         self.queue_alerted = {}
         self.push_keys = None  # loaded or made on first use; False when pywebpush is missing
         self.push_contact = None
@@ -3072,7 +3072,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         invites: bool = True  # a friend's invitation to their table
         challenges: bool = True  # a friend's challenge (on for every device that has not said otherwise)
         drops: bool = False  # a new Ranked split, or a limited-time mode released
-        casual: bool = False  # "someone joined" notifications for Quick Play, Rule Draft and Puzzle Rush
+        casual: bool = False  # "someone joined" notifications for Quick Play, the limited-time modes and Puzzle Rush
 
     class PushUnsubscribe(BaseModel):
         endpoint: str | None = None  # this device's push address, for any entry of it left from an earlier session

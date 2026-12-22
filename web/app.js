@@ -1935,8 +1935,8 @@ function prefsHtml() {
    is in the background. With Ranked queue notifications on, it pushes one when
    someone joins the Ranked queue while you are away (at most every ten
    minutes), and an open page shows a toast instead; the casual queues' (Quick
-   Play, Rule Draft, Puzzle Rush) have a switch of their own, and work the same. Both share this browser's
-   one push subscription, which tells the server which of the two it wants. */
+   Play, the limited-time modes, Puzzle Rush) have a switch of their own, and work the same. Both share this
+   browser's one push subscription, which tells the server which of the two it wants. */
 const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 function pushKeyBytes(key) {
   const raw = atob(key.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(key.length / 4) * 4, "="));
@@ -5189,11 +5189,11 @@ document.addEventListener("click", async (event) => {
       // Play Ranked or Quick Play: in that queue already, it leaves; with a match found
       // there, it shows the offer; otherwise it joins (leaving the other queue, if in it)
       const mode = data.queueToggle || "ranked";
-      // (Rule Draft, a limited-time mode: before it is out, its sheet says what it is and how long
-      // there is to go; once it has gone, so said)
-      // (Rule Bonanza and Fog of War: the same)
+      // (Rule Bonanza and Fog of War, limited-time modes: before one is out, its sheet says what
+      // it is and how long there is to go; once it has gone, so said)
       if (LTM_QUEUES[mode] && !queuedIn(mode) && !ltmWindowNow(mode).open)
         return ltmWindowNow(mode).over ? toast(`${LTM_QUEUES[mode].name} has ended.`) : ltmIntroSheet(mode);
+      // (Rule Draft: the same)
       if (mode === "draft" && !queuedIn(mode) && typeof draftWindowNow === "function" && !draftWindowNow().open) {
         const out = draftWindowNow();
         return out.over ? toast("Rule Draft has ended.") : ltmIntroSheet("draft");

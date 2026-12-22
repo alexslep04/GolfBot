@@ -349,7 +349,7 @@ const prefs = {
   alerts: false, // notifications at all (the Notifications page's main switch)
   turnAlerts: true, // with it: a notification (and a buzz) when it's your turn while Golf is in the background
   queueAlerts: true, // with it: a notification when someone joins the Ranked queue
-  casualAlerts: true, // with it: a notification when someone joins Quick Play, Rule Draft or a Puzzle Rush
+  casualAlerts: true, // with it: a notification when someone joins Quick Play, a limited-time mode's queue or a Puzzle Rush
   recordAlerts: true, // with it: a notification when you take a record, or lose one
   inviteAlerts: true, // with it: a notification when a friend invites you to their table
   challengeAlerts: true, // with it: a notification when a friend challenges you (on unless turned off)

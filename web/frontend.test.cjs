@@ -3717,7 +3717,7 @@ function fogTable({reduced=false}={}){
         toggle:(c,on)=>{on?classes.add(c):classes.delete(c);}},
       setAttribute(key,value){this.attributes[key]=value;},insertAdjacentHTML(){},querySelector:key=>key===".card-flip"?{innerHTML:''}:null};
   };
-  const hand=fake('hand',null), slots=new Map();
+  const hand=fake('hand',null), slots=new Map(), tags=context.document.createElement('div'); // (tags: the rest of the table)
   hand.insertAdjacentHTML=()=>{hand.lastElementChild=fake('middle',null);};
   for(const seat of [0,1]) for(let i=0;i<6;i++) slots.set(`${seat}:${i}`,fake(`${seat}:${i}`,[seat,i]));
   for(const pile of ['draw','under','held','discard']) slots.set(`${pile}:`,fake(pile,[pile,null]));
@@ -3726,14 +3726,14 @@ function fogTable({reduced=false}={}){
     popSlot:slot=>moves.push(`pop ${slot.name}`),flipSlot:(slot,up,delay=0)=>moves.push(`flip ${slot.name} ${delay}`),
     motionFor:slot=>({values:{},reset(){},to({face}){moves.push(`hold ${slot.name} ${face}`);}}),
     testSlots:slots,testBoard:{isConnected:true,querySelectorAll:()=>[],
-      querySelector:key=>key==="[data-hand='opp']"?hand:key==="[data-hand='opp'] .slot.dragging"?[...slots.values()].find(slot=>slot.name.startsWith('1:')&&slot.classList.contains('dragging'))||null:null}});
+      querySelector:key=>key==="[data-hand='opp']"?hand:key==="[data-hand='opp'] .slot.dragging"?[...slots.values()].find(slot=>slot.name.startsWith('1:')&&slot.classList.contains('dragging'))||null:tags.querySelector(key)}});
   const card=(label,suit)=>({rank:5,label,suit,points:5});
   const hidden=(fog)=>Array.from({length:6},()=>({visible:false,card:null,...(fog?{fog:true}:{})}));
-  context.testState={id:'r',round:1,viewer:0,names:['A','B'],avatars:[null,null],skins:[{},{}],ltm:'fog',quick:true,status:'playing',
-    game:{fog:true,phase:'choose',current:1,turns:4,turn_order:[0,1],players:[hidden(false),hidden(true)],discard:card('3','H'),held:null,held_hidden:false,draw_count:30,last_move:''}};
+  context.testState={id:'r',round:1,viewer:0,names:['A','B'],avatars:[null,null],skins:[{},{}],ltm:'fog',quick:true,status:'playing',connected:[true,true],rules:{},
+    game:{fog:true,phase:'choose',current:1,turns:4,scores:[0,null],effect_totals:[0,null],modifier_counts:[0,0],effects:[[],[]],legal:{},turn_order:[0,1],players:[hidden(false),hidden(true)],discard:card('3','H'),held:null,held_hidden:false,draw_count:30,last_move:''}};
   h.run('state=testState;board.el=testBoard;board.slots=testSlots;board.view=boardView();');
   const go=change=>{moves.length=0;change(context.testState.game);h.run('{const view=boardView();syncCards(board.view,view);board.view=view;}');return [...moves];};
-  return {h,go,hand,slots,timers,card};
+  return {h,go,hand,slots,timers,card,tags};
 }
 
 test('Fog of War: a discard that changed without a swap is not said to have gone through their hand',()=>{
@@ -3800,4 +3800,37 @@ test('Fog of War: the smoke clears at the reveal, once, and their cards then tur
   const still=fogTable({reduced:true});
   assert.deepEqual(still.go(reveal(still)),[0,1,2,3,4,5].map(i=>`flip 1:${i} ${i*70}`));
   assert.ok(!still.hand.classList.contains('fog-lifting'));assert.equal(still.timers.length,0);
+});
+
+test('Fog of War: their score and rules tags stay hidden until the smoke has cleared, with their cards',()=>{
+  const reveal=(t,fog=false)=>g=>{g.fog=fog;g.phase='over';g.scores=[9,16];g.effect_totals=[9,16];g.modifier_counts=[0,1];g.effects=[[],['Angel 666: -14']];
+    g.players[1]=['2','4','6','8','10','K'].map(label=>({visible:true,card:t.card(label,'C')}));};
+  const tags=t=>{t.h.run('renderTags()');return shown(t);};
+  const shown=t=>{
+    const at=key=>t.tags.querySelector(key), score=at("[data-score-for='opp']"), rules=at("[data-rules-for='opp']");
+    return {score:/data-t="\?"/.test(score.firstElementChild.innerHTML)?'?':'told',rules:rules.querySelector('.txt').innerHTML,
+      icons:rules.querySelector('.icons').innerHTML!=='',labels:[score,rules].map(tag=>/hidden by the fog/.test(tag.attributes['aria-label']))};
+  };
+  const fogged={score:'?',rules:'Rules<br>hidden',icons:false,labels:[true,true]};
+  const told={score:'told',rules:'1 Rule in<br>play (-14pts)',icons:true,labels:[false,false]};
+  const t=fogTable();
+  assert.deepEqual(tags(t),fogged);
+  t.go(reveal(t));
+  assert.deepEqual(tags(t),fogged);
+  // (your own are not held)
+  assert.match(t.tags.querySelector("[data-score-for='me']").attributes['aria-label'],/^A: 9 points/);
+  // the smoke gone, the tags are told by themselves, as the cards turn over
+  t.timers[0].fn();
+  assert.deepEqual(shown(t),told);
+  // (a table left while the smoke cleared is left alone, and another one's tags are never held)
+  const left=fogTable();
+  tags(left);left.go(reveal(left));tags(left);
+  left.h.run('board.el={...testBoard}');
+  assert.deepEqual(tags(left),told);
+  left.h.run('renderTags=()=>{throw Error("drawn again");}');
+  left.timers[0].fn();
+  // (reduced motion: at once)
+  const still=fogTable({reduced:true});
+  tags(still);still.go(reveal(still));
+  assert.deepEqual(tags(still),told);
 });

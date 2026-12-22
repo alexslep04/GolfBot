@@ -128,6 +128,7 @@ const board = {
   viewedTurn: "",
   slide: null, // the opponent's side of the table sliding over to the next one
   quiet: false, // the opponent changes without the cards popping
+  fogLifting: null, // the table (its element) whose smoke is clearing: see liftFog
 };
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -1346,12 +1347,19 @@ function flyFog(into, cardIn, cardOut) {
   });
   flyCard({ html: faceHtml(cardOut, tableSkin(cardOut, null) || false), from, to: board.slots.get("discard:"), faceFrom: false, faceTo: true, delay: 60 });
 }
-/** The fog lifts: the smoke clears off the other hand, whose cards then turn over. How long that takes. */
+/** The fog lifts: the smoke clears off the other hand, whose cards then turn over, and whose tags
+    are told with them (see renderTags). How long that takes. */
 function liftFog() {
   if (reducedMotion.matches) return 0;
   const hand = board.el.querySelector("[data-hand='opp']");
+  const table = (board.fogLifting = board.el);
   hand.classList.add("fog-lifting");
-  setTimeout(() => hand.classList.remove("fog-lifting"), FOG_LIFT_MS);
+  setTimeout(() => {
+    hand.classList.remove("fog-lifting");
+    if (board.fogLifting !== table) return;
+    board.fogLifting = null;
+    if (board.el === table && table.isConnected && state?.game) renderTags();
+  }, FOG_LIFT_MS);
   return FOG_LIFT_MS;
 }
 
@@ -1918,9 +1926,11 @@ function renderTags() {
     patch(`avatar-${side}`, avatarTag, `${avatarId}`, () =>
       icon(avatarIcon(avatarId), 54, { key: `avatar:${side}` }),
     );
-    const score = g.phase === "over" ? g.scores[player] : g.effect_totals[player];
+    // (Fog of War: the other hand's tags stay as they were under the fog until its smoke has cleared)
+    const smoked = side === "opp" && board.fogLifting === board.el;
+    const score = smoked ? null : g.phase === "over" ? g.scores[player] : g.effect_totals[player];
     // While a move waits for Confirm, the tag already shows the score it would leave.
-    const preview = board.staged?.preview;
+    const preview = smoked ? null : board.staged?.preview;
     const shown = preview && g.phase !== "over" ? preview.effect_totals[player] : score;
     const offline = !state.connected[player] && !state.solo;
     scoreTag.classList.toggle("offline", offline);
@@ -1961,7 +1971,7 @@ function renderTags() {
     const delta = total - (after ? preview.face_values[player] : faceValue(player));
     // previewing, what the move newly sets off (going out and taking the
     // Poisoned Card, say) comes first, so it is never one of those cut off
-    let stickers = ruleStickers(player, after ? preview.effects[player] : undefined);
+    let stickers = smoked ? [] : ruleStickers(player, after ? preview.effects[player] : undefined);
     if (after) {
       const now = new Set(ruleStickers(player).map((sticker) => sticker.rule));
       const rank = (sticker) => (now.has(sticker.rule) ? 2 : sticker.rule === "poisoned_card" ? 0 : 1);
