@@ -91,8 +91,13 @@ class FogTests(unittest.TestCase):
         room = fog_room()
         game = play(room)
         game.draw()
+        # (their top row: three hearts, face up, which add to YOUR score)
+        for index, rank in enumerate((2, 5, 9)):
+            game.players[1][index] = Slot(Card(rank, 'H'), True)
         seen = preview_move(room, 'a', Move(action='discard', version=room.version))
         self.assertEqual(seen['effect_totals'], [showing_scores(fog_view(game.preview(), 0))[0], None])
+        self.assertNotEqual(seen['effect_totals'][0], showing_scores(game.preview())[0])
+        self.assertFalse([effect for effect in seen['effects'][0] if 'Incoming' in effect])
         self.assertIsNone(seen['face_values'][1])
         self.assertEqual((seen['effects'][1], seen['modifier_counts'][1]), ([], 0))
         # a bonus swap that would take one of their cards is not previewed; one among your own is
@@ -189,6 +194,25 @@ class FogTests(unittest.TestCase):
             game.last_move = line
             self.assertEqual(snapshot(room, 'b')['game']['last_move'], mine)
             self.assertEqual(snapshot(room, 'a')['game']['last_move'], theirs)
+
+    def test_a_move_line_the_fog_does_not_know_is_not_passed_on(self):
+        room = fog_room()
+        game = play(room)
+        self.assertEqual(snapshot(room, 'a')['game']['last_move'], 'Reveal two cards each to start.')
+        for line in ('Player 2 burned a card.', 'Player 2 discarded 5H from a column of 5s.', 'Player 2 holds KS.'):
+            game.last_move = line
+            self.assertEqual(snapshot(room, 'a')['game']['last_move'], 'B took their turn.')
+            self.assertEqual(snapshot(room, 'b')['game']['last_move'], 'B' + line[8:])
+        # (one that does not say whose move it was could be theirs)
+        game.last_move = 'Four matching cards were arranged into two columns.'
+        self.assertEqual(snapshot(room, 'a')['game']['last_move'], 'A move was made.')
+
+    def test_each_answer_has_blanks_of_its_own(self):
+        room = fog_room()
+        play(room)
+        first, second = snapshot(room, 'a')['game'], snapshot(room, 'a')['game']
+        for key in ('effects', 'rule_previews'):
+            self.assertIsNot(first[key][1], second[key][1])
 
     def test_the_fog_is_already_up_for_a_final_bonus_swap(self):
         room = fog_room()

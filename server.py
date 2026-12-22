@@ -1397,17 +1397,26 @@ FOG_BLANKS = {"scores": None, "base_scores": None, "effect_totals": None, "face_
 def fog_values(values, viewer):
     """`values` (lists with an entry for each seat) with every seat's but the viewer's blank.
     (The masked copy is not enough by itself: the Poisoned Card is read off who went out.)"""
-    return {key: [value if p == viewer else FOG_BLANKS[key] for p, value in enumerate(seats)]
+    return {key: [value if p == viewer else copy(FOG_BLANKS[key]) for p, value in enumerate(seats)]
             for key, seats in values.items()}
 
 
 def fog_move(line, viewer, names):
-    """The move line under the fog: another seat's move without the cards of their hand it names."""
-    move = re.match(r'^Player (\d+) (swapped|filled|revealed) ', line)
-    if not move or int(move[1]) - 1 == viewer:
+    """The move line under the fog, or None where it can be sent as it is: your own moves, and
+    of another seat's only a discard and a bonus swap (any line not known here is not passed on)."""
+    if line == "Reveal two cards each to start.":
         return None
-    name = names[int(move[1]) - 1]
-    return f"{name} flipped a card and ended the turn." if move[2] == "revealed" else f"{name} swapped a card."
+    move = re.match(r'^Player (\d+) ', line)
+    if not move:
+        return "A move was made."  # (it does not say whose: it could be theirs)
+    if int(move[1]) - 1 == viewer:
+        return None
+    name, did = names[int(move[1]) - 1], line[move.end():]
+    if did == "used a bonus swap." or re.fullmatch(r'discarded \S+\.', did):
+        return None
+    if did.startswith(("swapped ", "filled ")):
+        return f"{name} swapped a card."
+    return f"{name} flipped a card and ended the turn." if did.startswith("revealed ") else f"{name} took their turn."
 
 
 def bot_reaction(room, game, before):
