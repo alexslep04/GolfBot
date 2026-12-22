@@ -149,6 +149,8 @@ class MatchHistory:
             "quick": bool(getattr(room, 'quick', False)),
             # Rule Draft: Quick Play's games, with their rules drafted (each game says who drafted what)
             "rule_draft": bool(getattr(room, 'rule_draft', False)),
+            # Rule Bonanza or Fog of War: the mode's key (None for every other table)
+            "ltm": getattr(room, 'ltm', None),
             # a Ranked series both players agreed to void, and when
             "voided": bool(getattr(room, 'voided', False)),
             "voided_at": getattr(room, 'voided_at', None),

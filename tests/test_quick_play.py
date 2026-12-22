@@ -65,10 +65,10 @@ class QuickPlayQueueTests(unittest.TestCase):
 
     def test_joining_and_leaving_answer_with_the_counts_as_they_are_now(self):
         # (so the buttons' badges move at once, not with the next presence update)
-        self.assertEqual(self.join(self.one, 'One')['counts'], {'queue_size': 0, 'quick_queue_size': 1, 'draft_queue_size': 0, 'race_waiting': 0})
+        self.assertEqual(self.join(self.one, 'One')['counts'], {'queue_size': 0, 'quick_queue_size': 1, 'draft_queue_size': 0, 'ltm_queue_sizes': {'bonanza': 0, 'fog': 0}, 'race_waiting': 0})
         self.assertEqual(self.join(self.two, 'Two', mode='ranked')['counts']['queue_size'], 1)
         left = self.one.post('/api/queue/leave').json()
-        self.assertEqual(left, {'status': 'off', 'counts': {'queue_size': 1, 'quick_queue_size': 0, 'draft_queue_size': 0, 'race_waiting': 0}})
+        self.assertEqual(left, {'status': 'off', 'counts': {'queue_size': 1, 'quick_queue_size': 0, 'draft_queue_size': 0, 'ltm_queue_sizes': {'bonanza': 0, 'fog': 0}, 'race_waiting': 0}})
 
     def test_one_queue_at_a_time(self):
         self.join(self.one, 'One', mode='ranked')

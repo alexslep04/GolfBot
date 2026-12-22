@@ -1,13 +1,18 @@
 """Rule Bonanza and Fog of War: limited-time modes queued for as Quick Play is."""
+import time
 import unittest
 from unittest.mock import patch
+
+from fastapi.testclient import TestClient
 
 import drops
 import limited_modes
 from game import RULE_OPTIONS, Rules
-from match_settings import house_rules
+from match_settings import HOUSE_VERSION, house_rules
+from server import Store, create_app
 
 CLOSED = {'open': False, 'opens_in': 0, 'closes_in': 0, 'days': 7, 'released': False}
+OPEN = {'open': True, 'opens_in': 0, 'closes_in': 3600, 'days': 7, 'released': True}
 
 
 class ModeTests(unittest.TestCase):
@@ -47,3 +52,83 @@ class ModeTests(unittest.TestCase):
         with patch('game.RULE_OPTIONS', RULE_OPTIONS[:3]):
             dealt = limited_modes.MODES['bonanza'].rules()
             self.assertEqual({key for key, on in vars(dealt).items() if on is True}, {key for key, _ in RULE_OPTIONS[:3]})
+
+
+class TableTests(unittest.TestCase):
+    def setUp(self):
+        self.store = Store()
+        self.app = create_app(self.store)
+        self.one, self.two, self.three = self.player(), self.player(), self.player()
+        self.out = patch.object(limited_modes.Mode, 'window', lambda mode, now, always=False: dict(OPEN))
+        self.out.start()
+        self.addCleanup(patch.stopall)
+
+    def player(self):
+        client = TestClient(self.app)
+        client.get('/api/session')
+        self.addCleanup(client.close)
+        return client
+
+    def join(self, client, name, mode):
+        response = client.post('/api/queue/join', json={'username': name, 'mode': mode})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def match(self, mode):
+        self.join(self.one, 'One', mode)
+        offer = self.join(self.two, 'Two', mode)
+        self.assertEqual((offer['status'], offer['mode'], offer['lobby']['name']),
+                         ('offer', mode, limited_modes.MODES[mode].name))
+        self.one.post(f"/api/queue/offers/{offer['id']}/respond", json={'accept': True}).raise_for_status()
+        matched = self.two.post(f"/api/queue/offers/{offer['id']}/respond", json={'accept': True}).json()
+        return self.store.rooms[matched['room_id']], offer
+
+    def test_each_mode_has_a_queue_of_its_own(self):
+        self.join(self.three, 'Three', 'quick')
+        self.join(self.one, 'One', 'bonanza')
+        self.assertEqual(self.join(self.two, 'Two', 'fog')['status'], 'waiting')
+        seen = self.one.post('/api/presence', json={'username': 'One'}).json()
+        self.assertEqual((seen['ltm_queue_sizes'], seen['quick_queue_size'], seen['draft_queue_size']), ({'bonanza': 1, 'fog': 1}, 1, 0))
+        self.assertEqual(seen['ltm_windows'], {'bonanza': OPEN, 'fog': OPEN})
+        self.assertEqual(self.one.get('/api/session').json()['ltm_windows'], {'bonanza': OPEN, 'fog': OPEN})
+        # (one queue at a time: joining another leaves this one)
+        self.assertEqual(self.join(self.one, 'One', 'fog')['status'], 'offer')
+
+    def test_a_rule_bonanza_table_is_quick_play_with_every_rule(self):
+        room, offer = self.match('bonanza')
+        every = {key for key, _ in RULE_OPTIONS}
+        self.assertEqual({key for key, on in offer['lobby']['rules'].items() if on is True}, every)
+        self.assertEqual((room.quick, room.ltm, room.rated, room.house_rules, room.house_version), (True, 'bonanza', False, False, None))
+        self.assertEqual({key for key, on in vars(room.game.rules).items() if on is True}, every)
+        state = self.one.post('/api/queue/enter').json()
+        self.assertEqual((state['ltm'], state['quick'], state['rule_draft']), ('bonanza', True, False))
+        # the next game is every rule again, and the match saved says what it was
+        room.game.phase = 'over'
+        with patch.object(room.game, 'score', side_effect=lambda seat, *args: [4, 9][seat]):
+            room.record_result()
+        for client in (self.one, self.two):
+            client.post(f'/api/lobbies/{room.id}/action', json={'version': room.version, 'action': 'next_round'}).raise_for_status()
+        self.assertEqual({key for key, on in vars(room.game.rules).items() if on is True}, every)
+        saved = self.store.history.results()[0]
+        self.assertEqual((saved['ltm'], saved['quick'], saved['rule_draft']), ('bonanza', True, False))
+
+    def test_a_fog_of_war_table_is_quick_play_on_house_rules(self):
+        room, offer = self.match('fog')
+        self.assertEqual((room.quick, room.ltm, room.rated, room.house_rules, room.house_version), (True, 'fog', False, True, HOUSE_VERSION))
+        self.assertEqual(room.game.rules, Rules(**house_rules()))
+        self.assertEqual(offer['lobby']['rules'], house_rules())
+
+    def test_neither_can_be_queued_for_while_it_is_not_out(self):
+        patch.stopall()
+        for mode, name in (('bonanza', 'Rule Bonanza'), ('fog', 'Fog of War')):
+            response = self.one.post('/api/queue/join', json={'username': 'One', 'mode': mode})
+            self.assertEqual((response.status_code, response.json()['detail']), (409, f'{name} is not out right now.'))
+        seen = self.one.post('/api/presence', json={'username': 'One'}).json()
+        self.assertEqual(seen['ltm_windows'], {'bonanza': CLOSED, 'fog': CLOSED})
+
+    def test_whoever_is_waiting_when_it_closes_is_told_it_has_ended(self):
+        self.join(self.one, 'One', 'bonanza')
+        patch.stopall()
+        seen = self.one.post('/api/presence', json={'username': 'One'}).json()
+        self.assertEqual((seen['queue']['status'], seen['queue']['notice']), ('off', 'Rule Bonanza has ended.'))
+        self.assertEqual(seen['ltm_queue_sizes'], {'bonanza': 0, 'fog': 0})

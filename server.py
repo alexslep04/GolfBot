@@ -32,6 +32,7 @@ from copy import copy
 from game import ABILITY_PHASES, Card, GolfGame, Rules, RULE_OPTIONS, Slot, upgrade_rule_values, rules_dict, rules_from
 from rule_help import load_rule_help
 import rule_draft
+import limited_modes
 import drops
 from match_history import MatchHistory
 from progression import Progression, GUESTS_ID
@@ -259,9 +260,10 @@ class Presence(Join):
 
 class QueueJoin(Join):
     # which queue: Ranked (a rated series of five), Quick Play (casual games, one after
-    # another, nothing at stake) or Rule Draft (Quick Play's games, with the rules drafted
-    # before each: a limited-time mode). A player waits in one of them at a time.
-    mode: Literal["ranked", "quick", "draft"] = "ranked"
+    # another, nothing at stake), Rule Draft (Quick Play's games, with the rules drafted
+    # before each: a limited-time mode) or one of the modes in limited_modes.py. A player
+    # waits in one of them at a time.
+    mode: Literal["ranked", "quick", "draft", "bonanza", "fog"] = "ranked"
 
 
 class FriendRequest(BaseModel):
@@ -472,6 +474,9 @@ class Room:
     # game in play's draft: being picked, or done (what each player drafted)
     rule_draft: bool = False
     draft: object = None
+    # Rule Bonanza or Fog of War (limited-time modes): a Quick Play table, with the mode's key
+    # (see limited_modes.py)
+    ltm: str | None = None
     # a Ranked series both players agreed to void, and when (saved with it, even one voided
     # before a game was finished: that is what the Rain check flag is earned by)
     voided: bool = False
@@ -784,6 +789,9 @@ class Room:
         if self.rule_draft:
             # (dealt with no rules: the players draft them before the opening flips)
             self.rules, self.house_rules, self.house_version = Rules(), False, None
+        if self.ltm:
+            # (read afresh for each game, so Rule Bonanza has every rule there is)
+            self.rules = limited_modes.MODES[self.ltm].rules()
         self.game = GolfGame(rules=self.rules, multiplayer=not self.solo, first_player=first,
                              player_count=len(self.seats), turn_order=order)
         self.draft = rule_draft.Draft(len(self.seats)) if self.rule_draft else None
@@ -1392,7 +1400,7 @@ def public_room(room):
             "series_mode": room.series_mode, "game_type": room.game_type, "capacity": room.capacity,
             "score_preview": room.shows_previews, "show_odds": room.shows_odds,
             "patch": room.patch, "avatars": room.avatars, "practice": room.practice, "rated": room.rated,
-            "quick": room.quick, "rule_draft": room.rule_draft, "tutorial": room.tutorial,
+            "quick": room.quick, "rule_draft": room.rule_draft, "ltm": room.ltm, "tutorial": room.tutorial,
             # (the Tutorial's house-rule lessons: offered, before its results, and the one in play)
             "tutorial_offer": room.tutorial_offer and room.tutorial_lesson is None and room.status in ("round_over", "finished"),
             "tutorial_lesson": tutorial_lesson_view(room),
@@ -2298,6 +2306,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 # the Puzzle Rush, a limited-time mode: when it is released, and when it goes
                 "race_window": puzzle_race.window(time.time(), debug_mode()),
                 "draft_window": rule_draft.window(time.time(), debug_mode()),
+                "ltm_windows": limited_modes.windows(time.time(), debug_mode()),
                 # this player's own stats profile: their account, or this browser as a guest
                 "player_id": 'account:' + session.account['id'] if session.account else 'browser:' + browser_id(session),
                 # a signed-in player's settings follow them (None until they save any)
@@ -2460,11 +2469,12 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         'quick': ('Join a Quick Play match!', 'the Quick Play queue', 'play them'),
         'draft': ('Join a Rule Draft match!', 'the Rule Draft queue', 'play them'),
         'race': ('Join a Puzzle Rush!', 'a Puzzle Rush', 'race them'),
+        **{key: (f'Join a {mode.name} match!', f'the {mode.name} queue', 'play them') for key, mode in limited_modes.MODES.items()},
     }
 
     def notify_queue(joiner, mode='ranked'):
         """Tell everyone who asked for this queue's notifications (Ranked's, or the casual
-        queues': Quick Play, Rule Draft and Puzzle Rush) that a player is waiting, unless they
+        queues': Quick Play and the limited-time modes) that a player is waiting, unless they
         are in a queue, a race or a game already, have Golf in front of them (the page shows
         its own note), or were told of this queue lately."""
         title, where, why = QUEUE_ALERTS[mode]
@@ -3550,12 +3560,12 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         return now < until or all(store.queue.get(token) == joined[token] for token in (first, second))
 
     def queue_mode(token):
-        """Which queue a waiting player is in: "ranked" (the default) or "quick"."""
+        """Which queue a waiting player is in: "ranked" (the default), or another of QueueJoin's modes."""
         return store.queue_modes.get(token, 'ranked')
 
     def queue_sizes():
-        """How many are waiting in each queue: {"ranked": n, "quick": n, "draft": n}."""
-        sizes = {'ranked': 0, 'quick': 0, 'draft': 0}
+        """How many are waiting in each queue: {"ranked": n, "quick": n, "draft": n, and each of limited_modes.MODES}."""
+        sizes = {'ranked': 0, 'quick': 0, 'draft': 0, **dict.fromkeys(limited_modes.MODES, 0)}
         for token in store.queue:
             sizes[queue_mode(token)] += 1
         return sizes
@@ -3565,6 +3575,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         Puzzle Rush. (Joining or leaving answers with them too, so the badges move at once.)"""
         sizes = queue_sizes()
         return {'queue_size': sizes['ranked'], 'quick_queue_size': sizes['quick'], 'draft_queue_size': sizes['draft'],
+                'ltm_queue_sizes': {key: sizes[key] for key in limited_modes.MODES},
                 'race_waiting': sum(len(race.players) for race in store.races.values() if race.open)}
 
     def drop_from_queue(token):
@@ -3588,8 +3599,13 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         for token in list(store.queue):
             player = store.sessions.get(token)
             gone = queue_mode(token) == 'draft' and not rule_draft.window(now, debug_mode())['open']
-            if token not in store.queue_switching and (not player or player.online_until <= now or not queue_allowed(player) or gone):
-                cancel_queue(token, 'Rule Draft has ended.' if gone else None)
+            ltm = limited_modes.MODES.get(queue_mode(token))
+            ended = f'{ltm.name} has ended.' if ltm and not ltm.window(now, debug_mode())['open'] else None
+            if token not in store.queue_switching and (not player or player.online_until <= now or not queue_allowed(player) or gone or ended):
+                cancel_queue(token, 'Rule Draft has ended.' if gone else ended)
+                if ended:
+                    # (cancel_queue tells only the other player of an offer: whoever waited alone is told too)
+                    store.queue_notices[token] = ended
         for offer in list(store.queue_offers.values()):
             if offer['expires'] <= now and not any(token in store.queue_switching for token in offer['seats']):
                 # nobody answered in time: both leave the queue
@@ -3622,6 +3638,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         'ranked': {'name': 'Classic golf match', 'best_of': 5, 'series_mode': 'points', 'first': 'random', 'house_rules': True},
         'quick': {'name': 'Quick Play', 'best_of': None, 'series_mode': 'points', 'first': 'random', 'house_rules': True},
         'draft': {'name': 'Rule Draft', 'best_of': None, 'series_mode': 'points', 'first': 'random', 'house_rules': False},
+        **{key: {'name': mode.name, 'best_of': None, 'series_mode': 'points', 'first': 'random', 'house_rules': mode.house_rules}
+           for key, mode in limited_modes.MODES.items()},
     }
 
     def queue_view(session):
@@ -3631,9 +3649,11 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             if session.token in offer['seats']:
                 other = next(token for token in offer['seats'] if token != session.token)
                 mode = offer.get('mode', 'ranked')
+                rules = (rules_dict(limited_modes.MODES[mode].rules()) if mode in limited_modes.MODES
+                         else house_rules() if mode != 'draft' else {})
                 return {'status': 'offer', 'id': key, 'opponent': store.sessions[other].username, 'mode': mode,
                         'accepted': session.token in offer['accepted'], 'expires_at': offer['expires'],
-                        'lobby': {**QUEUE_LOBBIES[mode], 'rules': house_rules() if mode != 'draft' else {}}}
+                        'lobby': {**QUEUE_LOBBIES[mode], 'rules': rules}}
         view = {'status': 'off', 'notice': store.queue_notices.pop(session.token, None)}
         if session.token in store.queue:
             view.update(status='waiting', mode=queue_mode(session.token))
@@ -3657,6 +3677,9 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                 raise HTTPException(409, 'Leave your multiplayer table before joining the queue.')
             if body.mode == 'draft' and not rule_draft.window(time.time(), debug_mode())['open']:
                 raise HTTPException(409, 'Rule Draft is not out right now.')
+            ltm = limited_modes.MODES.get(body.mode)
+            if ltm and not ltm.window(time.time(), debug_mode())['open']:
+                raise HTTPException(409, f'{ltm.name} is not out right now.')
             profile_for(session)
             set_name(session, body.username)
             choose_avatar(session, body.avatar)
@@ -3714,8 +3737,9 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     async def seat_match(seats, mode):
         """Two players (their session tokens) are sat at a new table and its first game is
-        dealt: a Ranked series, or Quick Play. Each is told through their place in the queue
-        (queue_view says "matched"), whether a queue paired them or one challenged the other."""
+        dealt: a Ranked series, Quick Play, or a limited-time mode. Each is told through their
+        place in the queue (queue_view says "matched"), whether a queue paired them or one
+        challenged the other."""
         players = [store.sessions[token] for token in seats]
         profiles = [profile_for(player) for player in players]
         store.queue_switching.update(seats)
@@ -3734,6 +3758,14 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
                             history_store=store.history, participants=profiles, house_rules=False,
                             house_version=None, series_mode='points',
                             avatars=[player.avatar for player in players], quick=True, rule_draft=True)
+            elif mode in limited_modes.MODES:
+                # Rule Bonanza, Fog of War: Quick Play's casual games, dealt with the mode's rules
+                ltm = limited_modes.MODES[mode]
+                room = Room(secrets.token_urlsafe(9), lobby['name'], ltm.rules(),
+                            None, 'random', False, list(seats), [player.username for player in players],
+                            history_store=store.history, participants=profiles, house_rules=ltm.house_rules,
+                            house_version=HOUSE_VERSION if ltm.house_rules else None, series_mode='points',
+                            avatars=[player.avatar for player in players], quick=True, ltm=ltm.key)
             elif mode == 'quick':
                 # Quick Play: casual games one after another, a running total and no
                 # series; nothing is rated, and leaving costs nothing
@@ -4056,9 +4088,11 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             'race_window': puzzle_race.window(time.time(), debug_mode()),
             # Rule Draft, a limited-time mode: when it is released, and when it goes
             'draft_window': rule_draft.window(time.time(), debug_mode()),
+            # Rule Bonanza and Fog of War, the same
+            'ltm_windows': limited_modes.windows(time.time(), debug_mode()),
             # the tournament this player is in, and their match when it is time to play
             'tournament': tournament_presence(session),
-            # how many are waiting for a Ranked match, for Quick Play, for Rule Draft and for a Puzzle Rush
+            # how many are waiting for a Ranked match, for Quick Play, for each limited-time mode and for a Puzzle Rush
             **queue_counts(),
             # notifications in their History not yet read (the Notifications page's, and the home screen's card)
             'notifications_unread': await asyncio.to_thread(store.history.unread_notifications, puzzle_player(session)),
