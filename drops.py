@@ -5,14 +5,17 @@ a push notification as each of these begins. What has been announced is written 
 (see due and fresh) so a restart neither repeats one nor sends ones from before it was
 first started.
 """
+import limited_modes
 import puzzle_race
 import rule_draft
 import splits
 
-# the limited-time modes: (key, name, what it is), each module with its OPENS, OPENS_AT and CLOSES_AT
+# the limited-time modes: (key, what has its OPENS, OPENS_AT and CLOSES_AT, name, what it is)
 LTMS = (
     ("puzzle_rush", puzzle_race, "Puzzle Rush", "Race others to the most puzzle points in a minute."),
     ("rule_draft", rule_draft, "Rule Draft", "Draft your rules before every game, two at a time."),
+    ("rule_bonanza", limited_modes.MODES["bonanza"], "Rule Bonanza", limited_modes.MODES["bonanza"].blurb),
+    ("fog_of_war", limited_modes.MODES["fog"], "Fog of War", limited_modes.MODES["fog"].blurb),
 )
 
 
