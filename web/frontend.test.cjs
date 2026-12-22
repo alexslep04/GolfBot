@@ -3670,3 +3670,38 @@ test('their queue pills, offers, intro sheets and labels',()=>{
   assert.equal(json('[LTM_INTRO.bonanza.pref,LTM_INTRO.fog.pref,prefs.bonanzaIntroHidden,prefs.fogIntroHidden]'),'["bonanzaIntroHidden","fogIntroHidden",false,false]');
   assert.equal(h.run('LTM_INTRO.fog.lines[0]'),'Casual games against another player, on House rules, with one twist: you never see their cards.');
 });
+
+test('Fog of War: the other hand is six fogged places, their drawn card a card back, their score a question mark',()=>{
+  const h=harness();
+  const up={visible:true,card:{rank:7,label:"7",suit:"S",points:7}}, down={visible:false,card:null}, fog={visible:false,card:null,fog:true};
+  h.run(`state={id:"r",round:1,viewer:0,names:["A","B"],avatars:[null,null],skins:[{},{}],ltm:"fog",quick:true,
+    game:{fog:true,phase:"choose",current:1,turn_order:[0,1],players:[[${JSON.stringify(up)},${Array(5).fill(JSON.stringify(down)).join()}],[${Array(6).fill(JSON.stringify(fog)).join()}]],
+      discard:{rank:3,label:"3",suit:"H",points:3},held:null,held_hidden:true,draw_count:30,scores:[7,null],effect_totals:[7,null]}}`);
+  const view=h.run('boardView()');
+  assert.deepEqual([0,1,2,3,4,5].map(i=>[view.table[`1:${i}`].key,view.table[`1:${i}`].fog]),Array(6).fill(['X',true]));
+  // (your own face-down cards are card backs with no fog)
+  assert.deepEqual([view.table['0:1'].key,view.table['0:1'].fog,view.table['0:0'].fog],['X',false,false]);
+  assert.equal(view.table['held:'].key,'X');
+  assert.equal(h.run('JSON.stringify([fogScore(null),fogScore(12),fogScore(0)])'),'["?",12,0]');
+  // (no fog: the drawn card as it always was)
+  h.run('state.game.fog=false;state.game.held_hidden=false;state.game.held={rank:9,label:"9",suit:"C",points:9}');
+  assert.notEqual(h.run('boardView().table["held:"].key'),'X');
+});
+
+test('Fog of War: a fogged place says so, and the tags and rules sheet of a hidden hand show no numbers',()=>{
+  const h=harness();
+  const down={visible:false,card:null}, fog={visible:false,card:null,fog:true};
+  h.run(`catalog=[{key:"angel_numbers",name:"Angel numbers",description:"Angels."}];
+    state={id:"r",round:1,viewer:0,names:["A","Bo"],avatars:[null,null],skins:[{},{}],ltm:"fog",quick:true,house_rules:true,best_of:null,series_mode:"points",rules:{angel_numbers:true},history:[],wins:[0,0],points:[0,0],timeline:[],
+    game:{fog:true,phase:"choose",current:1,turn_order:[0,1],players:[[${Array(6).fill(JSON.stringify(down)).join()}],[${Array(6).fill(JSON.stringify(fog)).join()}]],
+      discard:null,held:null,held_hidden:true,draw_count:30,scores:[0,null],effect_totals:[0,null],base_scores:[0,null],effects:[[],[]],modifier_counts:[0,0],rule_previews:[{},{}],legal:{},last_move:"Bo swapped a card."}}`);
+  const label=(ref,key)=>h.run(`(()=>{const slot=document.createElement("button"),find=slot.querySelector;slot.insertAdjacentHTML=()=>{};slot.querySelector=(key)=>key.startsWith(":scope")?null:find.call(slot,key);applySlot(slot,boardView().table["${key}"],${JSON.stringify(ref)});return slot.attributes["aria-label"];})()`);
+  assert.equal(label([1,4],'1:4'),"Bo's hidden card, row 2, column 2");
+  assert.equal(label([0,4],'0:4'),'Your face-down card, row 2, column 2');
+  assert.equal(label(['held',null],'held:'),'Drawn card, hidden');
+  // (their rules sheet: the rules being played, and no tally of what they are worth to a hand nobody sees)
+  const sheet=h.run('rulesSheet(1)').replace(/<svg[^]*?<\/svg>/g,'');
+  assert.match(sheet,/Angel numbers/);assert.match(sheet,/Hidden by the fog · House rules/);
+  assert.doesNotMatch(sheet,/Active score|Face-up cards|rules in play|rule-state|null|NaN|undefined/);
+  assert.match(h.run('rulesSheet(0)'),/0 rules in play · House rules[^]*Active score<\/span><b>0 pts/);
+});

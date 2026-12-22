@@ -789,7 +789,8 @@ function boardView() {
   // (a Puzzle Rush that has not started: every card lies face down, and the puzzle's own are
   // turned over as the countdown ends)
   const down = typeof raceNotYet === "function" && raceNotYet(state.puzzle?.race);
-  // (a burned card's empty place: "B"; a face-down card you have peeked at: its face, marked peeked)
+  // (a burned card's empty place: "B"; a face-down card you have peeked at: its face, marked peeked;
+  // a place under the fog, Fog of War: a card back like any other, so it can still be picked)
   const hand = (player) =>
     g.players[player].map((slot) => {
       const peeked = !slot.visible && !down && slot.peeked ? slot.peeked : null;
@@ -800,6 +801,7 @@ function boardView() {
         locked: !!slot.locked,
         burned: !!slot.burned,
         peeked: !!peeked,
+        fog: !!slot.fog,
       };
     });
   const table = {};
@@ -807,7 +809,8 @@ function boardView() {
     if (player != null) hand(player).forEach((slot, i) => (table[`${player}:${i}`] = slot));
   // (the top discard in the design of whoever is looking; a card in the hand, its holder's)
   table["discard:"] = { key: g.discard ? cardKey(g.discard) : "", card: g.discard, skin: tableSkin(g.discard, null), locked: !!g.discard_locked };
-  table["held:"] = { key: g.held ? cardKey(g.held) : "", card: g.held, skin: tableSkin(g.held, g.current) };
+  // (a card drawn by a player under the fog: only its back)
+  table["held:"] = { key: g.held ? cardKey(g.held) : g.held_hidden ? "X" : "", card: g.held, skin: tableSkin(g.held, g.current) };
   table["draw:"] = { key: g.draw_count > 0 ? "X" : "", card: null };
   table["under:"] = { key: g.draw_count > 1 ? "X" : "", card: null };
   return { id: state.id, round: state.round, me, opp, table, phase: g.phase };
@@ -834,6 +837,11 @@ function applySlot(slot, entry, ref) {
   slot.classList.toggle("peeked", !!entry.peeked);
   slotBadge(slot, "slot-lock", "lock.fill", !!entry.locked, 30);
   slotBadge(slot, "slot-peek", "eye.fill", !!entry.peeked);
+  // (Fog of War: the smoke over it, three drifting puffs. Once there it stays, out of sight
+  // with no fog, so it can clear when the fog lifts: see liftFog)
+  slot.classList.toggle("fog", !!entry.fog);
+  if (entry.fog && !slot.querySelector(":scope > .slot-fog"))
+    slot.insertAdjacentHTML("beforeend", `<span class="slot-fog" aria-hidden="true"><i></i><i></i><i></i></span>`);
   if (ref[0] === "under") {
     slot.setAttribute("aria-hidden", "true");
     slot.tabIndex = -1;
@@ -852,8 +860,8 @@ function applySlot(slot, entry, ref) {
       : ref[0] === "discard"
         ? `Discard pile, ${entry.card ? cardName(entry.card) : "empty"}`
         : ref[0] === "held"
-          ? `Drawn card, ${entry.card ? cardName(entry.card) : "none"}`
-          : `${owner} ${entry.burned ? "empty place (a card was burned)" : entry.peeked ? `face-down card you peeked at, ${cardName(entry.card)}` : faceUp ? cardName(entry.card) : "face-down card"}, row ${Math.floor(ref[1] / 3) + 1}, column ${(ref[1] % 3) + 1}${entry.locked ? ", locked" : ""}`,
+          ? `Drawn card, ${entry.card ? cardName(entry.card) : key ? "hidden" : "none"}`
+          : `${owner} ${entry.burned ? "empty place (a card was burned)" : entry.peeked ? `face-down card you peeked at, ${cardName(entry.card)}` : faceUp ? cardName(entry.card) : entry.fog ? "hidden card" : "face-down card"}, row ${Math.floor(ref[1] / 3) + 1}, column ${(ref[1] % 3) + 1}${entry.locked ? ", locked" : ""}`,
   );
 }
 /* ---------- a card burning (Burn a card) ----------
@@ -1309,6 +1317,43 @@ function settlePrimed() {
   unprime(ref); // nothing to do once it has turned over
 }
 
+/* ---------- the fog (Fog of War) ----------
+   Under the fog the other hand is six card backs that never change, so nothing says which of
+   them a card went to or came from: it goes into the middle of the hand, and comes out of it. */
+const FOG_LIFT_MS = 800; // (how long the smoke takes to clear: fog-lift in style.css)
+/** The middle of the other hand: a card's place there, seen only as the smoke takes in what lands on it. */
+function fogMiddle() {
+  const hand = board.el.querySelector("[data-hand='opp']");
+  hand.insertAdjacentHTML("beforeend", `<span class="fog-middle" aria-hidden="true"><span class="card"><span class="card-flip">${faceHtml(null)}</span></span></span>`);
+  return hand.lastElementChild;
+}
+/** A card into the other hand (`into`: the pose it leaves from) and one out of it, onto the discard pile. */
+function flyFog(into, cardIn, cardOut) {
+  if (reducedMotion.matches) return;
+  const middle = fogMiddle();
+  const from = poseOf(middle);
+  flyCard({
+    html: faceHtml(cardIn, false),
+    from: into,
+    to: middle,
+    faceFrom: !!cardIn,
+    faceTo: false,
+    onLand: () => {
+      middle.classList.add("sinking");
+      setTimeout(() => middle.remove(), 300);
+    },
+  });
+  flyCard({ html: faceHtml(cardOut, tableSkin(cardOut, null) || false), from, to: board.slots.get("discard:"), faceFrom: false, faceTo: true, delay: 60 });
+}
+/** The fog lifts: the smoke clears off the other hand, whose cards then turn over. How long that takes. */
+function liftFog() {
+  if (reducedMotion.matches) return 0;
+  const hand = board.el.querySelector("[data-hand='opp']");
+  hand.classList.add("fog-lifting");
+  setTimeout(() => hand.classList.remove("fog-lifting"), FOG_LIFT_MS);
+  return FOG_LIFT_MS;
+}
+
 function syncCards(prev, view) {
   const fresh = !prev || prev.id !== view.id || prev.round !== view.round;
   const opponentChanged = fresh || prev.opp !== view.opp;
@@ -1378,6 +1423,16 @@ function syncCards(prev, view) {
       delay,
     });
   const handKeys = changedKeys.filter((key) => /^\d+:/.test(key));
+  // (Fog of War: whether the other hand was under the fog until now, and if it has just lifted,
+  // how long its cards wait to turn over)
+  const inOpp = (key) => key.startsWith(`${view.opp}:`);
+  const fogged = !!before[`${view.opp}:0`]?.fog;
+  const lifting = fogged && !after[`${view.opp}:0`].fog ? liftFog() : 0;
+  // (one of the other hand's places you have just swapped with, by a drop or a staged move)
+  const moved = fogged && !drop && board.el.querySelector("[data-hand='opp'] .slot.dragging");
+  const placed = !fogged ? null : drop ? [drop.key, drop.to].find((key) => key && inOpp(key)) : moved ? refKey(JSON.parse(moved.dataset.ref)) : null;
+  // (the hand cards a card can be seen to go to)
+  const seenKeys = fogged ? handKeys.filter((key) => !inOpp(key)) : handKeys;
   const handled = new Set();
   const held = before["held:"],
     discard = before["discard:"];
@@ -1386,22 +1441,32 @@ function syncCards(prev, view) {
     // drew from the go-fish pile
     fly("draw:", "held:", after["held:"].card, false);
   } else if (held.key && !after["held:"].key) {
-    const target = handKeys.find((key) => after[key].key === held.key);
+    const target = held.key === "X" ? null : seenKeys.find((key) => after[key].key === held.key);
     if (target) {
       // the drawn card went into the hand; the card it replaced is discarded
       fly("held:", target, after[target].card, true);
       handled.add(target);
       if (discardChanged)
         fly(target, "discard:", after["discard:"].card, before[target].key !== "X", 60);
-    } else if (discardChanged) fly("held:", "discard:", after["discard:"].card, true);
+    } else if (held.key === "X" && discardChanged && / swapped (a card|\S+ for \S+)\.$/.test(state.game.last_move)) {
+      // (their drawn card, kept: only the move line tells that from one thrown away)
+      flyFog(poses["held:"], null, after["discard:"].card);
+    } else if (discardChanged) fly("held:", "discard:", after["discard:"].card, held.key !== "X");
   } else if (discardChanged && discard.key) {
-    const target = handKeys.find((key) => after[key].key === discard.key);
+    const target = seenKeys.find((key) => after[key].key === discard.key);
     if (target) {
       // swapped a hand card with the top discard
       fly("discard:", target, after[target].card, true);
       fly(target, "discard:", after["discard:"].card, before[target].key !== "X", 60);
       handled.add(target);
-    } else popSlot(board.slots.get("discard:"));
+    } else if (placed && after["discard:"].key) {
+      // your own bonus swap of the top discard with a card under the fog: you know which it was
+      motionFor(board.slots.get(placed)).reset();
+      fly("discard:", placed, discard.card, true);
+      fly(placed, "discard:", after["discard:"].card, false, 60);
+      handled.add(placed);
+    } else if (fogged && after["discard:"].key) flyFog(poses["discard:"], discard.card, after["discard:"].card);
+    else popSlot(board.slots.get("discard:"));
   } else if (discardChanged && after["discard:"].key && !held.key && !after["held:"].key) {
     // the first discard, turned over from the go-fish pile to start play (the Tutorial's)
     fly("draw:", "discard:", after["discard:"].card, false);
@@ -1427,7 +1492,12 @@ function syncCards(prev, view) {
       handled.add(key).add(partner);
     } else if (before[key].key === "X" && after[key].key !== "X") {
       if (primedFace[key] !== undefined) flipSlot(slot, true, 0, primedFace[key]);
-      else flipSlot(slot, true, reveal++ * 70);
+      else {
+        const wait = inOpp(key) ? lifting : 0;
+        flipSlot(slot, true, wait + reveal++ * 70);
+        // (held face down until the smoke has cleared: it would start turning at once)
+        if (wait) motionFor(slot).to({ face: 180 });
+      }
     }
     else if (after[key].key === "X") flipSlot(slot, false, reveal++ * 70);
     else popSlot(slot);
@@ -1526,6 +1596,8 @@ function oddsText(value) {
   if (value > 99 && value < 100) return ">99%";
   return `${Math.round(value)}%`;
 }
+/** A score as it is shown: a question mark for one the fog hides (Fog of War). */
+const fogScore = (value) => value ?? "?";
 function scoreDigits(value, side) {
   const text = String(value);
   return `<span class="digits${text.length > 2 ? " long" : ""}">${stickerText(text, { split: true, key: `score:${side}` })}</span>${stickerText("pts", { cls: "pts", key: `pts:${side}` })}`;
@@ -1854,7 +1926,7 @@ function renderTags() {
       `${player}|${label}|${shown}|${state.spectator}`,
       () =>
         // (a name too long for the tag breaks between its words first: PuzzleBot as Puzzle / Bot)
-        `<span class="who">${e(label).replace(/([a-z])([A-Z])/g, "$1<wbr>$2")}</span>${state.spectator ? `<span class="odds" data-odds hidden></span>` : ""}<span class="score">${scoreDigits(shown, side)}</span>`,
+        `<span class="who">${e(label).replace(/([a-z])([A-Z])/g, "$1<wbr>$2")}</span>${state.spectator ? `<span class="odds" data-odds hidden></span>` : ""}<span class="score">${scoreDigits(fogScore(shown), side)}</span>`,
     );
     if (changed) delete board.signatures[`odds-${side}`];
     const oddsTag = scoreTag.querySelector("[data-odds]");
@@ -1869,7 +1941,7 @@ function renderTags() {
     board.signatures[`seen-${side}`] = player;
     scoreTag.setAttribute(
       "aria-label",
-      `${state.names[player]}: ${shown} points${chance === null ? "" : `, ${chance} chance to win`}${shown !== score ? " once this move is confirmed" : ""}${offline ? ", offline" : ""}${side === "me" && turn ? ", your turn" : ""}${theirs ? ", their turn" : ""}${next ? (player === upNext ? ", up next" : `, up in ${wait} turns`) : ""}${side === "opp" ? ". Open their stats." : ". Open your stats."}`,
+      `${state.names[player]}: ${shown == null ? "score hidden by the fog" : `${shown} points`}${chance === null ? "" : `, ${chance} chance to win`}${shown !== score ? " once this move is confirmed" : ""}${offline ? ", offline" : ""}${side === "me" && turn ? ", your turn" : ""}${theirs ? ", their turn" : ""}${next ? (player === upNext ? ", up next" : `, up in ${wait} turns`) : ""}${side === "opp" ? ". Open their stats." : ". Open your stats."}`,
     );
     // The bar under the score: how many modifiers this hand has in play, and
     // what they (and its matched columns) add to or take off the face value of
@@ -1888,12 +1960,16 @@ function renderTags() {
       stickers = stickers.map((sticker, i) => [rank(sticker), i, sticker]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , sticker]) => sticker);
     }
     const modifiers = `${count} Rule${count === 1 ? "" : "s"}`;
+    // (a hand under the fog, Fog of War: what it has in play is not told)
+    const hidden = score == null;
     rulesTag.classList.toggle("previewing", after);
     patch(
       `rules-txt-${side}`,
       rulesTag.querySelector(".txt"),
-      `${count}|${delta}|${after ? total : ""}`,
-      after
+      hidden ? "fog" : `${count}|${delta}|${after ? total : ""}`,
+      hidden
+        ? "Rules<br>hidden"
+        : after
         ? `<b class="new-score">New score: ${total}pts</b><br>${modifiers} (${signed(delta)}pts)`
         : `${modifiers} in<br>play (${signed(delta)}pts)`,
     );
@@ -1909,7 +1985,7 @@ function renderTags() {
     );
     rulesTag.setAttribute(
       "aria-label",
-      `${state.names[player]}: ${after ? `new score ${total} points. ` : ""}${count} rule${count === 1 ? "" : "s"} in play, ${signed(delta)} points against the cards' face value. Open details.`,
+      `${state.names[player]}: ${hidden ? "rules in play hidden by the fog. Open details." : `${after ? `new score ${total} points. ` : ""}${count} rule${count === 1 ? "" : "s"} in play, ${signed(delta)} points against the cards' face value. Open details.`}`,
     );
   }
   // the cycle button wears the color of the opponent it turns to
@@ -4048,7 +4124,7 @@ async function confirmStaged() {
 async function dropCard(slot, ref, item) {
   // Hold the card where it was dropped; the state update animates from there.
   motionFor(slot).to({ lean: 0, scale: 1.04 });
-  board.pendingDrop = { key: refKey(ref), pose: poseOf(slot) };
+  board.pendingDrop = { key: refKey(ref), to: refKey(item.ref), pose: poseOf(slot) };
   const ok = await move(item.action, item.extra);
   if (board.pendingDrop?.key === refKey(ref)) board.pendingDrop = null;
   if (!ok || slot.classList.contains("dragging")) releaseDrag(slot);
@@ -4397,7 +4473,7 @@ async function onBoardPointerUp(event) {
   // Hold the card where it was dropped; the state update animates from there.
   haptic("drop");
   motionFor(drag.slot).to({ lean: 0, scale: 1.04 });
-  board.pendingDrop = { key: refKey(drag.ref), pose: poseOf(drag.slot) };
+  board.pendingDrop = { key: refKey(drag.ref), to: drag.hot && refKey(drag.hot.ref), pose: poseOf(drag.slot) };
   const ok = drag.hot
     ? await move(drag.hot.action, drag.hot.extra)
     : await move("draw");
@@ -4693,6 +4769,8 @@ function rulesSheet(player) {
   const effects = g.effects[player] || [];
   const visible = faceValue(player),
     total = g.effect_totals[player];
+  // (a hand under the fog, Fog of War: the rules being played, and nothing of what it makes of them)
+  const hidden = total == null;
   const enabled = catalog.filter((rule) => state.rules[rule.key]);
   const editable = g.legal.set_rules;
   // your rules one swap away from coming into play follow the ones in play
@@ -4703,12 +4781,12 @@ function rulesSheet(player) {
     Number(!!matchOptions.house_rules[b.key]) - Number(!!matchOptions.house_rules[a.key]));
   const others = state.names.map((_, p) => p).filter((p) => p !== player);
   return `<section class="sheet rules-sheet ${color}" role="dialog" aria-modal="true" aria-label="Rules in play">
-    <div class="sheet-head"><h2>${nameMark(state.player_ids?.[player], isYou(player))}${e(state.names[player])}<small class="sheet-sub">${(g.modifier_counts || state.modifier_counts || [])[player] ?? 0} rules in play${state.house_rules ? " · House rules" : ""}</small></h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
-    <div class="tally">
+    <div class="sheet-head"><h2>${nameMark(state.player_ids?.[player], isYou(player))}${e(state.names[player])}<small class="sheet-sub">${hidden ? "Hidden by the fog" : `${(g.modifier_counts || state.modifier_counts || [])[player] ?? 0} rules in play`}${state.house_rules ? " · House rules" : ""}</small></h2><button type="button" class="close-btn" data-sheet-close>${icon("xmark.circle.fill", 44)}<span>${padTag("b")}Close</span></button></div>
+    ${hidden ? "" : `<div class="tally">
       <div><span>Face-up cards</span><b>${visible} pts</b></div>
       ${effects.map((effect) => `<div class="effect"><span class="effect-ico">${groupStickers(effectStickers(effect)).map((sticker) => ruleStickerHtml(sticker, 24)).join("")}</span>${effectParts(effect)}</div>`).join("") || "<div><span>No rules are affecting this hand yet</span></div>"}
       <div class="total"><span>${g.phase === "over" ? "Final score" : "Active score"}</span><b>${total} pts</b></div>
-    </div>
+    </div>`}
     ${state.names.length > 2 ? `<div class="meta" style="margin-top:1rem">${others.map((p) => `<button type="button" class="btn small ${colorFor(p)}" data-sheet-player="${p}">${e(state.names[p])}</button>`).join("")}</div>` : ""}
     ${editable ? `<p class="hint dark" style="margin-top:.8rem">You can change rules until you flip your first card.</p>` : ""}
     ${editable ? ruleSections(ordered, player) : `<div>${ordered.map((rule) => ruleHelpCard(rule, {player, on:!!state.rules[rule.key]})).join("") || "<p>Base scoring only — no optional rules.</p>"}</div>`}

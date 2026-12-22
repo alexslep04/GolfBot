@@ -12155,3 +12155,159 @@ button.st-status.st-watch:active {
   text-align: center;
   opacity: 0.85;
 }
+
+/* ---------- Fog of War: a limited-time mode (board.js, applySlot and liftFog; limited_modes.py) ---------- */
+/* The smoke over each of the other hand's cards: three soft puffs drifting over its back, each
+   on its own time so they never line up. It lies inside the card's drawn border, which stays
+   clear of it, and moves with the card. Only transforms and opacity move; the blur is drawn once. */
+:root {
+  --smoke: #f7faf5;
+  --smoke-2: #d5dfd6;
+}
+:root:is([data-theme="poker"], [data-theme="night"], [data-theme="focus"]) {
+  --smoke: #b9c2bd;
+  --smoke-2: #7f8a85;
+}
+:root[data-theme="focus"] {
+  --smoke: #b4b4b4;
+  --smoke-2: #7c7c7c;
+}
+.slot-fog {
+  display: none;
+  position: absolute;
+  inset: 0.5rem;
+  border-radius: 1.1rem;
+  overflow: hidden;
+  pointer-events: none;
+  transform: translate(var(--dx, 0px), var(--dy, 0px))
+    rotate(calc(var(--rot, 0deg) + var(--lean, 0deg))) scale(var(--scale, 1));
+  transition: opacity 0.5s ease-out;
+}
+.slot.fog > .slot-fog,
+.fog-lifting .slot-fog {
+  display: block;
+}
+/* (a card still being dealt: its smoke comes in over it once it has landed) */
+.slot.incoming > .slot-fog {
+  opacity: 0;
+  transition: none;
+}
+/* (a puff: one round and two more beside it, cast as its shadows, so it billows) */
+.slot-fog > i {
+  position: absolute;
+  width: 3.6rem;
+  height: 3.4rem;
+  border-radius: 50%;
+  background: var(--smoke);
+  box-shadow:
+    -2.5rem 0.8rem 0 -0.4rem var(--smoke),
+    2.7rem 0.6rem 0 -0.1rem var(--smoke);
+  filter: blur(0.42rem);
+  opacity: 0.88;
+  will-change: transform;
+  animation: fog-drift 7s ease-in-out infinite alternate;
+}
+.slot-fog > i:nth-child(1) {
+  left: 3.6rem;
+  top: 1rem;
+  rotate: -16deg;
+}
+.slot-fog > i:nth-child(2) {
+  --smoke: var(--smoke-2);
+  left: 0.6rem;
+  top: 3.7rem;
+  rotate: 12deg;
+  animation-name: fog-drift-back;
+  animation-duration: 9.5s;
+}
+.slot-fog > i:nth-child(3) {
+  left: 2.4rem;
+  top: 6.6rem;
+  rotate: -8deg;
+  animation-duration: 12s;
+}
+/* (every other card's smoke hangs the other way round) */
+.hand .slot:nth-child(even) > .slot-fog > i {
+  scale: -1 1;
+}
+.hand .slot:nth-child(even) > .slot-fog > i:nth-child(1) {
+  left: 0.8rem;
+}
+.hand .slot:nth-child(even) > .slot-fog > i:nth-child(2) {
+  left: 3.4rem;
+}
+/* (no two neighbors in step: each card starts somewhere else in the drift) */
+.hand .slot:nth-child(3n + 2) > .slot-fog > i {
+  animation-delay: -3.7s;
+}
+.hand .slot:nth-child(3n) > .slot-fog > i {
+  animation-delay: -8.3s;
+}
+.hand .slot:nth-child(n + 4) > .slot-fog > i:nth-child(odd) {
+  animation-delay: -5.9s;
+}
+@keyframes fog-drift {
+  from {
+    transform: translate(-1.2rem, -0.4rem) scale(0.95);
+  }
+  to {
+    transform: translate(1.6rem, 0.7rem) scale(1.15);
+  }
+}
+@keyframes fog-drift-back {
+  from {
+    transform: translate(1.2rem, 0.5rem) scale(1.12);
+  }
+  to {
+    transform: translate(-1.8rem, -0.6rem) scale(0.92);
+  }
+}
+/* The fog lifts (the scoring reveal): the smoke swells and thins away, then the cards turn over.
+   (as long as FOG_LIFT_MS in board.js) */
+.fog-lifting .slot-fog {
+  animation: fog-lift 0.8s ease-in both;
+}
+@keyframes fog-lift {
+  to {
+    opacity: 0;
+    transform: translate(var(--dx, 0px), calc(var(--dy, 0px) - 1.6rem))
+      rotate(calc(var(--rot, 0deg) + var(--lean, 0deg))) scale(1.18);
+  }
+}
+/* The middle of the other hand, where a card goes in under the fog (flyFog in board.js): what
+   lands there is seen for a moment, sinking into the smoke */
+.hand[data-hand="opp"] {
+  position: relative;
+}
+.fog-middle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8.822rem;
+  height: 12.3rem;
+  margin: -6.15rem 0 0 -4.411rem;
+  pointer-events: none;
+  visibility: hidden;
+}
+.fog-middle.sinking {
+  visibility: visible;
+  animation: fog-sink 0.3s ease-in both;
+}
+@keyframes fog-sink {
+  to {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slot-fog,
+  .slot-fog > i {
+    animation: none !important;
+    transition: none;
+  }
+}
+/* the same with Settings > Reduce motion on, whatever the device asks for */
+:root.reduce-motion :is(.slot-fog, .slot-fog > i) {
+  animation: none !important;
+  transition: none;
+}
