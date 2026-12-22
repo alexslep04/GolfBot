@@ -360,6 +360,8 @@ const prefs = {
   puzzleIntroHidden: "", // the day ("2026-11-27") the sheet before the Daily Puzzle was hidden for ("Don't show again today")
   raceIntroHidden: false, // the sheet before Puzzle Rush, saying what it is: "Don't show again"
   draftIntroHidden: false, // the sheet before Rule Draft, saying what it is: "Don't show again"
+  bonanzaIntroHidden: false, // the sheet before Rule Bonanza, saying what it is: "Don't show again"
+  fogIntroHidden: false, // the sheet before Fog of War, saying what it is: "Don't show again"
   deck: "", // Your Deck: the custom design each card wears, as JSON ({"AS": "hole-in-one"}), kept with the account: see deckChoices
   puzzleAddons: "", // the rules besides the House rules that rule puzzles may be about ("v3,colorblind"): see puzzleRulesHtml
   showOdds: true, // spectating: each player's chance of winning under their points

@@ -2168,7 +2168,7 @@ function renderChrome() {
     `${queue?.status}:${queue?.mode}`,
     () =>
       queue && ["waiting", "offer"].includes(queue.status)
-        ? `<button type="button" class="icon-btn queue${queue.mode === "quick" ? " quick" : queue.mode === "draft" ? " race" : ""}" ${queue.status === "offer" ? "data-queue-view" : "data-queue-peek"} aria-label="Show the ${queueModeName(queue)} queue">${icon(queue.mode === "quick" ? "bolt.fill" : queue.mode === "draft" ? "rectangle.stack.fill" : "sparkles", 22)}</button>`
+        ? `<button type="button" class="icon-btn queue${queue.mode === "quick" ? " quick" : LTM_QUEUES[queue.mode] || queue.mode === "draft" ? " race" : ""}" ${queue.status === "offer" ? "data-queue-view" : "data-queue-peek"} aria-label="Show the ${queueModeName(queue)} queue">${icon(LTM_QUEUES[queue.mode] ? LTM_QUEUES[queue.mode].symbol : queue.mode === "quick" ? "bolt.fill" : queue.mode === "draft" ? "rectangle.stack.fill" : "sparkles", 22)}</button>`
         : "",
   );
   const bar = board.el.querySelector("[data-actionbar]");
@@ -3505,7 +3505,7 @@ function renderSummary() {
       // its word on the left, and the move on (Play again) as the full button beside it;
       // otherwise the menu
       if (state.quick && !state.spectator && !state.tournament)
-        return `<section class="summary panel c-p2" role="dialog" aria-label="Results"><h2>${e(title)}</h2><p style="margin:1rem 0;text-align:center">${e(state.message)}</p><div class="summary-actions closed-actions"><button type="button" class="close-btn c-p2" data-leave>${icon("rectangle.portrait.and.arrow.right", 30)}<span>Exit</span></button><button type="button" class="btn c-p1 summary-main" data-quick-requeue="${state.rule_draft ? "draft" : "quick"}">${tilted(state.rule_draft ? "rectangle.stack.fill" : "bolt.fill", 30)}<span>${padTag("y")}Play again</span></button></div></section>`;
+        return `<section class="summary panel c-p2" role="dialog" aria-label="Results"><h2>${e(title)}</h2><p style="margin:1rem 0;text-align:center">${e(state.message)}</p><div class="summary-actions closed-actions"><button type="button" class="close-btn c-p2" data-leave>${icon("rectangle.portrait.and.arrow.right", 30)}<span>Exit</span></button><button type="button" class="btn c-p1 summary-main" data-quick-requeue="${LTM_QUEUES[state.ltm] ? state.ltm : state.rule_draft ? "draft" : "quick"}">${tilted(LTM_QUEUES[state.ltm] ? LTM_QUEUES[state.ltm].symbol : state.rule_draft ? "rectangle.stack.fill" : "bolt.fill", 30)}<span>${padTag("y")}Play again</span></button></div></section>`;
       const ways = state.tournament
         ? `<button type="button" class="btn c-p4" data-tournament-open="${e(state.tournament.id)}">${tilted("trophy.fill", 28)} Back to the bracket</button>`
         : `<button type="button" class="btn c-p1" data-leave>${tilted("house.fill", 28)} Back to menu</button>`;
@@ -3632,7 +3632,7 @@ function matchProgress(finished) {
   const played = (state.history || []).length;
   const n = state.best_of;
   const games = (count) => `${count} game${count === 1 ? "" : "s"}`;
-  if (n === null || n === undefined) return `${state.rule_draft ? "Rule Draft" : state.quick ? "Quick Play" : "Play until you leave"} · ${games(played)} played`;
+  if (n === null || n === undefined) return `${LTM_QUEUES[state.ltm] ? LTM_QUEUES[state.ltm].name : state.rule_draft ? "Rule Draft" : state.quick ? "Quick Play" : "Play until you leave"} · ${games(played)} played`;
   if (n === 1) return "Single game";
   const points = state.series_mode === "points";
   const style = points ? `Lowest total over ${n} games` : `Best of ${n}`;

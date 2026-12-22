@@ -65,6 +65,8 @@ function rulesIcon(match) {
 function modeIcon(match) {
   if (match.tournament) return ["trophy.fill", "Tournament"];
   if (match.rated) return ["sparkles", "Ranked"];
+  const ltm = LTM_QUEUES[match.ltm];
+  if (ltm) return [ltm.symbol, ltm.name];
   if (match.rule_draft) return ["rectangle.stack.fill", "Rule Draft"];
   if (match.quick) return ["bolt.fill", "Quick Play"];
   if (match.local) return ["person.2.fill", "Pass &amp; Play"];
@@ -1611,7 +1613,8 @@ function puzzleIntroSheet(info) {
    off), a sheet says briefly what it is and how long it is here for, with a button to play
    it ("Play Puzzle Rush!") and a "Don't show again" switch (prefs.raceIntroHidden and
    prefs.draftIntroHidden, kept with the other settings). Its color is the limited-time
-   modes' dark blue, as their buttons are. */
+   modes' dark blue, as their buttons are. (Rule Bonanza's and Fog of War's are added from
+   LTM_QUEUES, below.) */
 const LTM_INTRO = {
   race: {
     name: "Puzzle Rush",
@@ -1896,6 +1899,99 @@ function paintDraftPill() {
   button?.classList.toggle("locked", !out.open);
 }
 if (typeof setInterval === "function") setInterval(paintDraftPill, 1000);
+
+/* ---------- Rule Bonanza and Fog of War: limited-time modes (see limited_modes.py) ----------
+   Quick Play's casual games with a twist: every rule on, or the other player's cards never
+   shown. Both are queued for as Quick Play is, and come and go as Rule Draft does, so what
+   the page knows of them is one table, by the key the server knows each by: its name and
+   symbol, what its button says under its name, its sheet's lines, what a match found says
+   it is, the toast on sitting down, and the setting that hides its sheet. */
+const LTM_QUEUES = {
+  bonanza: {
+    name: "Rule Bonanza",
+    symbol: "wand.and.stars",
+    sub: "Every rule, all at once",
+    // (how many rules there are is read off the rule list, so one added later is counted)
+    get lines() {
+      return [
+        "Casual games against another player, with every rule in the game switched on.",
+        `${catalog.length ? `All ${catalog.length} rules are` : "Every rule is"} in play from the first card. Nothing is at stake: play as many games as you like.`,
+      ];
+    },
+    offer: "Casual games · every rule",
+    toast: "Rule Bonanza · every rule is in play.",
+    pref: "bonanzaIntroHidden",
+  },
+  fog: {
+    name: "Fog of War",
+    symbol: "questionmark.circle.fill",
+    sub: "Their cards stay hidden",
+    lines: [
+      "Casual games against another player, on House rules, with one twist: you never see their cards.",
+      "Their hand stays under the fog until the game ends. Watch the discard pile, and count your own.",
+    ],
+    offer: "Casual games · their cards hidden",
+    toast: "Fog of War · your opponent's cards stay hidden until the game ends.",
+    pref: "fogIntroHidden",
+  },
+};
+for (const [key, ltm] of Object.entries(LTM_QUEUES))
+  LTM_INTRO[key] = {
+    name: ltm.name,
+    symbol: ltm.symbol,
+    pref: ltm.pref,
+    get lines() {
+      return ltm.lines;
+    },
+    left: () => ltmPillHtml(key),
+    window: () => ltmWindowNow(key),
+  };
+const ltmWins = {}; // each mode's {open, opens_in, closes_in, days, released}, as last told
+let ltmWinsAt = 0; // when that was, by this page's clock
+function ltmWindowsTold(windows) {
+  if (!windows || typeof windows !== "object") return;
+  for (const key of Object.keys(LTM_QUEUES)) ltmWins[key] = windows[key];
+  ltmWinsAt = performance.now();
+  paintLtmPills();
+}
+/** A mode as it stands now: {open, over, opensIn, closesIn} (seconds). Not told yet, or not
+ * released (only a debug server has it until then), it is taken to be gone: no button. */
+function ltmWindowNow(key) {
+  const win = ltmWins[key];
+  if (!win || win.released === false) return { open: false, over: true, opensIn: 0, closesIn: 0, days: 7 };
+  const gone = (performance.now() - ltmWinsAt) / 1000;
+  const opensIn = Math.max(0, win.opens_in - gone),
+    closesIn = Math.max(0, win.closes_in - gone);
+  return { open: opensIn <= 0 && closesIn > 0, over: closesIn <= 0, opensIn, closesIn, days: win.days || 7 };
+}
+/** How many are waiting in a mode's queue (none, while the page has no sign of the mode). */
+const ltmWaiting = (key) => (ltmWindowNow(key).over ? 0 : presenceState.ltm_queue_sizes?.[key] || 0);
+/** What the pill on a mode's button says (as the Puzzle Rush's does). */
+function ltmPillHtml(key) {
+  const out = ltmWindowNow(key);
+  if (out.opensIn > 0) return `${glyph("lock.fill", 12)}<span>${raceUnlockClock(out.opensIn)}</span>`;
+  const days = Math.min(out.days, Math.max(1, Math.ceil(out.closesIn / 86400)));
+  return `<span>${days} ${days === 1 ? "day" : "days"} left</span>`;
+}
+function paintLtmPills() {
+  for (const key of Object.keys(LTM_QUEUES)) {
+    const pill = typeof document === "object" && document.querySelector?.(`[data-ltm-pill="${key}"]`);
+    if (!pill) continue;
+    const out = ltmWindowNow(key);
+    const button = pill.closest?.(".race-mode");
+    if (out.over && button) {
+      button.remove();
+      continue;
+    }
+    const html = ltmPillHtml(key);
+    if (pill.dataset.html !== html) {
+      pill.dataset.html = html;
+      pill.innerHTML = html;
+    }
+    button?.classList.toggle("locked", !out.open);
+  }
+}
+if (typeof setInterval === "function") setInterval(paintLtmPills, 1000);
 let raceLobby = null, // the race being queued for, as last told (null: not in its queue)
   raceTimer = 0;
 /** Whether this player is in the queue for a race (not yet sat at a table for one). */
@@ -2164,6 +2260,9 @@ function startGameHtml() {
   const out = offlineNow();
   const needsSite = (color) => (out ? `${color} offline` : color);
   const playsHere = (color) => (out && !offlineReady() ? `${color} offline` : color);
+  // (Rule Bonanza and Fog of War: each while it is out, or about to be)
+  const ltmButton = ([key, ltm]) =>
+    ltmWindowNow(key).over ? "" : mode(`data-queue-toggle="${key}"`, `${needsSite("c-s5")} race-mode ltm-mode${ltmWindowNow(key).open ? "" : " locked"}`, ltm.symbol, ltm.name, queuedIn(key) ? e(queueLabel()) : ltm.sub, `<span class="flag-new race-limited c-p2" data-ltm-pill="${key}">${ltmPillHtml(key)}</span><span id="${key}-count" class="badge" hidden></span>`, `${key}-sub`);
   const label = startLabel();
   return `<div class="start-game${startOpen ? " open" : ""}" data-start-game>
     <div class="start-modes" id="start-modes" ${startOpen ? "" : "hidden"}>
@@ -2173,6 +2272,7 @@ function startGameHtml() {
       ${mode('data-queue-toggle="quick"', needsSite("c-s4"), "bolt.fill", "Quick Play", queuedIn("quick") ? e(queueLabel()) : QUICK_PLAY_SUB, `<span id="quick-count" class="badge" hidden></span>`, "quick-sub")}
       ${mode('data-nav="solo"', playsHere("c-p2"), "dumbbell.fill", "Play Solo", "")}
       ${mode("data-rule-puzzles", playsHere("c-p4"), "puzzlepiece.fill", "Play Puzzles", "")}
+      ${Object.entries(LTM_QUEUES).map(ltmButton).join("")}
       ${draftWindowNow().over ? "" : mode('data-queue-toggle="draft"', `${needsSite("c-s5")} race-mode draft-mode${draftWindowNow().open ? "" : " locked"}`, "rectangle.stack.fill", "Rule Draft", queuedIn("draft") ? e(queueLabel()) : DRAFT_SUB, `<span class="flag-new race-limited c-p2" data-draft-pill>${draftPillHtml()}</span><span id="draft-count" class="badge" hidden></span>`, "draft-sub")}
       ${raceWindowNow().over ? "" : mode("data-race-join", `${needsSite("c-s5")} race-mode${raceWindowNow().open ? "" : " locked"}`, "flag.pattern.checkered", "Puzzle Rush", raceSub(), `<span class="flag-new race-limited c-p2" data-race-pill>${racePillHtml()}</span><span id="race-count" class="badge" hidden></span>`, "race-sub")}
       ${document.documentElement.dataset?.debug !== undefined ? mode("data-debug-bots", needsSite("c-fw"), "ladybug.fill", "Debug Table", "You and seven bots") : ""}

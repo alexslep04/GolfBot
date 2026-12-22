@@ -845,7 +845,7 @@ let presenceState = {
   presenceBusy = false,
   queueMoves = 0, // the player's own comings and goings in the queues, as this page has made them (see adoptQueue)
   queueSizeSeen, // the queue's size at the last presence update (none before the first)
-  casualSizesSeen = null, // the casual queues' sizes then: {quick, draft, race} (see casualJoinedToast)
+  casualSizesSeen = null, // the casual queues' sizes then: {quick, draft, race, and each of LTM_QUEUES} (see casualJoinedToast)
   socialMode = null,
   socialSignature = "";
 const dismissedInvites = new Set();
@@ -866,7 +866,7 @@ function queueLabel() {
 }
 // the two queues: Ranked (a rated series of five) and Quick Play (casual games, one after
 // another, nothing at stake); a player waits in one at a time
-const QUEUE_NAMES = { ranked: "Ranked", quick: "Quick Play", race: "Puzzle Rush", draft: "Rule Draft" };
+const QUEUE_NAMES = { ranked: "Ranked", quick: "Quick Play", race: "Puzzle Rush", draft: "Rule Draft", ...Object.fromEntries(Object.entries(LTM_QUEUES).map(([key, ltm]) => [key, ltm.name])) };
 const QUICK_PLAY_SUB = "Nothing at stake!";
 const RANKED_SUB = "Play a series, gain MMR!";
 /** Which queue the player is in, or has a match offered from: "Ranked" or "Quick Play". */
@@ -883,11 +883,12 @@ function queueStartLabel() {
   const label = queueLabel();
   return label ? `${queueModeName()} · ${label}` : "";
 }
-/** How many are waiting to play: in both queues together, and for a Puzzle Rush to start. */
+/** How many are waiting to play: in every queue together, and for a Puzzle Rush to start. */
 function queueWaiting() {
-  return (presenceState.queue_size || 0) + (presenceState.quick_queue_size || 0) + (presenceState.draft_queue_size || 0) + (presenceState.race_waiting || 0);
+  const ltm = Object.keys(LTM_QUEUES).reduce((sum, key) => sum + ltmWaiting(key), 0);
+  return ltm + (presenceState.queue_size || 0) + (presenceState.quick_queue_size || 0) + (presenceState.draft_queue_size || 0) + (presenceState.race_waiting || 0);
 }
-/** Each queue's count, as the presence update tells it. */
+/** Each queue's count, as the presence update tells it (those of LTM_QUEUES come together, in ltm_queue_sizes). */
 const QUEUE_COUNTS = { ranked: "queue_size", quick: "quick_queue_size", draft: "draft_queue_size" };
 /**
  * The player's own move in the queues, shown at once: where they stand now (the server's answer
@@ -898,6 +899,7 @@ const QUEUE_COUNTS = { ranked: "queue_size", quick: "quick_queue_size", draft: "
 function adoptQueue(view, left = null) {
   queueMoves++;
   if (left && QUEUE_COUNTS[left]) presenceState[QUEUE_COUNTS[left]] = Math.max(0, (presenceState[QUEUE_COUNTS[left]] || 0) - 1);
+  if (left && LTM_QUEUES[left]) presenceState.ltm_queue_sizes = { ...presenceState.ltm_queue_sizes, [left]: Math.max(0, ltmWaiting(left) - 1) };
   const { counts, ...queue } = view || { status: "off" };
   if (counts) Object.assign(presenceState, counts);
   if (view) presenceState.queue = queue;
@@ -936,6 +938,12 @@ function renderHomeLive() {
   if (draftSub && typeof DRAFT_SUB === "string") draftSub.textContent = queuedIn("draft") ? queueLabel() : DRAFT_SUB;
   const drafters = presenceState.draft_queue_size || 0;
   setCount("draft-count", drafters, `${drafters} ${drafters === 1 ? "player" : "players"} waiting for Rule Draft`);
+  for (const [key, ltm] of Object.entries(LTM_QUEUES)) {
+    const ltmSub = document.getElementById(`${key}-sub`);
+    if (ltmSub) ltmSub.textContent = queuedIn(key) ? queueLabel() : ltm.sub;
+    const count = ltmWaiting(key);
+    setCount(`${key}-count`, count, `${count} ${count === 1 ? "player" : "players"} waiting for ${ltm.name}`);
+  }
   const ranked = presenceState.queue_size || 0;
   const quick = presenceState.quick_queue_size || 0;
   const waiting = queueWaiting();
@@ -1233,12 +1241,13 @@ window.addEventListener("resize", () => {
  */
 function queuePillHtml(queue, compact = false) {
   const offer = queue.status === "offer";
+  const casual = LTM_QUEUES[queue.mode]; // (Rule Bonanza or Fog of War: Quick Play's games too, drawn as Rule Draft's are)
   const draft = queue.mode === "draft";
   // (Rule Draft is Quick Play's games, with the rules drafted; a limited-time mode, as Puzzle
   // Rush is, its pill is Puzzle Rush's, in the same dark blue)
-  const quick = queue.mode === "quick" || draft;
+  const quick = queue.mode === "quick" || draft || !!casual;
   const race = queue.mode === "race";
-  const ltm = race || draft;
+  const ltm = race || draft || !!casual;
   const name = queueModeName(queue);
   // (each queue's pill in the color of its button in Start a Game: Ranked's yellow, Quick Play's
   // orange, the limited-time modes' dark blue)
@@ -1247,16 +1256,16 @@ function queuePillHtml(queue, compact = false) {
   const leave = `<button type="button" class="act side-act queue-leave" ${race ? "data-race-leave" : "data-queue-leave"} aria-label="Leave the ${name} queue"><span class="act-ico">${icon("rectangle.portrait.and.arrow.right", 24, { sw: 3.4 })}</span><span class="side-label">Leave</span></button>`;
   if (offer && !compact) {
     // (a Quick Play match: casual games for as long as you both like, rather than a series)
-    const length = draft ? "Casual games · rules drafted" : quick ? "Casual games · nothing at stake" : matchLength(queue.lobby || { best_of: 5, series_mode: "points" });
+    const length = casual ? casual.offer : draft ? "Casual games · rules drafted" : quick ? "Casual games · nothing at stake" : matchLength(queue.lobby || { best_of: 5, series_mode: "points" });
     const style = `${e(length)}${queue.lobby?.house_rules ? " · House rules" : ""}`;
     // Decline takes Leave's place (and keeps you in the queue); Accept hangs below the pill
     const decline = `<button type="button" class="act side-act queue-leave queue-decline" data-queue-reply="decline" aria-label="Decline this match and keep looking"><span class="act-ico">${icon("xmark.circle.fill", 24, { sw: 3.4 })}</span><span class="side-label">Decline</span></button>`;
     // a sparkle either side of the words, the second one mirrored (Quick Play's are bolts)
-    const sparkle = (mirror) => icon(draft ? "rectangle.stack.fill" : quick ? "bolt.fill" : "sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
+    const sparkle = (mirror) => icon(casual ? casual.symbol : draft ? "rectangle.stack.fill" : quick ? "bolt.fill" : "sparkles", 24, { idle: false, sw: 3.4, cls: mirror ? "mirrored" : "" });
     const accept = queue.accepted
       ? `<button type="button" class="btn ${color} queue-accept" disabled>${sparkle(false)}<span>Waiting for ${e(queue.opponent)}…</span>${sparkle(true)}</button>`
       : `<button type="button" class="btn ${color} queue-accept" data-queue-reply="accept">${sparkle(false)}<span>${padTag("y")}Accept</span>${sparkle(true)}</button>`;
-    return `<div class="queue-pill offer open${tint}" role="dialog" aria-label="${draft ? "Rule Draft" : quick ? "Quick Play" : "Classic"} match found"><div class="queue-offer-row"><span class="queue-text"><b>Match found!</b><small>vs <span class="queue-who">${e(queue.opponent)}</span><br>${style}</small></span>${decline}</div>${accept}</div>`;
+    return `<div class="queue-pill offer open${tint}" role="dialog" aria-label="${casual ? casual.name : draft ? "Rule Draft" : quick ? "Quick Play" : "Classic"} match found"><div class="queue-offer-row"><span class="queue-text"><b>Match found!</b><small>vs <span class="queue-who">${e(queue.opponent)}</span><br>${style}</small></span>${decline}</div>${accept}</div>`;
   }
   const status = offer ? "Match found!" : "In queue";
   return `<div class="queue-pill${offer ? " offer" : ""}${tint}"><span class="queue-info" role="status" aria-label="${name}: ${status}"><span class="queue-text"><b>${name}</b><small>${status}</small></span></span>${leave}</div>`;
@@ -1341,7 +1350,7 @@ async function enterQueueMatch() {
     closeSocial();
     renderQueueBanner();
     enterRoom(next);
-    toast(next.rule_draft ? "Rule Draft · draft your rules before each game." : next.quick ? "Quick Play · casual games, one after another. Leave whenever you like." : "Classic match · 5 games, lowest total score.");
+    toast(LTM_QUEUES[next.ltm] ? LTM_QUEUES[next.ltm].toast : next.rule_draft ? "Rule Draft · draft your rules before each game." : next.quick ? "Quick Play · casual games, one after another. Leave whenever you like." : "Classic match · 5 games, lowest total score.");
   } finally {
     queueEntering = false;
   }
@@ -1526,12 +1535,12 @@ async function pollPresence() {
     if (stale) {
       seen.queue = presenceState.queue;
       seen.race = presenceState.race;
-      for (const key of [...Object.values(QUEUE_COUNTS), "race_waiting"]) seen[key] = presenceState[key];
+      for (const key of [...Object.values(QUEUE_COUNTS), "race_waiting", "ltm_queue_sizes"]) seen[key] = presenceState[key];
     }
     presenceState = seen;
     queueSizeSeen = presenceState.queue_size;
     if (queued !== undefined && queueSizeSeen > queued) queueJoinedToast();
-    casualSizesSeen = { quick: presenceState.quick_queue_size, draft: presenceState.draft_queue_size, race: presenceState.race_waiting };
+    casualSizesSeen = { quick: presenceState.quick_queue_size, draft: presenceState.draft_queue_size, race: presenceState.race_waiting, ...presenceState.ltm_queue_sizes };
     if (casualBefore) casualJoinedToast(casualBefore, casualSizesSeen);
     // a display name changed on another device follows you here
     if (session.account && presenceState.username && presenceState.username !== session.username)
@@ -1540,6 +1549,7 @@ async function pollPresence() {
     notesTold(presenceState.notifications_unread || 0, notesAsked);
     if (typeof raceWindowTold === "function") raceWindowTold(presenceState.race_window);
     if (typeof draftWindowTold === "function") draftWindowTold(presenceState.draft_window);
+    if (typeof ltmWindowsTold === "function") ltmWindowsTold(presenceState.ltm_windows);
     // a tournament match that is ready takes its players to their table
     await followTournament();
     // (a Puzzle Rush waited for from before this page was opened, or one that has started)
@@ -1573,7 +1583,7 @@ async function pollPresence() {
   }
 }
 /**
- * The casual queues' notifications (Quick Play, Rule Draft, Puzzle Rush), with Golf open:
+ * The casual queues' notifications (Quick Play and the limited-time modes), with Golf open:
  * a toast when one of them grows, as Ranked's has (see queueJoinedToast); the first that
  * grew, if more than one did at once.
  */
@@ -1581,12 +1591,14 @@ const CASUAL_TOASTS = {
   quick: "Someone joined Quick Play. Tap Quick Play to play them.",
   draft: "Someone joined Rule Draft. Tap Rule Draft to play them.",
   race: "Someone is waiting for a Puzzle Rush. Tap Puzzle Rush to race them.",
+  ...Object.fromEntries(Object.entries(LTM_QUEUES).map(([key, ltm]) => [key, `Someone joined ${ltm.name}. Tap ${ltm.name} to play them.`])),
 };
 function casualJoinedToast(before, after) {
   if (!alertsWanted(prefs).casual || document.visibilityState !== "visible") return;
   if (presenceState.queue?.status !== "off" || (typeof raceWaiting === "function" && raceWaiting())) return;
   if (page === "room" && state && !state.solo && state.status !== "closed") return;
-  const grew = Object.keys(CASUAL_TOASTS).find((mode) => (after[mode] || 0) > (before[mode] || 0));
+  // (a limited-time mode the page has no sign of is not spoken of)
+  const grew = Object.keys(CASUAL_TOASTS).find((mode) => !(LTM_QUEUES[mode] && ltmWindowNow(mode).over) && (after[mode] || 0) > (before[mode] || 0));
   if (grew) toast(CASUAL_TOASTS[grew]);
 }
 /** Ranked queue notifications, with Golf open: a toast when someone joins the
@@ -5179,6 +5191,9 @@ document.addEventListener("click", async (event) => {
       const mode = data.queueToggle || "ranked";
       // (Rule Draft, a limited-time mode: before it is out, its sheet says what it is and how long
       // there is to go; once it has gone, so said)
+      // (Rule Bonanza and Fog of War: the same)
+      if (LTM_QUEUES[mode] && !queuedIn(mode) && !ltmWindowNow(mode).open)
+        return ltmWindowNow(mode).over ? toast(`${LTM_QUEUES[mode].name} has ended.`) : ltmIntroSheet(mode);
       if (mode === "draft" && !queuedIn(mode) && typeof draftWindowNow === "function" && !draftWindowNow().open) {
         const out = draftWindowNow();
         return out.over ? toast("Rule Draft has ended.") : ltmIntroSheet("draft");
@@ -5746,6 +5761,7 @@ function bootData() {
     // (the Puzzle Rush, a limited-time mode: when it is released, and when it goes)
     if (typeof raceWindowTold === "function") raceWindowTold(session.race_window);
     if (typeof draftWindowTold === "function") draftWindowTold(session.draft_window);
+    if (typeof ltmWindowsTold === "function") ltmWindowsTold(session.ltm_windows);
     try {
       // signed in, the account's saved display name wins; otherwise this device's
       if (session.account?.display_name) saveName(session.account.display_name);

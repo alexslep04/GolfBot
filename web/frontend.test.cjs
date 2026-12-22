@@ -3633,3 +3633,40 @@ test('a card burning burns over the table, out of its slot: nothing the slot doe
   assert.match(burn,/ghost\.style\.clipPath = ghost\.style\.webkitClipPath = /);
   assert.doesNotMatch(burn,/maskImage|toDataURL/);
 });
+
+// Rule Bonanza and Fog of War: limited-time modes queued for as Quick Play is (limited_modes.py)
+test('Rule Bonanza and Fog of War each have a button in Start a Game, locked until out, gone when not released',()=>{
+  const h=harness();
+  h.run('startOpen=true;presenceState.queue={status:"off"};presenceState.ltm_queue_sizes={bonanza:2,fog:1}');
+  const open={open:true,opens_in:0,closes_in:3*86400+5,days:7,released:true};
+  h.run(`ltmWindowsTold(${JSON.stringify({bonanza:open,fog:open})})`);
+  const html=h.run('startGameHtml()');
+  assert.match(html,/class="btn c-s5 race-mode ltm-mode start-mode" data-queue-toggle="bonanza">[^]*?Rule Bonanza<span class="sub" id="bonanza-sub">Every rule, all at once<\/span>[^]*?data-ltm-pill="bonanza"><span>4 days left<\/span>/);
+  assert.match(html,/data-queue-toggle="fog">[^]*?Fog of War<span class="sub" id="fog-sub">Their cards stay hidden<\/span>[^]*?data-ltm-pill="fog"><span>4 days left<\/span>/);
+  assert.equal(h.run('queueWaiting()'),3);
+  // (before it is out: there, but locked, with the time to go)
+  h.run(`ltmWindowsTold(${JSON.stringify({bonanza:{open:false,opens_in:3700,closes_in:3700+7*86400,days:7,released:true},fog:open})})`);
+  assert.match(h.run('startGameHtml()'),/race-mode ltm-mode locked start-mode" data-queue-toggle="bonanza">[^]*?data-ltm-pill="bonanza"><svg[^]*?<span>01:01:40<\/span>/);
+  // (not released: no sign of either, as before anything is told)
+  const closed={open:false,opens_in:0,closes_in:0,days:7,released:false};
+  h.run(`ltmWindowsTold(${JSON.stringify({bonanza:closed,fog:closed})})`);
+  assert.doesNotMatch(h.run('startGameHtml()'),/Rule Bonanza|Fog of War/);
+  assert.doesNotMatch(harness().run('startOpen=true;presenceState.queue={status:"off"};startGameHtml()'),/Rule Bonanza|Fog of War/);
+});
+
+test('their queue pills, offers, intro sheets and labels',()=>{
+  const h=harness();
+  assert.match(h.run('queuePillHtml({status:"waiting",mode:"bonanza"})'),/^<div class="queue-pill race">[^]*<b>Rule Bonanza<\/b>/);
+  assert.match(h.run('queuePillHtml({status:"waiting",mode:"fog"})'),/^<div class="queue-pill race">[^]*<b>Fog of War<\/b>/);
+  const offer=(mode,house)=>h.run(`queuePillHtml({status:"offer",mode:"${mode}",opponent:"Bo",accepted:false,lobby:{best_of:null,series_mode:"points",house_rules:${house}}})`);
+  assert.match(offer('bonanza',false),/aria-label="Rule Bonanza match found"/);assert.match(offer('bonanza',false),/Casual games · every rule</);
+  assert.match(offer('fog',true),/aria-label="Fog of War match found"/);assert.match(offer('fog',true),/Casual games · their cards hidden · House rules/);
+  assert.match(offer('fog',true),/class="btn c-s5 queue-accept"/);
+  // (what the page's own scripts return is compared as JSON: their arrays are another realm's)
+  const json=(code)=>h.run(`JSON.stringify(${code})`);
+  assert.equal(json('[modeIcon({quick:true,ltm:"bonanza"}),modeIcon({quick:true,ltm:"fog"}),modeIcon({quick:true})]'),
+    JSON.stringify([['wand.and.stars','Rule Bonanza'],['questionmark.circle.fill','Fog of War'],['bolt.fill','Quick Play']]));
+  assert.equal(json('[ltmIntroWanted("bonanza"),ltmIntroWanted("fog")]'),'[true,true]');
+  assert.equal(json('[LTM_INTRO.bonanza.pref,LTM_INTRO.fog.pref,prefs.bonanzaIntroHidden,prefs.fogIntroHidden]'),'["bonanzaIntroHidden","fogIntroHidden",false,false]');
+  assert.equal(h.run('LTM_INTRO.fog.lines[0]'),'Casual games against another player, on House rules, with one twist: you never see their cards.');
+});
