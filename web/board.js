@@ -1324,6 +1324,7 @@ const FOG_LIFT_MS = 800; // (how long the smoke takes to clear: fog-lift in styl
 /** The middle of the other hand: a card's place there, seen only as the smoke takes in what lands on it. */
 function fogMiddle() {
   const hand = board.el.querySelector("[data-hand='opp']");
+  hand.classList.add("fog-hand");
   hand.insertAdjacentHTML("beforeend", `<span class="fog-middle" aria-hidden="true"><span class="card"><span class="card-flip">${faceHtml(null)}</span></span></span>`);
   return hand.lastElementChild;
 }
@@ -1431,6 +1432,9 @@ function syncCards(prev, view) {
   // (one of the other hand's places you have just swapped with, by a drop or a staged move)
   const moved = fogged && !drop && board.el.querySelector("[data-hand='opp'] .slot.dragging");
   const placed = !fogged ? null : drop ? [drop.key, drop.to].find((key) => key && inOpp(key)) : moved ? refKey(JSON.parse(moved.dataset.ref)) : null;
+  // (whether a card went into that hand and one came out of it: only the move line tells that from
+  // a drawn card thrown away, or the two piles' top cards traded by a bonus swap)
+  const theySwapped = fogged && / swapped (a card|\S+ for \S+)\.$/.test(state.game.last_move || "");
   // (the hand cards a card can be seen to go to)
   const seenKeys = fogged ? handKeys.filter((key) => !inOpp(key)) : handKeys;
   const handled = new Set();
@@ -1448,8 +1452,8 @@ function syncCards(prev, view) {
       handled.add(target);
       if (discardChanged)
         fly(target, "discard:", after["discard:"].card, before[target].key !== "X", 60);
-    } else if (held.key === "X" && discardChanged && / swapped (a card|\S+ for \S+)\.$/.test(state.game.last_move)) {
-      // (their drawn card, kept: only the move line tells that from one thrown away)
+    } else if (held.key === "X" && discardChanged && theySwapped) {
+      // (their drawn card, kept)
       flyFog(poses["held:"], null, after["discard:"].card);
     } else if (discardChanged) fly("held:", "discard:", after["discard:"].card, held.key !== "X");
   } else if (discardChanged && discard.key) {
@@ -1465,7 +1469,7 @@ function syncCards(prev, view) {
       fly("discard:", placed, discard.card, true);
       fly(placed, "discard:", after["discard:"].card, false, 60);
       handled.add(placed);
-    } else if (fogged && after["discard:"].key) flyFog(poses["discard:"], discard.card, after["discard:"].card);
+    } else if (theySwapped && after["discard:"].key) flyFog(poses["discard:"], discard.card, after["discard:"].card);
     else popSlot(board.slots.get("discard:"));
   } else if (discardChanged && after["discard:"].key && !held.key && !after["held:"].key) {
     // the first discard, turned over from the go-fish pile to start play (the Tutorial's)

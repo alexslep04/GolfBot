@@ -3705,3 +3705,94 @@ test('Fog of War: a fogged place says so, and the tags and rules sheet of a hidd
   assert.doesNotMatch(sheet,/Active score|Face-up cards|rules in play|rule-state|null|NaN|undefined/);
   assert.match(h.run('rulesSheet(0)'),/0 rules in play · House rules[^]*Active score<\/span><b>0 pts/);
 });
+
+/** A Fog of War table whose cards' moves are written down, not played (motion.js is not in this harness):
+ *  `go(change)` changes the game, brings the table up to date, and returns what moved, from where to where. */
+function fogTable({reduced=false}={}){
+  const h=harness(), {context}=h, moves=[], timers=[];
+  const fake=(name,ref)=>{
+    const classes=new Set();
+    return {name,dataset:{ref:JSON.stringify(ref)},attributes:{},innerHTML:'',isConnected:true,remove(){this.isConnected=false;},
+      classList:{add:(...c)=>c.forEach(one=>classes.add(one)),remove:(...c)=>c.forEach(one=>classes.delete(one)),contains:c=>classes.has(c),
+        toggle:(c,on)=>{on?classes.add(c):classes.delete(c);}},
+      setAttribute(key,value){this.attributes[key]=value;},insertAdjacentHTML(){},querySelector:key=>key===".card-flip"?{innerHTML:''}:null};
+  };
+  const hand=fake('hand',null), slots=new Map();
+  hand.insertAdjacentHTML=()=>{hand.lastElementChild=fake('middle',null);};
+  for(const seat of [0,1]) for(let i=0;i<6;i++) slots.set(`${seat}:${i}`,fake(`${seat}:${i}`,[seat,i]));
+  for(const pile of ['draw','under','held','discard']) slots.set(`${pile}:`,fake(pile,[pile,null]));
+  Object.assign(context,{reducedMotion:{matches:reduced},cancelFlights(){},poseOf:slot=>slot.name,setTimeout:(fn,ms)=>timers.push({fn,ms}),
+    flyCard:({from,to,faceFrom,faceTo,onLand})=>{moves.push(`${from}>${to.name} ${faceFrom?'up':'down'}>${faceTo?'up':'down'}`);onLand?.();},
+    popSlot:slot=>moves.push(`pop ${slot.name}`),flipSlot:(slot,up,delay=0)=>moves.push(`flip ${slot.name} ${delay}`),
+    motionFor:slot=>({values:{},reset(){},to({face}){moves.push(`hold ${slot.name} ${face}`);}}),
+    testSlots:slots,testBoard:{isConnected:true,querySelectorAll:()=>[],
+      querySelector:key=>key==="[data-hand='opp']"?hand:key==="[data-hand='opp'] .slot.dragging"?[...slots.values()].find(slot=>slot.name.startsWith('1:')&&slot.classList.contains('dragging'))||null:null}});
+  const card=(label,suit)=>({rank:5,label,suit,points:5});
+  const hidden=(fog)=>Array.from({length:6},()=>({visible:false,card:null,...(fog?{fog:true}:{})}));
+  context.testState={id:'r',round:1,viewer:0,names:['A','B'],avatars:[null,null],skins:[{},{}],ltm:'fog',quick:true,status:'playing',
+    game:{fog:true,phase:'choose',current:1,turns:4,turn_order:[0,1],players:[hidden(false),hidden(true)],discard:card('3','H'),held:null,held_hidden:false,draw_count:30,last_move:''}};
+  h.run('state=testState;board.el=testBoard;board.slots=testSlots;board.view=boardView();');
+  const go=change=>{moves.length=0;change(context.testState.game);h.run('{const view=boardView();syncCards(board.view,view);board.view=view;}');return [...moves];};
+  return {h,go,hand,slots,timers,card};
+}
+
+test('Fog of War: a discard that changed without a swap is not said to have gone through their hand',()=>{
+  // (a bonus swap of the two piles, theirs or yours; and lines that say nothing of a swap)
+  for(const line of ['B used a bonus swap.','A used a bonus swap.','B took their turn.','A move was made.','B discarded 7S.']){
+    const t=fogTable();
+    assert.deepEqual(t.go(g=>{g.discard=t.card('7','S');g.last_move=line;}),['pop discard'],line);
+    assert.equal(t.hand.lastElementChild,undefined,line);
+  }
+});
+
+test('Fog of War: what they keep goes into the middle of their hand, what they throw away comes from where it was',()=>{
+  const t=fogTable();
+  assert.deepEqual(t.go(g=>{g.held_hidden=true;}),['draw>held down>down']);
+  assert.deepEqual(t.go(g=>{g.held_hidden=false;g.discard=t.card('7','S');g.last_move='B swapped a card.';}),['held>middle down>down','middle>discard down>up']);
+  // (it sinks into the smoke, then is gone)
+  const middle=t.hand.lastElementChild;
+  assert.ok(middle.classList.contains('sinking'));
+  t.timers.forEach(({fn})=>fn());
+  assert.equal(middle.isConnected,false);
+  // (the drawn card thrown away, and one whose line is not known: neither goes near their hand)
+  for(const line of ['B discarded 8S.','A move was made.']){
+    const u=fogTable();
+    u.go(g=>{g.held_hidden=true;});
+    assert.deepEqual(u.go(g=>{g.held_hidden=false;g.discard=u.card('8','S');g.last_move=line;}),['held>discard down>up'],line);
+  }
+  // (the top discard taken: seen going in, face up)
+  const v=fogTable();
+  assert.deepEqual(v.go(g=>{g.discard=v.card('9','C');g.last_move='B swapped a card.';}),['discard>middle up>down','middle>discard down>up']);
+});
+
+test('Fog of War: your own bonus swap with one of their places goes to that place',()=>{
+  // (staged, then confirmed: the place is still held over the pile)
+  const t=fogTable();
+  t.slots.get('1:4').classList.add('dragging');
+  assert.deepEqual(t.go(g=>{g.discard=t.card('7','S');g.last_move='A used a bonus swap.';}),['discard>1:4 up>down','1:4>discard down>up']);
+  // (dropped, with no Confirm: either way round)
+  for(const [key,to] of [['1:2','discard:'],['discard:','1:2']]){
+    const u=fogTable();
+    u.h.run(`board.pendingDrop={key:"${key}",to:"${to}",pose:"dropped"}`);
+    const [into,out]=u.go(g=>{g.discard=u.card('7','S');g.last_move='A used a bonus swap.';});
+    assert.match(into,/>1:2 up>down$/);assert.match(out,/>discard down>up$/);
+  }
+});
+
+test('Fog of War: the smoke clears at the reveal, once, and their cards then turn over',()=>{
+  const reveal=t=>g=>{g.fog=false;g.phase='over';g.players[1]=['2','4','6','8','10','K'].map(label=>({visible:true,card:t.card(label,'C')}));};
+  const t=fogTable();
+  const moves=t.go(reveal(t));
+  assert.ok(t.hand.classList.contains('fog-lifting'));
+  assert.deepEqual(moves,[0,1,2,3,4,5].flatMap(i=>[`flip 1:${i} ${800+i*70}`,`hold 1:${i} 180`]));
+  assert.deepEqual(t.timers.map(({ms})=>ms),[800]);
+  t.timers[0].fn();
+  assert.ok(!t.hand.classList.contains('fog-lifting'));
+  // (the same table told again)
+  assert.deepEqual(t.go(()=>{}),[]);
+  assert.ok(!t.hand.classList.contains('fog-lifting'));assert.equal(t.timers.length,1);
+  // (reduced motion: at once)
+  const still=fogTable({reduced:true});
+  assert.deepEqual(still.go(reveal(still)),[0,1,2,3,4,5].map(i=>`flip 1:${i} ${i*70}`));
+  assert.ok(!still.hand.classList.contains('fog-lifting'));assert.equal(still.timers.length,0);
+});

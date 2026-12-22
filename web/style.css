@@ -12276,7 +12276,7 @@ button.st-status.st-watch:active {
 }
 /* The middle of the other hand, where a card goes in under the fog (flyFog in board.js): what
    lands there is seen for a moment, sinking into the smoke */
-.hand[data-hand="opp"] {
+.hand.fog-hand {
   position: relative;
 }
 .fog-middle {
