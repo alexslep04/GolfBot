@@ -813,7 +813,7 @@ function boardView() {
   table["held:"] = { key: g.held ? cardKey(g.held) : g.held_hidden ? "X" : "", card: g.held, skin: tableSkin(g.held, g.current) };
   table["draw:"] = { key: g.draw_count > 0 ? "X" : "", card: null };
   table["under:"] = { key: g.draw_count > 1 ? "X" : "", card: null };
-  return { id: state.id, round: state.round, me, opp, table, phase: g.phase };
+  return { id: state.id, round: state.round, me, opp, table, phase: g.phase, draws: g.draw_count };
 }
 function applySlot(slot, entry, ref) {
   const key = entry.key;
@@ -1469,8 +1469,12 @@ function syncCards(prev, view) {
       fly("discard:", placed, discard.card, true);
       fly(placed, "discard:", after["discard:"].card, false, 60);
       handled.add(placed);
-    } else if (theySwapped && after["discard:"].key) flyFog(poses["discard:"], discard.card, after["discard:"].card);
-    else popSlot(board.slots.get("discard:"));
+    } else if (theySwapped && after["discard:"].key) {
+      // (the top discard taken, or, the go-fish pile's count having changed, a card drawn and
+      // kept in one go: seen as one move by a page that was away for the draw)
+      const drew = prev.draws !== view.draws;
+      flyFog(poses[drew ? "draw:" : "discard:"], drew ? null : discard.card, after["discard:"].card);
+    } else popSlot(board.slots.get("discard:"));
   } else if (discardChanged && after["discard:"].key && !held.key && !after["held:"].key) {
     // the first discard, turned over from the go-fish pile to start play (the Tutorial's)
     fly("draw:", "discard:", after["discard:"].card, false);

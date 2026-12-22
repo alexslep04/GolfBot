@@ -3763,6 +3763,11 @@ test('Fog of War: what they keep goes into the middle of their hand, what they t
   // (the top discard taken: seen going in, face up)
   const v=fogTable();
   assert.deepEqual(v.go(g=>{g.discard=v.card('9','C');g.last_move='B swapped a card.';}),['discard>middle up>down','middle>discard down>up']);
+  // (drawn and kept since this page last heard: the go-fish pile is a card down, or was made up again)
+  for(const count of [29,41]){
+    const w=fogTable();
+    assert.deepEqual(w.go(g=>{g.discard=w.card('9','C');g.draw_count=count;g.last_move='B swapped a card.';}),['draw>middle down>down','middle>discard down>up'],String(count));
+  }
 });
 
 test('Fog of War: your own bonus swap with one of their places goes to that place',()=>{
