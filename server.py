@@ -530,6 +530,16 @@ class Room:
         return bool(self.show_odds or (self.solo and not self.puzzle))
 
     @property
+    def fog(self):
+        """Whether this is a Fog of War table."""
+        return self.ltm == "fog"
+
+    @property
+    def fogged(self):
+        """Whether the fog is down: a Fog of War game in play, its hands not yet turned up for scoring."""
+        return self.fog and self.game is not None and self.game.phase != "over" and not self.game.scoring_reveal
+
+    @property
     def counts_streak(self):
         """Practice, with any rules, builds the streak the Solo leaderboard ranks."""
         return self.practice
@@ -1367,6 +1377,39 @@ def score_view(game):
     }
 
 
+def fog_view(game, viewer):
+    """Fog of War: a copy of the game as `viewer` may know it, every other seat's cards face
+    down and their Angel numbers unearned (viewer None: every seat's). What a seat is shown is
+    read off this copy, so nothing on it can come from a hidden hand."""
+    seen = copy(game)
+    # (new slots: the copy shares the game's own, which must stay as they are)
+    seen.players = [layout if p == viewer else [Slot(slot.card, False) for slot in layout]
+                    for p, layout in enumerate(game.players)]
+    seen.angels_earned = [earned if p == viewer else set() for p, earned in enumerate(game.angels_earned)]
+    return seen
+
+
+# what a seat under the fog has for each per-seat value sent
+FOG_BLANKS = {"scores": None, "base_scores": None, "effect_totals": None, "face_values": None,
+              "effects": [], "modifier_counts": 0, "rule_previews": {}}
+
+
+def fog_values(values, viewer):
+    """`values` (lists with an entry for each seat) with every seat's but the viewer's blank.
+    (The masked copy is not enough by itself: the Poisoned Card is read off who went out.)"""
+    return {key: [value if p == viewer else FOG_BLANKS[key] for p, value in enumerate(seats)]
+            for key, seats in values.items()}
+
+
+def fog_move(line, viewer, names):
+    """The move line under the fog: another seat's move without the cards of their hand it names."""
+    move = re.match(r'^Player (\d+) (swapped|filled|revealed) ', line)
+    if not move or int(move[1]) - 1 == viewer:
+        return None
+    name = names[int(move[1]) - 1]
+    return f"{name} flipped a card and ended the turn." if move[2] == "revealed" else f"{name} swapped a card."
+
+
 def bot_reaction(room, game, before):
     """The emote Golfbot answers an upset with, if it reacts at all.
 
@@ -1464,7 +1507,8 @@ def spectator_odds(room):
     estimate, until the new one is ready (refresh_odds sends it on)."""
     game = room.game
     if (game is None or room.status != "playing" or game.phase == "over" or room.odds_game is not game
-            or not room.shows_odds):  # the host can turn these off
+            or not room.shows_odds  # the host can turn these off
+            or room.fogged):  # (worked out from both hands)
         return None
     return room.odds
 
@@ -1536,7 +1580,9 @@ def snapshot(room, token, watch=False):
              "history": room.history, "champion": room.champion,
              # (a table that closed after its series was decided still shows that result)
              "series_complete": room.series_complete,
-             "points": room.points, "timeline": room.timeline,
+             "points": room.points,
+             # (under the fog, none: your own line on it carries the other hand's effects)
+             "timeline": [] if room.fogged else room.timeline,
              # who is in each seat, for opening their stats from the table
              "player_ids": [(profile or {}).get("id") for profile in room.participants],
              # each seat's custom card designs (Your Deck), to draw their cards in
@@ -1633,6 +1679,21 @@ def snapshot(room, token, watch=False):
         last_move = room.names[0] + last_move[3:]
     elif last_move.startswith("Opponent "):
         last_move = room.names[1] + last_move[8:]
+    # Fog of War: until the hands are turned up, everything shown is read off a copy with the
+    # other hand masked (what is legal, and everything saved, is still the real game's)
+    fogged, me = room.fogged, None if watch else viewer
+    shown = fog_view(game, me) if fogged else game
+    if fogged:
+        last_move = fog_move(game.last_move, me, room.names) or last_move
+    values = {
+        "scores": [shown.score(p, game.phase != "over") for p in range(game.player_count)],
+        # Plain card points (matching columns cancel, no optional rules), from the cards anyone can see.
+        # effect_totals minus this is what the rules in play have done to each hand.
+        "base_scores": [column_score(layout, Rules(), game.phase != "over") for layout in shown.players],
+        **score_view(shown),
+        "rule_previews": rule_preview_data(shown),
+    }
+    held_hidden = bool(fogged and game.held_card and game.current != me)
     undealt = room.tutorial and game.phase == "setup"
     locked = game._locked()
     # (what this seat has peeked at: never shown to anyone watching)
@@ -1647,8 +1708,11 @@ def snapshot(room, token, watch=False):
         # how many turns away each seat's next turn is (big tables: "Up in 3")
         "up_in": game.up_in,
         # (a burned card's empty place is sent face down with no card, marked burned; a card
-        # locked in place is marked locked; a face-down card you have peeked at, you are shown)
-        "players": [[{"visible": slot.visible and not slot.card.burned,
+        # locked in place is marked locked; a face-down card you have peeked at, you are shown;
+        # under the fog another seat's places are all alike, whatever is in them)
+        "fog": fogged,
+        "players": [[{"visible": False, "card": None, "fog": True} if fogged and player != me else
+                     {"visible": slot.visible and not slot.card.burned,
                       "card": card_view(slot.card) if slot.visible and not slot.card.burned else None,
                       **({"burned": True} if slot.card.burned else {}),
                       **({"locked": True} if (player, index) in locked else {}),
@@ -1656,7 +1720,7 @@ def snapshot(room, token, watch=False):
                      for index, slot in enumerate(layout)] for player, layout in enumerate(game.players)],
         "discard_locked": ("discard", None) in locked,
         # (the latest burn: where it was, and a count that goes up with each, for the table to show it burning)
-        "last_burn": getattr(game, "last_burn", None),
+        "last_burn": None if fogged else getattr(game, "last_burn", None),
         # (an ability in use: whose, what kind, how many picks are left, and Socialism's other player)
         "ability": ({key: game.ability[key] for key in ("kind", "player", "left", "target") if key in game.ability}
                     if game.phase in ABILITY_PHASES and getattr(game, "ability", None) else None),
@@ -1664,20 +1728,16 @@ def snapshot(room, token, watch=False):
         # tutorial_match_discard: until then the pile is empty and the card still on the go-fish
         # pile, so the table sees it turned over to start play, not one card become another)
         "draw_count": len(game.draw_pile) + undealt, "discard": None if undealt or not game.discard_pile else card_view(game.discard_pile[-1]),
-        "held": card_view(game.held_card) if game.held_card else None,
+        "held": card_view(game.held_card) if game.held_card and not held_hidden else None,
+        "held_hidden": held_hidden,
         # (whose design the top discard wears: who put it there)
         "discard_owner": getattr(game, "discard_owner", None),
-        "scores": [game.score(p, game.phase != "over") for p in range(game.player_count)],
-        # Plain card points (matching columns cancel, no optional rules), from the cards anyone can see.
-        # effect_totals minus this is what the rules in play have done to each hand.
-        "base_scores": [column_score(layout, Rules(), game.phase != "over") for layout in game.players],
-        **score_view(game),
-        "rule_previews": rule_preview_data(game),
+        **(fog_values(values, me) if fogged else values),
         # part of the score preview, so a host who turns that off turns this off too
-        "near_rules": one_move_rules(game, viewer) if not watch and room.shows_previews and room.status == "playing" else [],
+        "near_rules": one_move_rules(shown, viewer) if not watch and room.shows_previews and room.status == "playing" else [],
         "legal": legal, "last_move": last_move,
         "guess_target": game.guess_pending["target"] if game.phase == "guess" else None,
-        "last_guess": getattr(game, "last_guess", None),
+        "last_guess": None if fogged else getattr(game, "last_guess", None),
         "table_refs": game.table_refs() if legal["bonus"] else [],
     }
     return state
@@ -2187,13 +2247,19 @@ def preview_move(room, token, move):
     elif move.action == "swap" and game.phase in ("bonus", "guess_trade"):
         if len(move.refs) != 2:
             raise HTTPException(422, "Select two different cards.")
-        after = game.preview(refs=[parse_ref(ref) for ref in move.refs])
+        refs = [parse_ref(ref) for ref in move.refs]
+        if room.fogged and any(owner not in ("draw", "discard", seat) for owner, _ in refs):
+            raise HTTPException(403, "A swap with a hidden card can't be previewed.")
+        after = game.preview(refs=refs)
     elif move.action == "swap" and move.index is not None:
         after = game.preview(index=move.index)
     else:
         raise HTTPException(422, "Only a swap or a discard can be previewed.")
-    return {"version": room.version, **score_view(after),
-            "face_values": [sum(slot.card.base_points for slot in layout if slot.visible) for layout in after.players]}
+    if room.fogged:
+        after = fog_view(after, seat)
+    values = {**score_view(after),
+              "face_values": [sum(slot.card.base_points for slot in layout if slot.visible) for layout in after.players]}
+    return {"version": room.version, **(fog_values(values, seat) if room.fogged else values)}
 
 
 def create_app(store=None, google_client_id=None, bot_workers=None):
@@ -3921,7 +3987,9 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             if room and other.token in room.seats and room.status in ("playing", "round_over") and room.game:
                 # (and the points showing on their face-up cards, as their tag at the table says)
                 seat = room.seats.index(other.token)
-                points = showing_scores(room.game)[seat] if room.status == "playing" and seat < room.game.player_count else None
+                # (not at a Fog of War table: the friend asking may be their opponent)
+                points = (showing_scores(room.game)[seat]
+                          if room.status == "playing" and seat < room.game.player_count and not room.fog else None)
                 if room.puzzle:
                     # (the Daily Puzzle: watched only from here, by a friend; it is not on Watch)
                     playing = room.status == "playing" and room.game.phase != "over"
@@ -5172,7 +5240,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
 
     # ---------- spectating ----------
     def watchable(room):
-        return not room.puzzle and not room.tutorial and room.game is not None and room.status in ("playing", "round_over") and not all(room.departed)
+        # (nor a Fog of War table: it would show a hand its opponent may not see)
+        return not room.fog and not room.puzzle and not room.tutorial and room.game is not None and room.status in ("playing", "round_over") and not all(room.departed)
 
     def in_play(room):
         # what the Spectate menu offers: a game still being played. One that has
@@ -5228,7 +5297,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
     def on_watch(room):
         """Whether a table is on the Watch tab: in play, between the games of a series, or a
         series that has just finished (for a minute, showing who won)."""
-        if room.puzzle or room.game is None:
+        if room.puzzle or room.fog or room.game is None:
             return False
         if room.status == 'finished':
             return time.time() - (finished_at(room) or 0) < WATCH_FINISHED_FOR
@@ -5268,6 +5337,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             raise HTTPException(409, "You're playing at this table.")
         if room.game is None or room.status == "closed":
             raise HTTPException(409, "That game has ended.")
+        if room.fog:
+            raise HTTPException(409, "This table can't be watched.")
         result = start_watching(session, room)
         await broadcast(room)
         return result
@@ -5278,6 +5349,8 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
         session = session_for(request)
         room = store.rooms.get(session.watching)
         if room is not None and room.status != "closed" and room.game is not None:
+            if room.fog:
+                raise HTTPException(409, "This table can't be watched.")
             return snapshot(room, session.token, watch=True)
         tokens = set(session.watch_tokens)
         found = [other for other in store.rooms.values() if watchable(other) and session.token not in other.seats
@@ -6071,7 +6144,7 @@ def create_app(store=None, google_client_id=None, bot_workers=None):
             return
         token = ws.cookies.get(COOKIE)
         room = store.rooms.get(room_id)
-        if (token in store.sessions and room is not None and token not in room.seats
+        if (token in store.sessions and room is not None and token not in room.seats and not room.fog
                 and store.sessions[token].watching == room_id):
             await watch_socket(ws, room, token)
             return
