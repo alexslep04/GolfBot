@@ -372,6 +372,10 @@ class Web111Tests(unittest.TestCase):
         notes = self.host.get('/Golfgame/api/patch-notes').json()
         self.assertEqual(notes['current'], '1.7.0')
         self.assertEqual([note['version'] for note in notes['patches']], ['1.7.0', '1.6.0', '1.5.4', '1.5.3', '1.5.2', '1.5.1', '1.5.0', '1.4.0', '1.3.0', '1.2.0', '1.1.2', '1.1.1'])
+        self.assertEqual(
+            [note['date'] for note in notes['patches']],
+            ['2026-12-15', '2026-12-14', '2026-12-11', '2026-12-05', '2026-12-04', '2026-11-28', '2026-11-26', '2026-11-22', '2026-11-18', '2026-11-17', '2026-10-26', '2026-10-23'],
+        )
         # 1.7.0: the nine new rules (and where to find them), the rule changes, and Rule Draft to come
         self.assertEqual([section['title'] for section in notes['patches'][0]['sections']], ["9 New Rules!", "Rule Changes", "Coming Soon"])
         self.assertEqual([len(section['notes']) for section in notes['patches'][0]['sections']], [10, 2, 1])

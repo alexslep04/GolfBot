@@ -4924,6 +4924,16 @@ function recordCards(records = {}, personal = {}, { link = true, fresh = [] } = 
 let leaderboardCache = null;
 
 /* ---------- patch notes & rules ---------- */
+function patchDateLabel(date) {
+  if (!date) return "";
+  const parts = String(date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!parts) return String(date);
+  return new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3])).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
 async function patchesPage() {
   markPatchSeen();
   document.title = "Patch notes · Golf";
@@ -4940,7 +4950,7 @@ async function patchesPage() {
       `<div class="page scroll">${subHeader("Patch Notes")}<div class="stack wide">${notes.patches
         .map(
           (patch) =>
-            `<article class="panel ${patch.version === notes.current ? "c-p4" : "c-fw"}"><span class="pill">${patch.version === notes.current ? "Latest update" : "Previous update"}</span><h2 style="margin-top:.8rem">Patch ${e(patch.version)}</h2>${patchNotesHtml(patch)}</article>`,
+            `<article class="panel ${patch.version === notes.current ? "c-p4" : "c-fw"}"><div class="patch-head"><span class="pill">${patch.version === notes.current ? "Latest update" : "Previous update"}</span>${patch.date ? `<time class="patch-date" datetime="${e(patch.date)}">${e(patchDateLabel(patch.date))}</time>` : ""}</div><h2 style="margin-top:.8rem">Patch ${e(patch.version)}</h2>${patchNotesHtml(patch)}</article>`,
         )
         .join("")}</div></div>`,
     );

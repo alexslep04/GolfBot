@@ -3,6 +3,7 @@ PATCH_VERSION = "1.7.0"
 
 PATCH_NOTES = [{
     "version": PATCH_VERSION,
+    "date": "2026-12-15",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "9 New Rules!", "notes": [
@@ -28,6 +29,7 @@ PATCH_NOTES = [{
     "changes": [],
 }, {
     "version": "1.6.0",
+    "date": "2026-12-14",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "New Flags and Custom Cards (super proud of these)!", "notes": [
@@ -48,6 +50,7 @@ PATCH_NOTES = [{
     "changes": [],
 }, {
     "version": "1.5.4",
+    "date": "2026-12-11",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "Rule Puzzle levels", "notes": [
@@ -63,6 +66,7 @@ PATCH_NOTES = [{
     "changes": [],
 }, {
     "version": "1.5.3",
+    "date": "2026-12-05",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "Tutorial", "notes": [
@@ -78,6 +82,7 @@ PATCH_NOTES = [{
     "changes": [],
 }, {
     "version": "1.5.2",
+    "date": "2026-12-04",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "Ranked splits", "notes": [
@@ -102,6 +107,7 @@ PATCH_NOTES = [{
     "changes": [],
 }, {
     "version": "1.5.1",
+    "date": "2026-11-28",
     "rules": {"revisions": [], "additions": []},
     "sections": [
         {"title": "Puzzles!", "notes": [
@@ -116,6 +122,7 @@ PATCH_NOTES = [{
     "changes": [],
 }, {
     "version": "1.5.0",
+    "date": "2026-11-26",
     # a line of its own, above the headings
     "intro": "New Home Screen UI! I hope you like it 🫡",
     "rules": {"revisions": [], "additions": []},
@@ -144,6 +151,7 @@ PATCH_NOTES = [{
     "changes": [],
 }, {
     "version": "1.4.0",
+    "date": "2026-11-22",
     "rules": {"revisions": [], "additions": []},
     # this patch sorts its changes under headings
     "sections": [
@@ -185,6 +193,7 @@ PATCH_NOTES = [{
     "changes": [],
 }, {
     "version": "1.3.0",
+    "date": "2026-11-18",
     # this patch names its sections itself; older ones use the default headings
     "labels": {"revisions": "Reworked rules", "additions": "New Rules", "changes": "Gameplay"},
     "rules": {
@@ -222,6 +231,7 @@ PATCH_NOTES = [{
     ],
 }, {
     "version": "1.2.0",
+    "date": "2026-11-17",
     "rules": {"revisions": [], "additions": []},
     "changes": [
         "Elo updates after each completed Quickplay game.",
@@ -233,6 +243,7 @@ PATCH_NOTES = [{
     ],
 }, {
     "version": "1.1.2",
+    "date": "2026-10-26",
     "rules": {
         "revisions": [
             "V10 engine requires one 10, one Jack, and one Queen in either V, in any order. Repeated ranks no longer qualify.",
@@ -245,6 +256,7 @@ PATCH_NOTES = [{
     ],
 }, {
     "version": "1.1.1",
+    "date": "2026-10-23",
     "rules": {
         "revisions": [
             "4 of a Kind is no longer in House rules. It remains available in custom matches.",

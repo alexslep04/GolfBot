@@ -1220,6 +1220,22 @@ test('a patch can sort its notes under headings of its own',()=>{
   assert.match(h.run(`patchNotesHtml({rules:{revisions:[],additions:[]},changes:['Old news']})`),/Play and interface<\/h3><p>• Old news/);
 });
 
+test('patch notes cards display each patch date in the top-right header',async()=>{
+  const h=harness();
+  h.context.fetch=async()=>({ok:true,json:async()=>({current:'1.7.0',patches:[
+    {version:'1.7.0',date:'2026-12-15',rules:{revisions:[],additions:[]},changes:['New rules']},
+    {version:'1.6.0',date:'2026-12-14',rules:{revisions:[],additions:[]},changes:['LTMs']},
+    {version:'1.0.0',rules:{revisions:[],additions:[]},changes:['Undated']},
+  ]})});
+  await h.run('patchesPage()');
+  const html=h.nodes.get('app').innerHTML;
+  const expectedLatest=new Date(2026,11,15).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+  const expectedPrev=new Date(2026,11,14).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+  assert.match(html,new RegExp(`<div class="patch-head"><span class="pill">Latest update</span><time class="patch-date" datetime="2026-12-15">${expectedLatest.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}</time></div>`));
+  assert.match(html,new RegExp(`<div class="patch-head"><span class="pill">Previous update</span><time class="patch-date" datetime="2026-12-14">${expectedPrev.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}</time></div>`));
+  assert.match(html,/<div class="patch-head"><span class="pill">Previous update<\/span><\/div><h2[^>]*>Patch 1\.0\.0<\/h2>/);
+});
+
 test('Host a Tournament sends the format, seeding, fill and ranked choices with the match settings',async()=>{
   const h=harness();h.run('saveAvatar("frog");tournamentPage = id => { globalThis.opened = id; }; startSetup("tournament")');
   let page=h.nodes.get('app').innerHTML;

@@ -10712,6 +10712,19 @@ button.deck-card:not(.selected):active {
   bottom: calc(-0.45rem - var(--pad-y) - var(--pad-shadow));
 }
 
+/* patch notes card: update badge on the left, release date in the top-right corner */
+.patch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+.patch-date {
+  font: 700 1.3rem/1.2 var(--text);
+  opacity: 0.8;
+  white-space: nowrap;
+}
+
 /* a patch's opening line, above its headings */
 .patch-intro {
   margin: 0.4rem 0 0.2rem;
