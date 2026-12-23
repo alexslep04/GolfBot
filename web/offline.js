@@ -20,6 +20,7 @@ const OFFLINE_CACHE = "golf-offline-v1"; // (sw.js names the same cache)
 const OFFLINE_KIT = "golf-offline"; // localStorage: {version, engine, python}, once everything is kept
 const OFFLINE_TABLE = "golf-offline-table"; // localStorage: the game being played with no connection
 const OFFLINE_NOT_READY = "Offline play isn't set up on this device yet. Open Golf with a connection first.";
+const OFFLINE_NO_START = "Offline play couldn't start on this device. Try again, or open Golf with a connection.";
 /** Whether `id` is a table played in this browser (and not one on the server). */
 const offlineTable = (id) => typeof id === "string" && id.startsWith("offline-");
 let siteOut = false; // whether the last request made of the site never reached it
@@ -95,6 +96,14 @@ function keepForOffline() {
       }
     };
     await Promise.all([fetchNext(), fetchNext(), fetchNext()]);
+    // the page itself, which the service worker keeps as it hands it over: but the first time
+    // Golf is opened it is not there yet to do that, and with nothing kept the page could not
+    // open at all with no connection (the same request, the same checks as sw.js makes)
+    const shell = here("offline-shell");
+    if (!(await cache.match(shell, { ignoreVary: true }))) {
+      const response = await fetch(appPath("/"), { credentials: "same-origin" });
+      if (response.ok && response.status === 200 && !response.redirected && (response.headers.get("content-type") || "").includes("text/html")) await cache.put(shell, response);
+    }
     // (what an earlier version kept and this one does not ask for; the page itself is the service worker's to keep)
     const keep = new Set(wanted);
     for (const request of await cache.keys()) if (!keep.has(request.url) && !request.url.endsWith("/offline-shell")) await cache.delete(request);
@@ -148,15 +157,22 @@ async function offlineCall(call, ...args) {
       if ("error" in data) asked[1](new Error(data.error));
       else asked[0](data.result);
     };
-    offlineWorker.onerror = () => stopOfflineWorker(OFFLINE_NOT_READY);
-    offlineLoaded = offlineSend("load", { engine: kit.engine, python: kit.python });
+    offlineWorker.onerror = (event) => {
+      console.error("Offline play: the worker failed", event?.message || event);
+      stopOfflineWorker(OFFLINE_NO_START);
+    };
+    offlineLoaded = offlineSend("load", { engine: kit.engine, python: kit.python, cache: OFFLINE_CACHE });
     // (a load that fails is tried again by the next call)
-    offlineLoaded.catch(() => stopOfflineWorker(OFFLINE_NOT_READY));
+    offlineLoaded.catch((error) => {
+      console.error("Offline play: the game could not be started", error);
+      stopOfflineWorker(OFFLINE_NO_START);
+    });
   }
   try {
     await offlineLoaded;
   } catch {
-    throw Object.assign(new Error(OFFLINE_NOT_READY), { offline: true });
+    // (it is set up, but would not start: not the same as never having been set up)
+    throw Object.assign(new Error(OFFLINE_NO_START), { offline: true });
   }
   const answer = offlineKept(await offlineSend(call, ...args));
   if (answer && typeof answer === "object" && "error" in answer && "status" in answer) {

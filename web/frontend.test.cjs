@@ -3314,6 +3314,42 @@ test('the service worker hands back what was kept when the site cannot be reache
   assert.equal(await get('https://example.test/golf/static/app.js?v=older'),'kept app');
   assert.equal(await get('https://example.test/golf/static/assets/never-kept.png'),'error:Failed to fetch');
 });
+test('the offline game\'s worker reads Pyodide and the game from what was kept itself, needing no service worker (an iPhone\'s gave it none)',async()=>{
+  const engine='https://cdn.jsdelivr.net/pyodide/v1/full/',python='https://example.test/golf/api/offline/python?v=1';
+  const kept=new Map([[engine+'pyodide.mjs','kept loader'],[engine+'pyodide.asm.wasm','kept wasm'],[python,'{"files":{}}']]);
+  const looked=[],asked=[];
+  const posted=[];
+  const self={location:{href:'https://example.test/golf/static/offline-worker.js'},fetch:async(url)=>{asked.push(String(url));throw new TypeError('Failed to fetch');}};
+  const context=vm.createContext({URL,Blob,Response,Request,Promise,JSON,String,Error,TypeError,Object,setTimeout,clearTimeout,console,self,postMessage:(message)=>posted.push(message),
+    caches:{open:async(name)=>({match:async(url)=>{looked.push([name,String(url)]);return kept.has(String(url))?new Response(kept.get(String(url))):undefined;}})}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'offline-worker.js'),'utf8'),context,{filename:'offline-worker.js'});
+  // (asked to load: Pyodide's own modules are looked for in the cache the page names, before any network)
+  await self.onmessage({data:{id:1,call:'load',args:[{engine,python,cache:'golf-offline-v1'}]}});
+  assert.ok(looked.some(([name,url])=>name==='golf-offline-v1'&&url===engine+'pyodide.mjs'));
+  assert.ok(looked.some(([,url])=>url===engine+'pyodide.asm.mjs'));
+  // (what isn't kept goes to the network, which is down: the load fails, and says so)
+  assert.equal(posted.at(-1).id,1);assert.ok('error' in posted.at(-1));
+  // what Pyodide and the game fetch is answered from what was kept, with no network at all
+  assert.equal(await (await self.fetch(engine+'pyodide.asm.wasm')).text(),'kept wasm');
+  assert.equal(await (await self.fetch(new URL(python))).text(),'{"files":{}}');
+  assert.ok(!asked.includes(engine+'pyodide.asm.wasm')&&!asked.includes(python));
+  // (anything else is the network's)
+  await assert.rejects(self.fetch('https://example.test/golf/api/presence'),/Failed to fetch/);
+  assert.ok(asked.includes('https://example.test/golf/api/presence'));
+});
+test('offline play that is set up but will not start says so, and is not told it was never set up',async()=>{
+  const h=harness();
+  h.run('globalThis.stored={"golf-offline":JSON.stringify({version:"v1",engine:"https://cdn.example/py/",python:"https://example.test/golf/api/offline/python?v=1"})};localStorage.getItem=(key)=>stored[key]??null;localStorage.setItem=(key,value)=>{stored[key]=String(value);}');
+  h.run('globalThis.sent=[];globalThis.Worker=function(){this.postMessage=(message)=>{sent.push(message);Promise.resolve().then(()=>this.onmessage({data:{id:message.id,error:"no wasm"}}));};this.terminate=()=>{};};console.error=()=>{}');
+  const failed=await h.run('offlineCall("start",{}).then(()=>null,(error)=>[error.message,error.offline])');
+  assert.deepEqual([...failed],["Offline play couldn't start on this device. Try again, or open Golf with a connection.",true]);
+  // (the worker is told which cache the page kept everything in)
+  assert.equal(h.run('sent[0].call'),'load');assert.equal(h.run('sent[0].args[0].cache'),'golf-offline-v1');
+  // with nothing kept at all, it was never set up
+  h.run('delete stored["golf-offline"]');
+  const never=await h.run('offlineCall("start",{}).then(()=>null,(error)=>error.message)');
+  assert.equal(never,"Offline play isn't set up on this device yet. Open Golf with a connection first.");
+});
 // a player's page: what is on it comes in from the top down the once, as a tab's rows and cards do
 test('a profile just opened gives everything on it a turn to come in: each number a row at a time, cards from their grid\'s turn',()=>{
   const h=harness();

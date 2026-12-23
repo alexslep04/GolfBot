@@ -14,13 +14,45 @@ let loading = null;
 let botTimer = 0;
 const REACTION_DELAY = 900; // ms before Golfbot's emote, so the cards land first (the server's is the same)
 
+/* Everything is read from what the page kept (the Cache Storage it filled: see keepForOffline)
+   by this worker itself, and from the network only when it is not there. The service worker
+   hands the page what was kept, but whether it answers a worker's requests too is the
+   browser's to say, and on an iPhone with no signal it did not: Pyodide's files were asked of
+   a network there was none of, and offline play never started. */
+const network = self.fetch.bind(self);
+let kept = "golf-offline-v1"; // (offline.js names the cache it keeps in: see load)
+async function keptOrFetched(url, init) {
+  try {
+    const had = await (await caches.open(kept)).match(url, { ignoreVary: true });
+    if (had) return had;
+  } catch {}
+  return network(url, init);
+}
+/** A module (Pyodide's), from what was kept: imported from its text, since it is not asked for by its address. */
+async function keptModule(url) {
+  const response = await keptOrFetched(url);
+  if (!response.ok) throw new Error(`${response.status} for ${url}`);
+  const text = URL.createObjectURL(new Blob([await response.text()], { type: "text/javascript" }));
+  try {
+    return await import(text);
+  } finally {
+    URL.revokeObjectURL(text);
+  }
+}
 function load(config) {
   loading ??= (async () => {
-    // (as a module: asked for the way the page asked when it kept it, so what was kept answers)
-    const { loadPyodide } = await import(config.engine + "pyodide.mjs");
+    if (config.cache) kept = config.cache;
+    // (Pyodide fetches its own files, the wasm, the standard library, its lock file: those of
+    // the engine's, and the game's bundle, come from what was kept)
+    const ours = (url) => url.startsWith(config.engine) || url === config.python;
+    self.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), self.location.href).href;
+      return ours(url) ? keptOrFetched(url, init) : network(input, init);
+    };
+    const [{ loadPyodide }, asm] = await Promise.all([keptModule(config.engine + "pyodide.mjs"), keptModule(config.engine + "pyodide.asm.mjs")]);
     const [python, bundle] = await Promise.all([
-      loadPyodide({ indexURL: config.engine }),
-      fetch(config.python).then((response) => {
+      loadPyodide({ indexURL: config.engine, createPyodideModule: asm.default }),
+      self.fetch(config.python).then((response) => {
         if (!response.ok) throw new Error("The game could not be loaded.");
         return response.json();
       }),
