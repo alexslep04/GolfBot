@@ -203,9 +203,9 @@ class RuleDraftTableTests(unittest.TestCase):
 class DropTests(unittest.TestCase):
     def test_a_new_split_and_each_limited_time_mode_are_announced_once(self):
         before = rule_draft.OPENS_AT - 3600
-        self.assertNotIn('ltm:rule_draft:2026-12-21', drops.due(before))
-        self.assertIn('ltm:rule_draft:2026-12-21', drops.due(rule_draft.OPENS_AT + 1))
-        self.assertEqual(drops.due(rule_draft.OPENS_AT + 1)['ltm:rule_draft:2026-12-21']['title'], 'Rule Draft is out now!')
+        self.assertNotIn('ltm:rule_draft:2026-12-23', drops.due(before))
+        self.assertIn('ltm:rule_draft:2026-12-23', drops.due(rule_draft.OPENS_AT + 1))
+        self.assertEqual(drops.due(rule_draft.OPENS_AT + 1)['ltm:rule_draft:2026-12-23']['title'], 'Rule Draft is out now!')
         # (Rule Draft's release falls on no split's first day; split 3 begins December 28)
         split3 = splits._midnight(datetime(2026, 12, 28).date())
         self.assertIn('split:3', drops.due(split3 + 1))
@@ -213,7 +213,7 @@ class DropTests(unittest.TestCase):
         # nothing is told the first time it is looked at; after that, only what is new
         self.assertEqual(drops.fresh(rule_draft.OPENS_AT + 1, None), {})
         seen = set(drops.due(before))
-        self.assertEqual(list(drops.fresh(rule_draft.OPENS_AT + 1, seen)), ['ltm:rule_draft:2026-12-21'])
+        self.assertEqual(list(drops.fresh(rule_draft.OPENS_AT + 1, seen)), ['ltm:rule_draft:2026-12-23'])
 
     def test_the_server_sends_each_drop_to_those_who_asked_for_them(self):
         store = Store()
@@ -232,7 +232,7 @@ class DropTests(unittest.TestCase):
         with patch('pywebpush.webpush', side_effect=lambda subscription_info, **kwargs: sent.append(subscription_info['endpoint'])), \
                 patch.object(store, 'push_keys', {'private': '', 'public': ''}), patch('py_vapid.Vapid.from_pem', return_value=None):
             self.assertEqual(asyncio.run(run(rule_draft.OPENS_AT - 10)), [])  # (the first look only takes in what is on)
-            self.assertEqual(asyncio.run(run(rule_draft.OPENS_AT + 5)), ['ltm:rule_draft:2026-12-21'])
+            self.assertEqual(asyncio.run(run(rule_draft.OPENS_AT + 5)), ['ltm:rule_draft:2026-12-23'])
             self.assertEqual(asyncio.run(run(rule_draft.OPENS_AT + 65)), [])
         self.assertEqual(sent, ['https://push.example/a'])
 

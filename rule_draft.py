@@ -21,7 +21,7 @@ from game import RULE_OPTIONS
 RELEASED = True  # False holds it back: a debug server has it, every other has no sign of it
 # A limited-time mode: it is released at midnight (Eastern, as a Ranked split turns) at the
 # start of OPENS, and is gone DAYS days later. (A debug server has it at any time.)
-OPENS = date(2026, 12, 21)
+OPENS = date(2026, 12, 23)
 DAYS = 7
 OPENS_AT = splits._midnight(OPENS)
 CLOSES_AT = splits._midnight(OPENS + timedelta(days=DAYS))
