@@ -43,13 +43,15 @@ class DraftTests(unittest.TestCase):
         self.assertEqual((view['pair'], view['step'], view['steps'], view['done']), (None, 4, 4, True))
         self.assertEqual(view['picks'][0], [draft.pools[0][1], draft.pools[0][2], draft.pools[0][5], draft.pools[0][6]])
 
-    def test_it_is_not_released_yet_but_a_debug_server_has_it(self):
-        self.assertFalse(rule_draft.RELEASED)
-        for now in (rule_draft.OPENS_AT - 60, rule_draft.OPENS_AT + 60):
-            self.assertEqual(rule_draft.window(now), {'open': False, 'opens_in': 0, 'closes_in': 0, 'days': 7, 'released': False})
-        self.assertTrue(rule_draft.window(rule_draft.OPENS_AT - 60, always=True)['open'])
-        # (and nobody is told it is out)
-        self.assertFalse([key for key in drops.due(rule_draft.OPENS_AT + 60) if 'rule_draft' in key])
+    def test_it_is_released_and_held_back_only_a_debug_server_would_have_it(self):
+        self.assertTrue(rule_draft.RELEASED)
+        self.assertTrue(rule_draft.window(rule_draft.OPENS_AT + 60)['released'])
+        with patch('rule_draft.RELEASED', False):
+            for now in (rule_draft.OPENS_AT - 60, rule_draft.OPENS_AT + 60):
+                self.assertEqual(rule_draft.window(now), {'open': False, 'opens_in': 0, 'closes_in': 0, 'days': 7, 'released': False})
+            self.assertTrue(rule_draft.window(rule_draft.OPENS_AT - 60, always=True)['open'])
+            # (and nobody is told it is out)
+            self.assertFalse([key for key in drops.due(rule_draft.OPENS_AT + 60) if 'rule_draft' in key])
 
     @patch('rule_draft.RELEASED', True)
     def test_it_is_out_for_a_week_from_its_release(self):

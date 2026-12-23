@@ -10,7 +10,7 @@ The draft is on the clock (DRAFT_SECONDS, for all four picks): once it runs out,
 pick still to make is made for that player, one of the two at random. A player who is done
 waits for the other.
 
-Not released yet (RELEASED): only a debug server has it, and nobody is told it is out.
+Released (RELEASED): held back, only a debug server would have it, and nobody is told it is out.
 """
 import secrets
 from datetime import date, timedelta
@@ -18,7 +18,7 @@ from datetime import date, timedelta
 import splits
 from game import RULE_OPTIONS
 
-RELEASED = False  # not out yet: a debug server has it, every other has no sign of it
+RELEASED = True  # False holds it back: a debug server has it, every other has no sign of it
 # A limited-time mode: it is released at midnight (Eastern, as a Ranked split turns) at the
 # start of OPENS, and is gone DAYS days later. (A debug server has it at any time.)
 OPENS = date(2026, 12, 21)
