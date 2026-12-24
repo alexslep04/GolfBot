@@ -68,6 +68,42 @@ function offlineKit() {
 }
 /** Whether a solo game could be dealt here with no connection. */
 const offlineReady = () => !!offlineKit() && typeof Worker === "function";
+/** Whether this browser can keep what offline play takes at all. */
+const offlineSupported = () => typeof navigator !== "undefined" && "serviceWorker" in navigator && typeof window !== "undefined" && !!window.caches && typeof Worker === "function";
+
+/* ---- Settings > Offline play: whether it is good to go here ---- */
+/** Where offline play stands on this device: ready, being set up, not set up, or not possible here. */
+function offlineStatus() {
+  if (offlineReady()) return "ready";
+  if (!offlineSupported()) return "unavailable";
+  return offlineKeeping ? "keeping" : "missing";
+}
+const OFFLINE_STATUS = {
+  ready: ["Ready", "Puzzles, Solo and Pass & Play can be played on this device with no connection."],
+  keeping: ["Setting up", "Getting offline play ready on this device…"],
+  missing: ["Not set up", "Getting offline play ready on this device…"],
+  unavailable: ["Unavailable", "This browser can't keep Golf for offline play."],
+};
+/** Settings' row for it: its value lit once everything offline play needs is kept here. */
+function offlineStatusHtml() {
+  const status = offlineStatus();
+  return `<button type="button" class="btn c-fw pref" data-offline-status data-offline-check aria-label="Offline play: ${OFFLINE_STATUS[status][0]}">${tilted("wifi.slash", 26)}<span class="grow">Offline play</span><b class="pref-value${status === "ready" ? " on" : ""}">${OFFLINE_STATUS[status][0]}</b></button>`;
+}
+/** The row drawn again, if Settings is open, as offline play now stands. */
+function offlineStatusChanged() {
+  const row = typeof document !== "undefined" && document.querySelector?.("[data-offline-status]");
+  if (row) row.outerHTML = offlineStatusHtml();
+}
+/** The row tapped: what it means, and (not set up, with a connection) setting it up now. */
+function offlineCheck() {
+  const status = offlineStatus();
+  if (status !== "missing") return toast(OFFLINE_STATUS[status][1]);
+  if (offlineNow()) return toast(OFFLINE_NOT_READY);
+  toast(OFFLINE_STATUS.missing[1]);
+  keepForOffline()
+    .then((kept) => toast(kept ? OFFLINE_STATUS.ready[1] : OFFLINE_STATUS.unavailable[1]))
+    .catch(() => toast("Offline play couldn't be set up. Try again in a moment."));
+}
 
 /* ---- keeping what it takes ---- */
 let offlineKeeping = null;
@@ -109,7 +145,11 @@ function keepForOffline() {
     for (const request of await cache.keys()) if (!keep.has(request.url) && !request.url.endsWith("/offline-shell")) await cache.delete(request);
     localStorage.setItem(OFFLINE_KIT, JSON.stringify({ version: manifest.version, engine: manifest.engine, python: here(manifest.python) }));
     return true;
-  })().finally(() => (offlineKeeping = null));
+  })().finally(() => {
+    offlineKeeping = null;
+    offlineStatusChanged();
+  });
+  offlineStatusChanged();
   return offlineKeeping;
 }
 

@@ -3169,6 +3169,24 @@ test('a card of Your Deck is carried onto the card it swaps with; let go anywher
   h.run('deckDragEnded=0;deckDrag={el:queen,pointer:1,active:false,moved:false,over:null};deckDragEnd()');
   assert.equal(h.run('deckDrag'),null);assert.equal(h.run('deckDragEnded'),0);assert.equal(h.run('swaps.length'),2);
 });
+test('Settings says whether offline play is good to go on this device, and a tap sets it up when it is not',async()=>{
+  const h=harness();
+  h.run('globalThis.stored={};localStorage.getItem=(key)=>stored[key]??null;localStorage.setItem=(key,value)=>{stored[key]=String(value);};globalThis.said=[];toast=(text)=>{said.push(text);}');
+  h.run('navigator.serviceWorker={};window.caches={};globalThis.Worker=function(){}');
+  const value=()=>h.run('settingsBodyHtml()').match(/data-offline-check[^]*?<b class="pref-value( on)?">([^<]*)<\/b>/).slice(1);
+  assert.deepEqual(value(),[undefined,'Not set up']);
+  assert.doesNotMatch(h.run('settingsBodyHtml({pages:false})'),/data-offline-status/); // (not in a table's menu)
+  h.run('let finish;keepForOffline=()=>(offlineKeeping=new Promise((done)=>{finish=()=>{stored["golf-offline"]="{}";offlineKeeping=null;done(true);};}))');
+  h.run('offlineCheck()');
+  assert.deepEqual(value(),[undefined,'Setting up']);
+  await h.run('finish(),offlineKeeping||Promise.resolve()');await h.run('Promise.resolve()');
+  assert.deepEqual(value(),[' on','Ready']);
+  h.run('offlineCheck()');
+  assert.deepEqual([...h.run('said')],['Getting offline play ready on this device…','Puzzles, Solo and Pass & Play can be played on this device with no connection.','Puzzles, Solo and Pass & Play can be played on this device with no connection.']);
+  h.run('delete stored["golf-offline"];delete navigator.serviceWorker;said.length=0;offlineCheck()');
+  assert.deepEqual(value(),[undefined,'Unavailable']);assert.deepEqual([...h.run('said')],["This browser can't keep Golf for offline play."]);
+  assert.match(fs.readFileSync(path.join(__dirname,'app.js'),'utf8'),/if \("offlineCheck" in data\) return offlineCheck\(\);/);
+});
 // Playing with no connection: solo games dealt in this browser (offline.js, offline-worker.js, sw.js)
 test('with no connection Play Solo is dealt on this device, and its table answers the page as the server would',async()=>{
   const h=harness();

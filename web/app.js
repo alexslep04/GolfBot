@@ -1900,8 +1900,8 @@ function home(tab = "play") {
 const prefRow = (key, symbol, label, value, on, lit = on, disabled = false, size = 26) =>
   `<button type="button" class="btn c-fw pref" role="switch" aria-checked="${on}" data-pref="${key}"${disabled ? " disabled" : ""}>${tilted(symbol, size)}<span class="grow">${label}</span><b class="pref-value${lit ? " on" : ""}">${value}</b></button>`;
 const onOff = (on) => (on ? "On" : "Off");
-/** On/off and choice rows for the settings kept on this device. */
-function prefsHtml() {
+/** On/off and choice rows for the settings kept on this device (and, in Settings, whether offline play is ready). */
+function prefsHtml({ offline = false } = {}) {
   const row = prefRow;
   const theme = THEMES.find(([key]) => key === prefs.theme) || THEMES[0];
   const rows = [
@@ -1925,6 +1925,8 @@ function prefsHtml() {
     rows.push(
       row("padDrag", "gamecontroller.fill", "Controller: trigger drag", prefs.padDrag === "toggle" ? "Toggle" : "Hold", prefs.padDrag === "toggle", true),
     );
+  // (not a setting: a status, lit once what offline play takes is kept here; not in a table's menu)
+  if (offline && typeof offlineStatusHtml === "function") rows.push(offlineStatusHtml());
   return `<h3>Preferences</h3><div class="menu-list" data-prefs>${rows.join("")}</div>`;
 }
 /* ---------- turn and queue notifications ----------
@@ -2285,7 +2287,7 @@ function togglePref(key) {
   else setPref(key, !prefs[key]);
   if (key === "confirm" && !prefs.confirm) cancelStaged();
   const holder = sheetRoot.querySelector("[data-prefs]");
-  if (holder) holder.outerHTML = prefsHtml().replace(/^<h3>.*?<\/h3>/, "");
+  if (holder) holder.outerHTML = prefsHtml({ offline: !!holder.querySelector("[data-offline-status]") }).replace(/^<h3>.*?<\/h3>/, "");
   const help = sheetRoot.querySelector("[data-pad-help]");
   if (help) help.outerHTML = padHelpHtml();
   if (state?.game && page === "room") renderBoard();
@@ -2311,7 +2313,7 @@ function settingsBodyHtml({ resume = true, pages = true } = {}) {
       <button type="button" class="btn c-p4" data-nav="patches">${tilted("newspaper.fill", 26)} Patch notes</button>
       <a class="btn c-fw" href="privacy">${tilted("lock.fill", 26)} Privacy</a>
     </div>` : ""}
-    ${prefsHtml()}
+    ${prefsHtml({ offline: pages })}
     ${padHelpHtml()}
     <p class="hint dark sheet-note">This website has been programmed by Claude Fable 5.2. Front-end design was handmade in <a href="https://www.figma.com/design/OtrBljPuG5YggsJYThYGpq/Golf?node-id=114-91&amp;t=EDkY7LXjEWflPbP6-0" target="_blank" rel="noopener">Figma${textSymbol("arrow.up.right", "out-arrow")}</a> by Spencer.</p>`;
 }
@@ -5104,6 +5106,7 @@ document.addEventListener("click", async (event) => {
     if ("accountSheet" in data) return accountSheet();
     if ("uniqueName" in data) return uniqueNameSheet();
     if ("themeSettings" in data) return themeSheet();
+    if ("offlineCheck" in data) return offlineCheck();
     if ("homeScreen" in data) return await addToHomeScreen();
     if (data.themePick) return pickTheme(data.themePick);
     if (data.emotePick || data.emoteDrop) {
